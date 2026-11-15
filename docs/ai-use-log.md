@@ -15,7 +15,7 @@ Each entry should include:
 
 ### Activity 1 - Checking the Risk of Overbooking
 
-**Date and task:** 9 November 2026 — Planning the cooling-space booking system.
+**Date and task:** 9 November 2026 - Planning the cooling-space booking system.
 
 **AI tool used:** ChatGPT
 
