@@ -90,6 +90,49 @@ This showed me that AI can suggest an approach that works in normal situations b
 - [Screenshot 2 - My concerns about failed audit records and staff identity](activity2-security.png)
 - Trello: US06a — Staff Access Control and US06b - Audit Trail.
 
+### Activity 3 - Checking AI-Generated Requirements
+
+**Date and task:** 11-15 November 2026 - Reviewing the HeatShield Product Backlog.
+
+**AI tool used:** ChatGPT
+
+**How AI was used**
+
+I used ChatGPT to help improve our Trello backlog after receiving feedback from Francis. It helped me rewrite some User Stories and prepare Definitions of Done for the tasks.
+
+The suggestions looked reasonable at first, but I wanted to make sure they matched what we actually needed to develop.
+
+**What I checked or questioned**
+
+During a further review, ChatGPT identified problems with some of its earlier suggestions.
+
+For example, US07a included creating support requests through Django, even though the task was about viewing requests and updating their status.
+
+Another problem was US07d. AI included booking information in the Definition of Done, although this task was only supposed to provide a basic dashboard showing request numbers.
+
+I questioned whether these extra requirements should be included. Our project has a limited development time, and adding unnecessary features could affect our estimates and make it harder to complete the important tasks.
+
+**My decision and reasoning**
+
+I compared the AI suggestions with the original task descriptions and Acceptance Criteria.
+
+I decided to remove the requirements that went beyond the agreed scope. I corrected both cards manually and checked them again.
+
+I also asked ChatGPT to audit the updated backlog before I considered the preparation work complete.
+
+I think this was important because even small changes to requirements can create additional development and testing work.
+
+**What I learned**
+
+I realised that AI can produce detailed requirements that sound correct but do not always match the original task.
+
+I learned that I should check AI suggestions against the actual requirements instead of accepting them simply because they are clearly written.
+
+**Supporting evidence**
+
+- Trello: US07a - Django Support Request Interface.
+- Trello: US07d - Basic Dashboard.
+- ChatGPT backlog audit and subsequent corrections.
 ## Jude
 
 Entries to be added.
