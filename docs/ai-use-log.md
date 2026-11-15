@@ -13,9 +13,9 @@ Each entry should include:
 
 ## Mateusz
 
-### Activity 1 — Checking the Risk of Overbooking
+### Activity 1 - Checking the Risk of Overbooking
 
-**Date and task:** November 2026 — Planning the cooling-space booking system.
+**Date and task:** 9 November 2026 — Planning the cooling-space booking system.
 
 **AI tool used:** ChatGPT
 
@@ -45,9 +45,14 @@ This discussion helped me understand that AI can suggest something that works in
 
 **Supporting evidence**
 
+
+**Supporting evidence**
+
+- [Screenshot 1 — Initial AI recommendation](activity1-initial.png)
+- [Screenshot 2 — Concurrency risk and revised AI recommendation](activity1-concurrency.png)
 - Trello: US04c — Book Cooling Space and US04d — Validate Cooling-Space Bookings.
-- Follow-up technical discussion about concurrent booking requests — to be added.
-- Concurrency test results — Not run. To be completed during development.
+
+
 
 ## Jude
 
