@@ -1,5 +1,5 @@
 
-# HeatShield — AI Use Log
+# HeatShield - AI Use Log
 
 This document records how team members used AI during the HeatShield project and how they checked its suggestions.
 
