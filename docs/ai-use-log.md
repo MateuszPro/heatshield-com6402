@@ -48,8 +48,8 @@ This discussion helped me understand that AI can suggest something that works in
 
 **Supporting evidence**
 
-- [Screenshot 1 — Initial AI recommendation](activity1-initial.png)
-- [Screenshot 2 — Concurrency risk and revised AI recommendation](activity1-concurrency.png)
+- [Screenshot 1 - Initial AI recommendation](activity1-initial.png)
+- [Screenshot 2 - Concurrency risk and revised AI recommendation](activity1-concurrency.png)
 - Trello: US04c — Book Cooling Space and US04d — Validate Cooling-Space Bookings.
 
 ### Activity 2 - Checking the Reliability of Audit Logging
@@ -86,9 +86,9 @@ This showed me that AI can suggest an approach that works in normal situations b
 
 **Supporting evidence**
 
-- Screenshot 1 — Initial AI discussion about audit logging.
-- Screenshot 2 — My questions about failed audit records and staff identity.
-- Trello: US06a — Staff Access Control and US06b — Audit Trail.
+- [Screenshot 1 — Initial AI discussion about audit logging](activity2-initial.png)
+- [Screenshot 2 — My concerns about failed audit records and staff identity](activity2-security.png)
+- Trello: US06a — Staff Access Control and US06b - Audit Trail.
 
 ## Jude
 
