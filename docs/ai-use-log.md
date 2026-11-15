@@ -86,8 +86,8 @@ This showed me that AI can suggest an approach that works in normal situations b
 
 **Supporting evidence**
 
-- [Screenshot 1 — Initial AI discussion about audit logging](activity2-initial.png)
-- [Screenshot 2 — My concerns about failed audit records and staff identity](activity2-security.png)
+- [Screenshot 1 - Initial AI discussion about audit logging](activity2-initial.png)
+- [Screenshot 2 - My concerns about failed audit records and staff identity](activity2-security.png)
 - Trello: US06a — Staff Access Control and US06b - Audit Trail.
 
 ## Jude
