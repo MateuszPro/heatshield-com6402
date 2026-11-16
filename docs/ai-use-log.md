@@ -193,5 +193,5 @@ Writing and running the code myself was a reliable way to check an AI explanatio
 
 **Supporting evidence**
 
-- Lecturer's Teams message containing the pytest test file.
-- Claude conversation (link to be added).
+- Lecturer's Teams message containing the pytest test file (copy of the code: docs/activity2-lecturer-test-file.md).
+- Claude conversation: link not available, because I used Claude on a university computer and can no longer access that conversation.
