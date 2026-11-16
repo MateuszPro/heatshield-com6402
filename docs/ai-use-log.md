@@ -139,32 +139,35 @@ Entries to be added.
 
 ## Andre
 
-### Activity 1 - Checking AI-Generated User Stories
+### Activity 1 - Using Claude to Draft My Trello Cards
 
-**Date and task:** 9 November 2026 - Writing the User Stories for the HeatShield Product Backlog.
+**Date and task:** 9 November 2026 - Creating Trello cards for my assigned AI tasks.
 
-**AI tool used:** Claude
+**AI tool used:** Claude, connected to Trello
 
 **How AI was used**
 
-I used Claude to help write the User Stories for the Trello backlog cards I created.
+I connected Claude to Trello and asked it to create backlog cards from the assessment brief and the Team Working Guide.
 
 **What I checked or questioned**
 
-I compared the AI-generated User Stories with the lecturer's presentations on Moodle (Requirements Engineering, and Backlog Refinement in Agile & INVEST Criteria) to check that they followed the expected approach. I found that Claude had not written them in the required format: As a [type of user] I want [some goal] so that [some reason/benefit].
+Claude mixed up two numbering schemes (the brief's user story numbers and the guide's task numbers) and created cards that were not mine. I noticed this, corrected it twice and had the wrong cards archived. Claude also flagged that one story lasted both Sprints, which weakens the "Small" criterion of INVEST.
+
+After this, the team decided to generate all the cards with the same AI so that they would be consistent. Mateusz generated the final cards with ChatGPT. I reviewed them by comparing them with the lecturer's presentations on Moodle (Requirements Engineering, and Backlog Refinement in Agile & INVEST Criteria) to check that they were correct.
 
 **My decision and reasoning**
 
-I rewrote the User Stories manually so that they matched the required format, instead of accepting the AI's wording.
+I agreed to use one set of cards for the whole team, so my own cards were archived and replaced by the cards Mateusz generated.
 
 **What I learned**
 
-AI-generated work can look correct while ignoring the format the module requires, so I need to check it against the lecturer's material.
+AI can mix up numbering and structure when it works from several documents, so I need to check each card against the brief and the lecturer's material instead of trusting it.
 
 **Supporting evidence**
 
-- Trello cards created on 9 November 2026: US01, US08 (two cards), US09, US10, US11, US12, US13, US15 and US16.
+- Trello activity log for 9 November 2026 (my cards and the wrong cards that were archived).
 - Lecturer's Moodle presentations: Requirements Engineering; Backlog Refinement in Agile & INVEST Criteria.
+- Claude conversation (link to be added).
 
 ### Activity 2 - Using AI to Understand the Lecturer's Flask Code
 
