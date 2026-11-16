@@ -135,7 +135,60 @@ I learned that I should check AI suggestions against the actual requirements ins
 - ChatGPT backlog audit and subsequent corrections.
 ## Jude
 
-Entries to be added.
+### Activity 1 - Reviewing the Sprint 1 Backlog and Workload
+
+**Date and task:** 16 November 2026 - Preparing the Sprint 1 task selection for the team.
+
+**AI tool used:** OpenAI ChatGPT, connected to Trello
+
+**How AI was used**
+
+I asked ChatGPT to examine the live HeatShield Trello backlog and compare Mateusz's suggested Sprint 1 tasks with the Team Working Guide. It identified dependencies between the Flask request API, cooling-space booking API and Django interface, then suggested including search and selected Django work in Sprint 1.
+
+**What I checked or questioned**
+
+I questioned whether adding more work to a five-day Sprint was realistic, even though we only have two Sprints. I also asked ChatGPT to compare the total number of cards assigned to each team member because the proposed allocation appeared uneven. The discussion distinguished card counts from estimated effort and showed why we still need the team's Story Point estimates.
+
+**My decision and reasoning**
+
+I sent Mateusz and Andre an expanded proposal covering US04a, US04b, US05, US07a and US07c for my own Sprint 1 work, alongside their proposed tasks. I made clear that this was for discussion, not an agreed Sprint commitment. No cards were moved on my behalf, and the team still needs to confirm scope and capacity.
+
+**What I learned**
+
+An AI-generated Sprint plan can be useful for exposing dependencies, but it does not establish how much a team can complete. The estimates and final selection need agreement from all three members.
+
+**Supporting evidence**
+
+- HeatShield Trello: Product Backlog, US04a, US04b, US05, US07a and US07c.
+- ChatGPT discussion on 16 November 2026 and my message proposing the revised Sprint 1 scope in the team chat.
+
+### Activity 2 - Reviewing the Risk Register and Proposing R09
+
+**Date and task:** 16 November 2026 - Contributing a Django-related project risk to US01b.
+
+**AI tool used:** OpenAI ChatGPT, connected to GitHub
+
+**How AI was used**
+
+I asked ChatGPT to inspect Andre's Pull Request #1, including the proposed Risk Register, and identify a specific risk related to my Django interface responsibilities. It suggested that a staff member could see a success message when a Flask request update or booking had actually failed.
+
+**What I checked or questioned**
+
+ChatGPT compared the proposed R09 with R03 in the actual Risk Register. R03 concerns general Django/Flask integration, whereas the proposed R09 concerns misleading information shown to staff after a rejected operation. It also checked the references to E01-E03 against the existing `docs/ai-evaluation.md` scenarios and identified where the references did not fully support the risks. This was a documentation review; no application tests were run.
+
+**My decision and reasoning**
+
+I proposed R09 with Medium likelihood and High impact, and a mitigation involving checking API responses, displaying errors and testing failed updates and bookings. I submitted the proposal and review points as a comment on Andre's Pull Request, without approving or merging it. The final risk wording and ratings remain subject to team review.
+
+**What I learned**
+
+A risk should describe a specific failure and how we intend to test or prevent it. References to tests need to match the scenarios those tests actually cover.
+
+**Supporting evidence**
+
+- [Andre's Pull Request #1 and Jude's review comment](https://github.com/MateuszPro/heatshield-com6402/pull/1).
+- `docs/risk-register.md` (proposed in PR #1) and `docs/ai-evaluation.md` on the main branch.
+- ChatGPT review on 16 November 2026.
 
 ## Andre
 
