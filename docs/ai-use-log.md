@@ -174,7 +174,7 @@ AI-generated work can look correct while ignoring the format the module requires
 
 **How AI was used**
 
-I sent Claude a screenshot of the lecturer's Flask code and asked it to explain what each line does.
+I sent Claude the lecturer's pytest test file for a Flask API (from his Teams message) and asked it to explain what each line does.
 
 **What I checked or questioned**
 
@@ -190,4 +190,5 @@ Writing and running the code myself was a reliable way to check an AI explanatio
 
 **Supporting evidence**
 
-- Screenshot of the lecturer's Flask code and the Claude conversation (to be added).
+- Lecturer's Teams message containing the pytest test file.
+- Claude conversation (link to be added).
