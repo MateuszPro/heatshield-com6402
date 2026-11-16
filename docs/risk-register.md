@@ -16,13 +16,13 @@ Scale: Low / Medium / High.
 | R06 | Security issues: the backend trusts a staff ID sent by the browser, or a malicious input reaches unrelated records. | Medium | High | Andre and Mateusz | Use the authenticated staff identity instead of an ID supplied in the request. Validate all inputs and test malicious and hostile inputs. |
 | R07 | A booking change is saved but its audit record fails, so there is no record of who made the change. | Low | Medium | Mateusz | Save the booking change and its audit record in the same transaction, so that both succeed or neither is committed. |
 | R08 | The AI service is unavailable or returns an invalid response. | Medium | Medium | Andre | Handle errors and invalid responses. Staff can still create and update requests and bookings manually without AI (US10a). |
-| R09 | Risks related to the Django interface. | To be confirmed | To be confirmed | Jude | Jude to add the risks from his own development work. |
+| R09 | The Django interface shows a request update or cooling-space booking as successful even though the Flask API rejected it or failed, leaving staff with incorrect information. | Medium | High | Jude | Check the API status and response before showing success; display clear errors when an operation fails; refresh request or booking information only after a confirmed save; add tests for rejected updates, full or closed centres and API failure. |
 
 ## Notes
 
 - R01, R02 and R03 were identified by Mateusz for his part of the project. R04, R05, R06, R07 and R08 were proposed by Andre, and R06 and R07 build on the concerns Mateusz recorded in `docs/ai-use-log.md`.
 - The likelihood, impact and mitigation ratings are the author's first estimate and should be reviewed by the team.
-- Jude's risks (R09) are still to be added.
+- R09 was contributed by Jude and concerns incorrect success messages after failed requests or bookings in the Django interface.
 
 ## How to update this document
 
