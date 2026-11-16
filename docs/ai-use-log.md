@@ -139,4 +139,55 @@ Entries to be added.
 
 ## Andre
 
-Entries to be added.
+### Activity 1 - Checking AI-Generated User Stories
+
+**Date and task:** 9 November 2026 - Writing the User Stories for the HeatShield Product Backlog.
+
+**AI tool used:** Claude
+
+**How AI was used**
+
+I used Claude to help write the User Stories for the Trello backlog cards I created.
+
+**What I checked or questioned**
+
+I compared the AI-generated User Stories with the lecturer's presentations on Moodle (Requirements Engineering, and Backlog Refinement in Agile & INVEST Criteria) to check that they followed the expected approach. I found that Claude had not written them in the required format: As a [type of user] I want [some goal] so that [some reason/benefit].
+
+**My decision and reasoning**
+
+I rewrote the User Stories manually so that they matched the required format, instead of accepting the AI's wording.
+
+**What I learned**
+
+AI-generated work can look correct while ignoring the format the module requires, so I need to check it against the lecturer's material.
+
+**Supporting evidence**
+
+- Trello cards created on 9 November 2026: US01, US08 (two cards), US09, US10, US11, US12, US13, US15 and US16.
+- Lecturer's Moodle presentations: Requirements Engineering; Backlog Refinement in Agile & INVEST Criteria.
+
+### Activity 2 - Using AI to Understand the Lecturer's Flask Code
+
+**Date and task:** 16 November 2026 - Preparing to work on the Flask API for my HeatShield backend tasks.
+
+**AI tool used:** Claude
+
+**How AI was used**
+
+I sent Claude a screenshot of the lecturer's Flask code and asked it to explain what each line does.
+
+**What I checked or questioned**
+
+I did not only read the explanation. I wrote the code myself based on what Claude explained and ran it. It worked, which showed me that the explanation was correct.
+
+**My decision and reasoning**
+
+I accepted the explanation as accurate because the code I wrote from it ran correctly.
+
+**What I learned**
+
+Writing and running the code myself was a reliable way to check an AI explanation, instead of trusting it only because it sounded clear.
+
+**Supporting evidence**
+
+- Screenshot of the lecturer's Flask code and the Claude conversation (to be added).
