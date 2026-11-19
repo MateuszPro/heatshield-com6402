@@ -3,9 +3,6 @@
 **Version:** 0.1 (initial design)  
 **Owner:** Mateusz  
 **Module:** COM6402 Agile Programming  
-**Status:** Proposed contract for team review. Not yet implemented or tested.
-
-This document defines the interfaces Mateusz provides to Jude's Django UI and Andre's AI approval workflow. It does not assign ownership of Jude's or Andre's features.
 
 ## 1. Architecture and ownership
 
@@ -224,4 +221,4 @@ Andre may use the shared audit function for approval and rejection decisions.
 4. All: confirm who owns business-database migrations and how the Django and Flask components share the project setup.
 5. All: check closure and reassignment against Francis's detailed change request.
 
-**Documentation status:** This is the initial interface agreement, not evidence that endpoints or tests already exist. Update request/response examples and integration details alongside the code as they are implemented.
+
