@@ -67,7 +67,7 @@ Implemented by Jude in the Flask API. Fields, rules and values below are proposa
 
 **Optional field:** `priority` — `low`, `medium` (default), `high` or `urgent`.
 
-**Set by the server (rejected with 400 if sent):** `id`, `status` (starts as `open`), `created_at`, `updated_at`. Any other unknown field is also rejected. The returned `id` is the integer later used as `request_id` by bookings.
+**Set by the server (rejected with 400 if sent on creation):** `id`, `status` (starts as `open`; changed later with 3.2), `created_at`, `updated_at`. Any other unknown field is also rejected. The returned `id` is the integer later used as `request_id` by bookings.
 
 Example request:
 
@@ -91,9 +91,11 @@ Success — **201 Created**, with header `Location: /api/requests/1`:
       "category": "cooling_space",
       "status": "open",
       "priority": "high",
-      "created_at": "2026-11-20T10:00:00Z",
-      "updated_at": "2026-11-20T10:00:00Z"
+      "created_at": "2026-11-20T10:00:00.000Z",
+      "updated_at": "2026-11-20T10:00:00.000Z"
     }
+
+Timestamps are UTC ISO 8601 with millisecond precision. A genuine update always produces an `updated_at` strictly later than the previous value; `created_at` never changes.
 
 Validation failure — **400 Bad Request**, `error.code` `invalid_request`, using the Section 7 envelope with an additional optional `fields` object naming each problem field:
 
@@ -120,7 +122,11 @@ Messages never echo submitted personal details or internal database errors.
 
 **Storage:** the `support_requests` table in a Flask-owned SQLite file, by default `instance/heatshield.sqlite3` (git-ignored). Tests use a temporary database through the `DATABASE` config key.
 
-**Access control — currently unauthenticated:** `POST /api/requests` has **no authentication yet**. Section 7 requires staff authorisation for mutation endpoints and Trello US06a assigns protection of the support request operations to Jude, so this endpoint **must be protected under US06a before the integrated staff workflow is considered complete**. US04a deliberately does not add its own authentication scheme, and the endpoint does not accept a client-supplied staff identity. Once the shared mechanism from Section 8 is agreed, the endpoint should take the staff identity from the authenticated session or token only. Until then, it must not be exposed beyond local development and testing.
+**Access control — currently unauthenticated (US06a outstanding):** `POST /api/requests`, `PATCH /api/requests/{id}` and `GET /api/requests` (3.1 to 3.3) have **no authentication yet**. Section 7 requires staff authorisation for mutation endpoints, and Trello US06a assigns protection of the support request operations to Jude, so these endpoints **must be protected under US06a before the integrated staff workflow is considered complete**. **Endpoints that expose or change resident information without authentication must not be deployed, and must not be treated as complete.** They deliberately do not add their own authentication scheme, and none of them accepts a client-supplied staff identity (fields such as `staff_id` or `updated_by` are rejected as unknown). Once the shared mechanism from Section 8 is agreed, the endpoints should take the staff identity from the authenticated session or token only. Until then, they must not be exposed beyond local development and testing. `GET /api/requests` returns residents' personal details, so it needs staff access as well.
+
+**Audit logging — outstanding (US06b):** staff-attributed audit logging of status changes is **not implemented**. It depends on the shared audit function (Section 9), which does not exist yet. See 3.2.
+
+**Status values — provisional:** `open`, `in_progress`, `resolved` and `cancelled` are a proposal and **require team confirmation** before being treated as the agreed list.
 
 #### Shared Flask SQLite database
 
@@ -132,7 +138,7 @@ Messages never echo submitted personal details or internal database errors.
 - Foreign keys such as `bookings.request_id` refer to `support_requests.id`. SQLite does not enforce foreign keys until `PRAGMA foreign_keys = ON` is executed on each connection. `get_db()` does not do this yet, so whoever adds the first foreign key must add it (or agree to enforce the check in application code).
 - There is no migration tool. `IF NOT EXISTS` creates missing tables but does not alter existing ones, so changing an existing table's columns needs an agreed approach (see the open points below and Section 15, point 4).
 
-**Not yet implemented in US04a:** updating requests (US04b), listing/filtering (US05) and duplicate detection (US11). Status currently has only the value `open`; US04b will define the full status list.
+**Not yet implemented:** duplicate detection (US11, owned by Mateusz). Staff authentication and audit logging for status changes are also outstanding; see 3.2.
 
 #### Field values: rationale and status of agreement
 
@@ -144,11 +150,129 @@ Trello US04a only says "such as status, priority, area filtering", and US05 requ
 | `area` | free text, required | US05 needs an area filter, and `town_city` alone is too coarse for a large town or city. It describes the neighbourhood or operational area | Whether `area` should be required (not in Section 3), and whether it should become a fixed list |
 | `category` | `cooling_space`, `welfare_visit`, `practical_assistance` | Names match the three Trello categories; `cooling_space` is the identifier the contract already uses for bookings | Whether the other two identifiers suit the Django forms |
 | `priority` | `low`, `medium` (default), `high`, `urgent` | A simple ordered scale for operational priority; US05 filters on it | Whether these values and the default suit Django forms and the booking flow |
-| `status` | `open` only so far | Trello US04b says the team agrees the status values; US04a only needs a starting status | Full status list, to be defined in US04b |
+| `status` | `open` (set on creation), `in_progress`, `resolved`, `cancelled` | Trello US04b says welfare visits and practical assistance only need status tracking, so a short lifecycle is enough: new, being handled, finished, withdrawn. No visit scheduling states | The full status list and any rules about which status can follow which (none are enforced yet) |
 
 Mateusz's review asked about `area` and the category and priority values specifically. Django forms and the booking flow should treat these values as provisional until confirmed.
 
-**Other points for confirmation:** the route `POST /api/requests`; the additional `fields` object in 400 responses; and database migration ownership (Section 15, point 4).
+**Other points for confirmation:** the route `POST /api/requests`; the additional `fields` object in 400 responses; and database migration ownership (Section 15, point 4). The update and search decisions are listed at the end of 3.3.
+
+### 3.2 Update support request — PATCH /api/requests/{id} (US04b)
+
+Partially updates one existing request. Send only the fields to change. Examples use fictional residents.
+
+**Accepted fields:** `resident_name`, `phone_number`, `town_city`, `area`, `category`, `priority` and `status`, all with the same rules as 3.1. `status` must be one of `open`, `in_progress`, `resolved` or `cancelled` (**provisional**, see the field values table above).
+
+**Never accepted:** `id`, `created_at`, `updated_at` and anything else not listed, including any staff identity such as `staff_id` or `updated_by`. These are rejected with 400.
+
+**Behaviour:**
+- The request must exist, otherwise **404** `request_not_found`. A non-numeric id also returns this 404.
+- All submitted fields are validated together. If any value is invalid, **nothing is changed**.
+- Only genuine changes are saved. `id` and `created_at` never change; `updated_at` changes only when at least one value actually changed, and then it is always strictly later than the previous value (even for an edit made in the same instant as creation). Repeating an identical update returns 200 and leaves the record, including `updated_at`, untouched.
+- The response is the complete updated request, so the new values can be checked immediately. They can also be retrieved later with `GET /api/requests`.
+
+Example request to `PATCH /api/requests/1`:
+
+    {
+      "status": "in_progress",
+      "priority": "urgent"
+    }
+
+Success — **200 OK**:
+
+    {
+      "id": 1,
+      "resident_name": "Test Resident",
+      "phone_number": "07700 900123",
+      "town_city": "Bolton",
+      "area": "Town Centre",
+      "category": "cooling_space",
+      "status": "in_progress",
+      "priority": "urgent",
+      "created_at": "2026-11-20T10:00:00.000Z",
+      "updated_at": "2026-11-21T09:30:00.250Z"
+    }
+
+Errors:
+
+| HTTP | `error.code` | Cause |
+| --- | --- | --- |
+| 400 | `invalid_request` | Body missing, malformed, not a JSON object or empty `{}`; or an invalid value (`fields` names the field, e.g. `"status": "Must be one of: open, in_progress, resolved, cancelled."`, `"phone_number": "Must be a valid phone number with 7 to 15 digits."`) |
+| 404 | `request_not_found` | No request with that id |
+
+    {
+      "error": {
+        "code": "request_not_found",
+        "message": "Support request not found."
+      }
+    }
+
+**Outstanding dependencies (not implemented here):**
+- **Staff authorisation (US06a):** the endpoint is currently open. Once the shared mechanism exists it should return 401 `unauthenticated` or 403 `forbidden` as defined in Section 7.
+- **Audit logging (Section 9, US06b):** Mateusz's shared audit function and `audit_logs` table do not exist on `main` yet. When they do, a successful **status change** should call that function inside the same transaction as the update, recording the request, the old and new status and the authenticated staff member (taken from the token, never from the request body). Failed updates and no-op updates must not create audit events. Until then, status changes record no staff member, so the US04b criterion "Status changes record the staff member and timestamp" is **not yet met**. Only `updated_at` records when the change happened.
+
+### 3.3 List, search and filter support requests — GET /api/requests (US05)
+
+Returns the matching requests, ordered by `id`, in a wrapper object so the Django interface can read `count` and `results`. With no parameters it returns every request.
+
+**Query parameters** (all optional; combine any of them, and all must match):
+
+| Parameter | Behaviour |
+| --- | --- |
+| `q` | Search text. Case-insensitive partial match against `town_city` and `area`. **Resident names and phone numbers are not searchable** (see the privacy note below). `%` and `_` are treated as ordinary characters |
+| `category` | Exact match: `cooling_space`, `welfare_visit` or `practical_assistance` |
+| `status` | Exact match: `open`, `in_progress`, `resolved` or `cancelled` |
+| `priority` | Exact match: `low`, `medium`, `high` or `urgent` |
+| `area` | Exact match on the area, ignoring upper/lower case |
+
+Each parameter may be supplied once. Values are trimmed and must not be blank or longer than 100 characters. All values are passed to SQLite as bound parameters, never built into the SQL text.
+
+Example: `GET /api/requests?category=cooling_space&status=open&q=bolton`
+
+Success — **200 OK**:
+
+    {
+      "count": 1,
+      "results": [
+        {
+          "id": 1,
+          "resident_name": "Test Resident",
+          "phone_number": "07700 900123",
+          "town_city": "Bolton",
+          "area": "Town Centre",
+          "category": "cooling_space",
+          "status": "open",
+          "priority": "high",
+          "created_at": "2026-11-20T10:00:00.000Z",
+          "updated_at": "2026-11-20T10:00:00.000Z"
+        }
+      ]
+    }
+
+When nothing matches, the response is still **200 OK** with `{"count": 0, "results": []}`.
+
+Invalid parameters return **400** `invalid_request`, with every problem listed in `fields`:
+
+    {
+      "error": {
+        "code": "invalid_request",
+        "message": "Some search or filter parameters are invalid.",
+        "fields": {
+          "status": "Must be one of: open, in_progress, resolved, cancelled.",
+          "nonsense": "This parameter is not accepted."
+        }
+      }
+    }
+
+An unknown area is not an error; it simply matches nothing. Access control: see the note in 3.1 (currently unauthenticated, to be protected under US06a).
+
+**Privacy note:** `q` and `area` are sent in the URL, and URLs are commonly recorded in server, proxy and browser logs. The API code itself writes no log entries and never echoes submitted values in error messages, but Flask's development server logs each request line, including the query string. `q` is therefore limited to town/city and area; resident names and phone numbers are not searched. Results still include names and phone numbers, which is why the staff-only protection below matters. Do not share development-server logs or run this unauthenticated service outside local testing.
+
+**Decisions for Mateusz and the team (all provisional until confirmed):**
+1. The status list and its names (3.2), and whether status changes should be restricted (for example no reopening a cancelled request).
+2. Whether resident-name or phone-number lookup is needed, and if so, what privacy-safe approach the team agrees on (for example a request body instead of URL query parameters, plus appropriate access-log handling). Neither is searchable in the current implementation.
+3. Whether changing `category` away from `cooling_space` should be blocked while the request has an active booking. Bookings do not exist yet, so nothing is enforced.
+4. The response wrapper `{"count", "results"}` and `id` ordering. There is no pagination because the dataset is small; add `limit`/`offset` if the Django list needs it.
+5. How the audit function (Section 9) is called and what an audit event stores for a status change.
 
 ## 4. Centre availability — GET /api/centres
 

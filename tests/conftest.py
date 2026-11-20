@@ -34,6 +34,18 @@ def valid_payload():
 
 
 @pytest.fixture
+def make_request(client, valid_payload):
+    """Create a fictional support request through the API and return its JSON."""
+
+    def create(**overrides):
+        response = client.post("/api/requests", json={**valid_payload, **overrides})
+        assert response.status_code == 201, response.get_json()
+        return response.get_json()
+
+    return create
+
+
+@pytest.fixture
 def saved_requests(db_path):
     """Read support requests straight from the SQLite file."""
 
