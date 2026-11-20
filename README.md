@@ -73,11 +73,90 @@ http://127.0.0.1:8000/
 
 ### 8. Run automated tests
 
-python -m pytest -v
+See the [Testing](#testing) section below for test setup and commands.
 
 ### 9. Check Django configuration
 
 python frontend/manage.py check
+
+## Testing
+
+The project uses pytest, which is pinned in `requirements.txt`. Tests are kept in
+`tests/` and use pytest's default `test_*.py` file discovery. The example health
+check test is `tests/test_health.py`.
+
+### Set up the test environment
+
+Run these commands from the repository root. If you already created and
+activated the virtual environment during local development, continue at the
+dependency installation step.
+
+Create a virtual environment:
+
+```powershell
+py -m venv .venv
+```
+
+Activate it in PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+Or activate it in Git Bash:
+
+```bash
+source .venv/Scripts/activate
+```
+
+Install the project's pinned dependencies:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+### Run tests and checks
+
+Run the complete test suite from the repository root:
+
+```powershell
+python -m pytest -v
+```
+
+To run only the example health check test:
+
+```powershell
+python -m pytest tests/test_health.py -v
+```
+
+Pytest exits with a non-zero status if a test fails. For the Django
+configuration check, first configure the local `.env` file as described above,
+then run:
+
+```powershell
+python frontend/manage.py check
+```
+
+### Record test-first and refactoring evidence
+
+For each feature, keep genuine evidence of the red-green-refactor steps in that
+feature's pull request. Each developer is responsible for recording evidence
+for their own work:
+
+1. **Red:** Add or update a focused test before the implementation. Run that
+   test and record the command, the failing result, and why that failure was
+   expected.
+2. **Green:** Make the smallest change that satisfies the test. Run the same
+   test again and record its passing result.
+3. **Refactor:** Refactor without changing the behavior, then rerun the focused
+   test and the full suite. Record what changed and link to the relevant diff
+   or commit, together with the actual passing results.
+
+In the pull request, include the branch or commit, Python and pytest versions,
+commands run, and the test summary for each step. Attach terminal output,
+screenshots, or CI log links that show the actual red, green, and post-refactor
+runs. Do not invent or recreate results after the fact, and do not include
+secrets from `.env` in evidence.
 
 ## Development Notes
 
