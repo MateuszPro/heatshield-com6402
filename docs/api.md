@@ -60,7 +60,7 @@ Implemented by Jude in the Flask API. Fields, rules and values below are proposa
 | Field | Rules |
 | --- | --- |
 | resident_name | Not blank |
-| phone_number | 7-20 characters: digits, spaces, `()`, `-`, optional leading `+` |
+| phone_number | Optional leading `+`, then digits, spaces, `()` and `-`; must contain 7 to 15 actual digits (so `-------` is rejected) |
 | town_city | Not blank |
 | area | Not blank; neighbourhood or ward used for area filtering |
 | category | `cooling_space`, `welfare_visit` or `practical_assistance` |
@@ -113,16 +113,42 @@ Validation failure — **400 Bad Request**, `error.code` `invalid_request`, usin
 | Missing required field | `"area": "This field is required."` |
 | Blank, non-text or over-long value | `"resident_name": "Must not be blank."` |
 | Unknown category or priority | `"category": "Must be one of: ..."` |
-| Invalid phone number | `"phone_number": "Must be a valid phone number."` |
+| Invalid phone number (wrong characters, or fewer than 7 or more than 15 digits) | `"phone_number": "Must be a valid phone number with 7 to 15 digits."` |
 | Server-set or unknown field sent | `"status": "This field is not accepted."` |
 
 Messages never echo submitted personal details or internal database errors.
 
 **Storage:** the `support_requests` table in a Flask-owned SQLite file, by default `instance/heatshield.sqlite3` (git-ignored). Tests use a temporary database through the `DATABASE` config key.
 
-**Not yet implemented in US04a:** staff authentication (Section 8 is still undecided), updating requests (US04b), listing/filtering (US05) and duplicate detection (US11). Status currently has only the value `open`; US04b will define the full status list.
+**Access control — currently unauthenticated:** `POST /api/requests` has **no authentication yet**. Section 7 requires staff authorisation for mutation endpoints and Trello US06a assigns protection of the support request operations to Jude, so this endpoint **must be protected under US06a before the integrated staff workflow is considered complete**. US04a deliberately does not add its own authentication scheme, and the endpoint does not accept a client-supplied staff identity. Once the shared mechanism from Section 8 is agreed, the endpoint should take the staff identity from the authenticated session or token only. Until then, it must not be exposed beyond local development and testing.
 
-**Points for confirmation:** the route `POST /api/requests`; the identifiers `welfare_visit` and `practical_assistance`; the priority values; `area` as free text; the database location and migration ownership (Section 15, point 4); and the additional `fields` object in 400 responses.
+#### Shared Flask SQLite database
+
+`DATABASE` (Flask config key) and `get_db()` in `backend/heatshield_api/db.py` are intended as the single shared SQLite foundation for the Flask API, not only for support requests:
+
+- `create_app()` sets `DATABASE` (default `instance/heatshield.sqlite3`; tests override it with a temporary file) and calls `init_db()`.
+- `get_db()` returns one connection per request, with `sqlite3.Row` rows, and `close_db()` closes it when the request ends. Every blueprint, including bookings, centres and audit code, should call `get_db()` instead of opening its own connection.
+- Tables are created in `init_db()` from the `SCHEMA` string using `CREATE TABLE IF NOT EXISTS`. Currently only `support_requests` exists. Other tables (for example `cooling_centres`, `bookings`, `audit_logs`) should be added to that same schema by the story that needs them, so that setup is not duplicated.
+- Foreign keys such as `bookings.request_id` refer to `support_requests.id`. SQLite does not enforce foreign keys until `PRAGMA foreign_keys = ON` is executed on each connection. `get_db()` does not do this yet, so whoever adds the first foreign key must add it (or agree to enforce the check in application code).
+- There is no migration tool. `IF NOT EXISTS` creates missing tables but does not alter existing ones, so changing an existing table's columns needs an agreed approach (see the open points below and Section 15, point 4).
+
+**Not yet implemented in US04a:** updating requests (US04b), listing/filtering (US05) and duplicate detection (US11). Status currently has only the value `open`; US04b will define the full status list.
+
+#### Field values: rationale and status of agreement
+
+Trello US04a only says "such as status, priority, area filtering", and US05 requires filters for category, status, operational priority and area. Neither Trello nor Section 3 defines the values, so the values below are **proposals, not agreed decisions**.
+
+| Field | Proposed value(s) | Rationale | Needs agreement |
+| --- | --- | --- | --- |
+| `town_city` | free text | Required by Section 3 for duplicate detection and identifies the resident's town or city | Already requested by Section 3 |
+| `area` | free text, required | US05 needs an area filter, and `town_city` alone is too coarse for a large town or city. It describes the neighbourhood or operational area | Whether `area` should be required (not in Section 3), and whether it should become a fixed list |
+| `category` | `cooling_space`, `welfare_visit`, `practical_assistance` | Names match the three Trello categories; `cooling_space` is the identifier the contract already uses for bookings | Whether the other two identifiers suit the Django forms |
+| `priority` | `low`, `medium` (default), `high`, `urgent` | A simple ordered scale for operational priority; US05 filters on it | Whether these values and the default suit Django forms and the booking flow |
+| `status` | `open` only so far | Trello US04b says the team agrees the status values; US04a only needs a starting status | Full status list, to be defined in US04b |
+
+Mateusz's review asked about `area` and the category and priority values specifically. Django forms and the booking flow should treat these values as provisional until confirmed.
+
+**Other points for confirmation:** the route `POST /api/requests`; the additional `fields` object in 400 responses; and database migration ownership (Section 15, point 4).
 
 ## 4. Centre availability — GET /api/centres
 

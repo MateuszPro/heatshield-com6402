@@ -12,7 +12,17 @@ PRIORITIES = ("low", "medium", "high", "urgent")
 REQUIRED_FIELDS = ("resident_name", "phone_number", "town_city", "area", "category")
 ALLOWED_FIELDS = REQUIRED_FIELDS + ("priority",)
 MAX_LENGTH = 100
-PHONE_PATTERN = re.compile(r"^\+?[0-9 ()-]{7,20}$")
+PHONE_FORMAT = re.compile(r"^\+?[0-9 ()-]+$")
+MIN_PHONE_DIGITS = 7
+MAX_PHONE_DIGITS = 15
+
+
+def is_valid_phone(value):
+    """Allow an optional leading +, spaces, hyphens and brackets, with 7-15 digits."""
+    digits = sum(character.isdigit() for character in value)
+    return bool(PHONE_FORMAT.match(value)) and (
+        MIN_PHONE_DIGITS <= digits <= MAX_PHONE_DIGITS
+    )
 
 
 def error_response(message, fields=None, status=400):
@@ -54,8 +64,8 @@ def validate(data):
         problems["category"] = "Must be one of: " + ", ".join(CATEGORIES) + "."
     if "priority" in clean and clean["priority"] not in PRIORITIES:
         problems["priority"] = "Must be one of: " + ", ".join(PRIORITIES) + "."
-    if "phone_number" in clean and not PHONE_PATTERN.match(clean["phone_number"]):
-        problems["phone_number"] = "Must be a valid phone number."
+    if "phone_number" in clean and not is_valid_phone(clean["phone_number"]):
+        problems["phone_number"] = "Must be a valid phone number with 7 to 15 digits."
 
     return clean, problems
 
