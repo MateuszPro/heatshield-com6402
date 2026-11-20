@@ -1,6 +1,6 @@
 # HeatShield — API Integration Contract
 
-**Version:** 0.1 (initial design)  
+**Version:** 0.2 (revised after Andre's review; pending approval)  
 **Owner:** Mateusz  
 **Module:** COM6402 Agile Programming  
 
@@ -49,7 +49,7 @@ For duplicate detection we propose these support request fields:
 
 Jude owns the rest of his request model and API, including status, priority and filtering. The extra resident fields are a proposed integration requirement and should be reflected in Jude's form/model after review. The booking table does **not** duplicate these personal details.
 
-**Privacy:** Use fictional residents in tests and demonstrations. Restrict access to personal details; do not put them in audit details, AI inputs unless necessary and agreed, or anonymous exports.
+**Privacy (mandatory):** Use fictional residents in tests and demonstrations. Restrict access to residents' personal details. **Never include personal data, API keys or other secrets in AI prompts, AI input/context or source repositories.** In particular, `resident_name`, `phone_number`, identifying location details, personal descriptions and other identifying fields must **never** be sent to the AI. Provide only the minimum non-personal structured information needed for a suggestion. Do not include personal details in audit events or aggregated exports. Andre's AI integration must enforce this exclusion before any AI call.
 
 ## 4. Centre availability — GET /api/centres
 
@@ -112,6 +112,8 @@ Successful example response (HTTP 201 Created, Location: /api/bookings/25):
 
 Cancellation releases capacity while preserving booking history. Moving a booking between centres uses the dedicated reassignment operation, not PATCH.
 
+**Idempotent cancellation:** The first successful `PATCH /api/bookings/{id}` with `{"status":"cancelled"}` returns **200 OK** with the updated booking and creates one `booking.cancelled` audit event. Repeating the same cancellation on a booking already cancelled also returns **200 OK** with its current representation, but **must not** change the timestamps, consume capacity or write another success audit event. Invalid state changes other than this no-op remain subject to validation.
+
 ## 7. Errors and access control
 
 Standard error JSON:
@@ -131,6 +133,26 @@ Standard error JSON:
 | 404 | Referenced support request, centre or booking does not exist |
 | 409 | Centre full/closed; duplicate active booking; invalid reassignment |
 | 500 | Unexpected server-side error (without exposing sensitive details) |
+
+**Stable machine-readable `error.code` values** (clients must inspect the code as well as the HTTP status):
+
+| HTTP | `error.code` | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_request` | Missing, malformed or invalid request fields |
+| 401 | `unauthenticated` | No valid staff authentication |
+| 403 | `forbidden` | Staff member lacks permission |
+| 404 | `request_not_found` | Support request does not exist |
+| 404 | `centre_not_found` | Cooling centre does not exist |
+| 404 | `booking_not_found` | Booking does not exist |
+| 404 | `suggestion_not_found` | AI suggestion does not exist |
+| 409 | `centre_full` | No bookable capacity at the selected centre |
+| 409 | `centre_closed` | Selected centre is not open for bookings |
+| 409 | `duplicate_active_booking` | Support request already has an active booking |
+| 409 | `request_not_cooling_space` | Support request is not eligible for cooling-space booking |
+| 409 | `invalid_reassignment` | Booking cannot be moved to that centre or in its current state |
+| 409 | `suggestion_not_pending` | AI suggestion has already been approved or rejected |
+
+All endpoints must return the same JSON error envelope; avoid exposing personal details, tokens or internal database errors in `message`. The `409` codes let Django and Andre's AI workflow distinguish capacity conflicts from other business-rule conflicts.
 
 All mutation endpoints require authorised staff. Health checking may remain public. Other read endpoints require staff access under the agreed permissions policy. On failure, records and centre capacity must remain unchanged, with no misleading success audit event.
 
@@ -154,7 +176,9 @@ Mateusz will implement a shared Flask audit function and SQLite audit_logs table
 - entity_type and entity_id
 - verified staff_user_id
 - server-generated UTC created_at
-- relevant non-sensitive details (for example, the previous/new centre IDs)
+- relevant non-sensitive details (for example, the previous/new centre IDs, or an AI `suggestion_id`)
+
+For an AI approval/rejection, use the existing **verified `staff_user_id`** and include the `suggestion_id` in non-sensitive audit details; never accept an approving staff ID supplied by an AI model or client.
 
 Audit records are append-only through normal application operations. Save the business change and its audit event atomically. Jude can call the same function for support request status changes; Andre can call it for AI approval/rejection events.
 
@@ -182,6 +206,17 @@ Mateusz will use Jude's existing support request data to flag **possible** dupli
 - A possible match across distinct requests triggers a staff review; it should not silently delete data or automatically reject a legitimate repeat request.
 - Matching rules, false positives and missed matches must be documented and tested.
 
+**Proposed duplicate-candidates response (HTTP 200):**
+
+    GET /api/requests/12/duplicate-candidates
+
+    {
+      "request_id": 12,
+      "candidate_request_ids": [18, 27]
+    }
+
+Return `"candidate_request_ids": []` when no candidates exist. Only request IDs are returned: never include resident names, telephone numbers, locations or matching personal fields in this response. Staff must use the authorised support-request UI to review any details necessary for a decision.
+
 Proposed review request:
 
     POST /api/requests/12/duplicate-reviews
@@ -199,16 +234,31 @@ Do not export resident names, telephone numbers, descriptions or other identifyi
 
 Andre owns AI suggestions and staff approval. AI suggestions **cannot confirm bookings without human approval**.
 
-When authorised staff approve an AI suggestion requiring a booking, Andre's workflow must call Mateusz's validated booking operation or the same BookingService. Andre must not write bookings directly or implement a different capacity rule. The same full/closed-centre and authorisation checks apply.
+**Proposed AI endpoints (staff-authorised, with details owned by Andre):**
 
-Andre may use the shared audit function for approval and rejection decisions.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | /api/ai/suggestions | List suggestions available for staff review |
+| POST | /api/ai/suggestions | Create/store a proposed suggestion in `pending` state |
+| POST | /api/ai/suggestions/{id}/approve | Staff approves a pending suggestion |
+| POST | /api/ai/suggestions/{id}/reject | Staff rejects a pending suggestion |
+
+- A suggestion starts as `pending`; only authorised staff may approve or reject it. Andre will supply detailed request/response schemas, including whether a suggestion proposes a booking, in a follow-up change for review.
+- For an approval requiring a booking, call the **same shared `BookingService` in-process** that manual bookings use. Do **not** write booking records directly, create an alternative capacity rule or bypass staff authentication.
+- **Revalidate centre capacity and open status at approval time** inside the booking transaction. If the centre is full or closed, respond with **409 Conflict** and `centre_full` or `centre_closed`; **leave the suggestion `pending`**, create no booking and record no success audit event. This allows staff to reconsider or reject the suggestion.
+- A successful approval and its booking/audit changes must be consistent and atomic. The audit event records **`suggestion_id` and the authenticated approving `staff_user_id`**. Rejections are also audited using the shared mechanism, without personal data.
+- An approval/rejection of a suggestion that is no longer pending returns **409** with `suggestion_not_pending`; retries must not create duplicate bookings or approval events.
+- **AI failure, unavailability or timeout must never block manual staff bookings.** The manual booking path uses `BookingService` independently of the AI provider.
+- Enforce the Section 3 rule: **never send residents' personal data or secrets to AI**.
+
+Andre owns implementation of these endpoints and their detailed payloads. The team should review the schema before implementation.
 
 ## 14. Testing, reviews and CI (D11/D13)
 
 - Use pytest with isolated SQLite test data for repeatable unit/API tests.
-- Verify successful creation, cancellation, capacity, validation errors, permissions, rollback and audit consistency.
+- Verify successful creation, idempotent cancellation (including no duplicate audit event), capacity, stable error codes, validation errors, permissions, rollback and audit consistency.
 - Include a concurrent booking test using **separate SQLite connections** to prove the last place cannot be allocated twice.
-- Jude tests Django-to-Flask integration and user-facing errors; Andre tests AI approval integration.
+- Jude tests Django-to-Flask integration and user-facing error codes; Andre tests AI approval integration, pending-state behaviour after 409 conflicts, absence of personal data in AI inputs, and manual-booking availability during AI failure/timeouts.
 - Mateusz tests his booking, security, audit, centre-closure, reassignment, duplicate-detection and reporting functionality.
 - Use feature branches and Pull Requests under docs/collaboration.md; have a teammate review changes.
 - Once the essential tests are available, US14 may add a GitHub Actions Pull Request workflow. Tests must not rely on private API credentials.
@@ -217,7 +267,7 @@ Andre may use the shared audit function for approval and rejection decisions.
 
 1. Jude: confirm the request ID and proposed resident field names in the support request model/form.
 2. Jude and Andre: confirm who will configure Django authentication and the signed-token claims/permissions.
-3. Andre: confirm approved AI bookings will pass through the shared booking validation.
+3. Andre: provide detailed request/response schemas for the Section 13 AI endpoints in a follow-up change and confirm approval runs through the shared `BookingService`.
 4. All: confirm who owns business-database migrations and how the Django and Flask components share the project setup.
 5. All: check closure and reassignment against Francis's detailed change request.
 
