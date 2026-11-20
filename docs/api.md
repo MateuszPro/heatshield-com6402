@@ -51,6 +51,79 @@ Jude owns the rest of his request model and API, including status, priority and 
 
 **Privacy (mandatory):** Use fictional residents in tests and demonstrations. Restrict access to residents' personal details. **Never include personal data, API keys or other secrets in AI prompts, AI input/context or source repositories.** In particular, `resident_name`, `phone_number`, identifying location details, personal descriptions and other identifying fields must **never** be sent to the AI. Provide only the minimum non-personal structured information needed for a suggestion. Do not include personal details in audit events or aggregated exports. Andre's AI integration must enforce this exclusion before any AI call.
 
+### 3.1 Create support request — POST /api/requests (US04a)
+
+Implemented by Jude in the Flask API. Fields, rules and values below are proposals for team confirmation (see the points at the end of this subsection). Examples use fictional residents.
+
+**Required fields** (all text, whitespace trimmed, 1-100 characters):
+
+| Field | Rules |
+| --- | --- |
+| resident_name | Not blank |
+| phone_number | 7-20 characters: digits, spaces, `()`, `-`, optional leading `+` |
+| town_city | Not blank |
+| area | Not blank; neighbourhood or ward used for area filtering |
+| category | `cooling_space`, `welfare_visit` or `practical_assistance` |
+
+**Optional field:** `priority` — `low`, `medium` (default), `high` or `urgent`.
+
+**Set by the server (rejected with 400 if sent):** `id`, `status` (starts as `open`), `created_at`, `updated_at`. Any other unknown field is also rejected. The returned `id` is the integer later used as `request_id` by bookings.
+
+Example request:
+
+    {
+      "resident_name": "Test Resident",
+      "phone_number": "07700 900123",
+      "town_city": "Bolton",
+      "area": "Town Centre",
+      "category": "cooling_space",
+      "priority": "high"
+    }
+
+Success — **201 Created**, with header `Location: /api/requests/1`:
+
+    {
+      "id": 1,
+      "resident_name": "Test Resident",
+      "phone_number": "07700 900123",
+      "town_city": "Bolton",
+      "area": "Town Centre",
+      "category": "cooling_space",
+      "status": "open",
+      "priority": "high",
+      "created_at": "2026-11-20T10:00:00Z",
+      "updated_at": "2026-11-20T10:00:00Z"
+    }
+
+Validation failure — **400 Bad Request**, `error.code` `invalid_request`, using the Section 7 envelope with an additional optional `fields` object naming each problem field:
+
+    {
+      "error": {
+        "code": "invalid_request",
+        "message": "Some fields are missing or invalid.",
+        "fields": {
+          "category": "Must be one of: cooling_space, welfare_visit, practical_assistance."
+        }
+      }
+    }
+
+| Cause | Example `fields` entry |
+| --- | --- |
+| Body missing, not valid JSON, or not a JSON object | none (message only) |
+| Missing required field | `"area": "This field is required."` |
+| Blank, non-text or over-long value | `"resident_name": "Must not be blank."` |
+| Unknown category or priority | `"category": "Must be one of: ..."` |
+| Invalid phone number | `"phone_number": "Must be a valid phone number."` |
+| Server-set or unknown field sent | `"status": "This field is not accepted."` |
+
+Messages never echo submitted personal details or internal database errors.
+
+**Storage:** the `support_requests` table in a Flask-owned SQLite file, by default `instance/heatshield.sqlite3` (git-ignored). Tests use a temporary database through the `DATABASE` config key.
+
+**Not yet implemented in US04a:** staff authentication (Section 8 is still undecided), updating requests (US04b), listing/filtering (US05) and duplicate detection (US11). Status currently has only the value `open`; US04b will define the full status list.
+
+**Points for confirmation:** the route `POST /api/requests`; the identifiers `welfare_visit` and `practical_assistance`; the priority values; `area` as free text; the database location and migration ownership (Section 15, point 4); and the additional `fields` object in 400 responses.
+
 ## 4. Centre availability — GET /api/centres
 
 Example response (HTTP 200):
