@@ -266,7 +266,7 @@ To be added after testing.
 The AI adapter fails (timeout or error) while staff are processing a fictional request. Manual coordination must still work.
 
 ### Test Data
-- Resident request (fictional): "I need help finding a cooling space for next week."
+- Resident request (fictional): "I need help finding a cooling space for tomorrow."
 - AI adapter: configured to raise a timeout error
 - Cooling Centre A: Open, capacity 10, active bookings 3
 
