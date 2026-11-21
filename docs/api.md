@@ -34,7 +34,7 @@ The configured base URL must be absolute HTTP or HTTPS, with a valid hostname an
 | POST | `/api/bookings` | Create a booking (US04c/US04d) | `bookings:write` |
 | PATCH | `/api/bookings/{id}` | Cancel a booking | `bookings:write` |
 
-Jude's request endpoints are described in Sections 3.1 to 3.3. They now use the existing Flask staff verifier with request-specific permissions. Status auditing and the remaining request/booking rules are still outstanding.
+Jude's request endpoints are described in Sections 3.1 to 3.3. They use the existing Flask staff verifier with request-specific permissions and enforce the request/booking rules below. Staff-attributed status auditing remains outstanding.
 
 ### Planned later contracts
 
@@ -142,7 +142,7 @@ Messages never echo submitted personal details or internal database errors.
 
 **Audit logging — outstanding (US06b):** staff-attributed audit logging of status changes is not included in this integrated baseline. The shared audit function and table described in Section 9 have not been merged here. See Section 3.2 for the required transaction behaviour.
 
-**Status values — provisional:** the current code accepts `open`, `in_progress`, `resolved` and `cancelled`. This list and any transition rules still require team confirmation before being treated as the agreed policy.
+**Status values and booking eligibility:** requests accept `open`, `in_progress`, `resolved` and `cancelled`. New bookings require `open` or `in_progress`. A request with an active booking cannot change to `resolved` or `cancelled` until that booking is cancelled. Section 3.2 defines these implemented consistency rules; broader lifecycle restrictions, such as whether a cancelled request may be reopened, remain a separate team decision.
 
 #### Shared Flask SQLite database
 
@@ -160,23 +160,23 @@ Messages never echo submitted personal details or internal database errors.
 
 The foreign keys link bookings to existing support requests and centres. The partial unique index `idx_bookings_one_active_per_request` on `bookings(request_id) WHERE status = 'active'` prevents a request from having two active bookings, including direct database writes. A cancelled booking remains in history and does not prevent a later active booking.
 
-**Transaction behaviour:** `BookingService.create_booking()` and `cancel_booking()` issue `BEGIN IMMEDIATE` before reading and changing booking data. Creation checks eligibility, centre state, duplicate active bookings and capacity while holding the write transaction, then inserts and commits. Errors trigger rollback and are re-raised; unrelated failures are not hidden. Cancellation commits its status change, or rolls back the no-op transaction if the booking was already cancelled. The service owns its transaction; atomic AI approval is a follow-up requirement in Section 13.
+**Transaction behaviour:** `BookingService.create_booking()` and `cancel_booking()` issue `BEGIN IMMEDIATE` before reading and changing booking data. Creation checks request category and status, centre state, duplicate active bookings and capacity while holding the write transaction, then inserts and commits. Request PATCH uses the same write-lock strategy to re-read the current request, check active bookings and save compatible changes atomically. This serialises booking creation against category/status updates in either operation order. Errors trigger rollback and are re-raised; unrelated failures are not hidden. Cancellation commits its status change, or rolls back the no-op transaction if the booking was already cancelled. The booking service owns its transaction; atomic AI approval is a follow-up requirement in Section 13.
 
 **Schema follow-up:** `CREATE TABLE IF NOT EXISTS` is not a versioned migration mechanism and does not alter existing schemas. The team must agree ownership and a migration approach before changing existing business tables. Django's authentication migrations affect its separate database and do not migrate Flask's business database. No versioned Flask migration framework is currently configured.
 
-**Not yet implemented in this baseline:** duplicate detection (US11), staff-attributed status auditing and the cross-feature rules listed in Section 3.2. Request creation, updates, listing, search, filtering and staff access control are implemented.
+**Not yet implemented in this baseline:** duplicate detection (US11) and staff-attributed status auditing. Request creation, updates, listing, search, filtering, staff access control and the request/booking consistency rules in Section 3.2 are implemented.
 
 #### Field values: rationale and status of agreement
 
-The request routes currently implement the values below. The earlier contract recorded them as **proposals for wider team agreement**, because Trello US04a does not prescribe the values and US05 needs category, status, operational priority and area filters. Describing the current code does not imply that these open design decisions have been approved.
+The request routes currently implement the values below. The earlier contract recorded them as **proposals for wider team agreement**, because Trello US04a does not prescribe the values and US05 needs category, status, operational priority and area filters. The booking eligibility and active-booking guards are now agreed and implemented. The remaining field/form and broader lifecycle decisions are identified in the final column.
 
-| Field | Proposed value(s) | Rationale | Needs agreement |
+| Field | Current value(s) | Rationale | Remaining decisions |
 | --- | --- | --- | --- |
 | `town_city` | free text | Required by Section 3 for duplicate detection and identifies the resident's town or city | Already requested by Section 3 |
 | `area` | free text, required | US05 needs an area filter, and `town_city` alone is too coarse for a large town or city. It describes the neighbourhood or operational area | Whether `area` should be required (not in Section 3), and whether it should become a fixed list |
 | `category` | `cooling_space`, `welfare_visit`, `practical_assistance` | Names match the three Trello categories; `cooling_space` is the identifier the contract already uses for bookings | Whether the other two identifiers suit the Django forms |
 | `priority` | `low`, `medium` (default), `high`, `urgent` | A simple ordered scale for operational priority; US05 filters on it | Whether these values and the default suit Django forms and the booking flow |
-| `status` | `open` (set on creation), `in_progress`, `resolved`, `cancelled` | Trello US04b says welfare visits and practical assistance only need status tracking, so a short lifecycle is enough: new, being handled, finished, withdrawn. No visit scheduling states | The full status list and any rules about which status can follow which (none are enforced yet) |
+| `status` | `open` (set on creation), `in_progress`, `resolved`, `cancelled` | Trello US04b says welfare visits and practical assistance only need status tracking. Booking creation accepts only `open` or `in_progress`; an active booking blocks a change to `resolved` or `cancelled` | Broader lifecycle restrictions, such as whether a cancelled request may be reopened |
 
 Mateusz's review asked about `area` and the category and priority values specifically. Django forms and the booking flow should treat these values as provisional until confirmed.
 
@@ -186,7 +186,7 @@ Mateusz's review asked about `area` and the category and priority values specifi
 
 Partially updates one existing request. Send only the fields to change. Examples use fictional residents.
 
-**Accepted fields:** `resident_name`, `phone_number`, `town_city`, `area`, `category`, `priority` and `status`, all with the same rules as 3.1. `status` must be one of `open`, `in_progress`, `resolved` or `cancelled` (**provisional**, see the field values table above).
+**Accepted fields:** `resident_name`, `phone_number`, `town_city`, `area`, `category`, `priority` and `status`, all with the same rules as 3.1. `status` must be one of `open`, `in_progress`, `resolved` or `cancelled`; active-booking restrictions apply as described below.
 
 **Never accepted:** `id`, `created_at`, `updated_at` and anything else not listed, including any staff identity such as `staff_id` or `updated_by`. These are rejected with 400.
 
@@ -194,8 +194,9 @@ Partially updates one existing request. Send only the fields to change. Examples
 
 - The request must exist, otherwise **404** `request_not_found`. A non-numeric id also returns this 404.
 - All submitted fields are validated together. If any value is invalid, **nothing is changed**.
+- If an active booking exists, changing `category` away from `cooling_space` or changing `status` to `resolved` or `cancelled` returns **409** `active_booking_conflict`, with a message instructing staff to cancel the booking first. The entire update is rejected: no other submitted fields, request timestamps, booking records or capacity change. Cancelled booking history does not block these changes.
 - Only genuine changes are saved. `id` and `created_at` never change; `updated_at` changes only when at least one value actually changed, and then it is always strictly later than the previous value (even for an edit made in the same instant as creation). Repeating an identical update returns 200 and leaves the record, including `updated_at`, untouched.
-- The read used for comparison, timestamp calculation and write are serialised in a SQLite `BEGIN IMMEDIATE` transaction. The current row is re-read after acquiring the write lock, so concurrent updates calculate `updated_at` from the latest committed version.
+- The read used for comparison, active-booking check, timestamp calculation and write are serialised in a SQLite `BEGIN IMMEDIATE` transaction. The current row is re-read after acquiring the write lock, so concurrent updates calculate `updated_at` from the latest committed version, and booking creation cannot slip between the guard and the update.
 - The response is the complete updated request, so the new values can be checked immediately. They can also be retrieved later with `GET /api/requests`.
 
 Example request to `PATCH /api/requests/1`:
@@ -226,6 +227,7 @@ Errors:
 | --- | --- | --- |
 | 400 | `invalid_request` | Body missing, malformed, not a JSON object or empty `{}`; or an invalid value (`fields` names the field, e.g. `"status": "Must be one of: open, in_progress, resolved, cancelled."`, `"phone_number": "Must be a valid phone number with 7 to 15 digits."`) |
 | 404 | `request_not_found` | No request with that id |
+| 409 | `active_booking_conflict` | An active booking must be cancelled before changing category away from `cooling_space` or status to `resolved` or `cancelled` |
 
     {
       "error": {
@@ -240,11 +242,13 @@ Errors:
 
 - **Audit logging (Section 9, US06b):** the shared audit function and `audit_logs` table are not included in this integrated baseline. When integrated, a successful **status change** must call that function inside the same transaction as the update, recording the request, the old and new status and the authenticated staff member from the verified token. Failed updates and no-op updates must not create success audit events. Status changes currently record no staff member, so the US04b criterion "Status changes record the staff member and timestamp" is **not yet met**. Only `updated_at` records when the change happened.
 
-**Outstanding request/booking integration:**
+**Implemented request/booking consistency:**
 
-- The booking and request routes now share the same application and database, but request updates currently permit changing `category` without checking for an active booking. Before this integration is complete, a change away from `cooling_space` must check the booking and update the request within one transaction; reject a conflicting change with 409 and an agreed error code. This guard is **not implemented here**.
-- Staff-attributed status audit events remain outstanding under US06b. The request update and its future audit event must commit or roll back together.
-- The team must agree which request statuses allow a new booking and what happens to an active booking when its request is cancelled or resolved. Currently, booking creation does not check request status, and changing request status does not cancel an existing booking. No automatic cancellation or terminal-status policy has been agreed or implemented here.
+- New bookings require category `cooling_space` and status `open` or `in_progress`. `BookingService` checks the current request inside its existing `BEGIN IMMEDIATE` transaction, including when called directly. A different category returns 409 `request_not_cooling_space`; an ineligible status returns 409 `request_not_bookable` before any booking is inserted.
+- An active booking blocks the incompatible request changes described above with 409 `active_booking_conflict`. Staff must cancel the booking first, then update the request. Compatible changes, including `open` to `in_progress` and genuine no-op updates, retain their existing behaviour.
+- Only active bookings block request changes. Cancelled records remain as history and do not block a later category or status change.
+- Neither operation automatically changes the other record: changing a request never cancels a booking, and cancelling a booking never changes request status. Rejected operations leave request and booking data, timestamps and capacity unchanged.
+- Both paths acquire the SQLite write lock before their consistency check. If an incompatible request update commits first, subsequent booking creation rejects the current category/status. If booking creation commits first, the incompatible request update finds the active booking and rejects it.
 
 ### 3.3 List, search and filter support requests — GET /api/requests (US05)
 
@@ -305,11 +309,10 @@ An unknown area is not an error; it simply matches nothing. All listing, search 
 
 **Decisions for Mateusz and the team (all provisional until confirmed):**
 
-1. The status list and its names (3.2), and whether status changes should be restricted (for example no reopening a cancelled request).
+1. Whether broader lifecycle restrictions are needed beyond the implemented booking rules (for example no reopening a cancelled request). No such additional transition restrictions are currently enforced.
 2. Whether resident-name or phone-number lookup is needed, and if so, what privacy-safe approach the team agrees on (for example a request body instead of URL query parameters, plus appropriate access-log handling). Neither is searchable in the current implementation.
-3. Confirm the active-booking/category guard described in Section 3.2, its 409 error code, and the rules linking request statuses to bookings. Bookings now exist, but these guards and status rules are not enforced.
-4. The current response wrapper (`count` and `results`) and `id` ordering. There is no pagination; agree any pagination requirement when building the Django list.
-5. How the audit function (Section 9) is called and what an audit event stores for a status change.
+3. The current response wrapper (`count` and `results`) and `id` ordering. There is no pagination; agree any pagination requirement when building the Django list.
+4. How the audit function (Section 9) is called and what an audit event stores for a status change.
 
 ## 4. Centre availability — GET /api/centres
 
@@ -355,7 +358,7 @@ Successful example response (HTTP 201 Created, Location: /api/bookings/25):
 **Current booking rules:**
 
 - One active booking reserves one place for the single simulated heatwave session.
-- The linked support request must exist and have category `cooling_space`. Request status is not checked yet; the required status/booking policy remains an open point in Section 3.2.
+- The linked support request must exist, have category `cooling_space` and have status `open` or `in_progress`. A different category returns 409 `request_not_cooling_space`; any other status returns 409 `request_not_bookable`. The service checks status after category and before centre checks, inside its write transaction.
 - The centre must exist, be open and have free capacity.
 - A support request can have at most one active booking.
 - The JSON object must contain exactly `request_id` and `centre_id`; client input never supplies the authenticated staff identity.
@@ -381,7 +384,7 @@ All booking IDs accepted by the implemented endpoints use the inclusive range **
 
       {"status": "cancelled"}
 
-Cancellation changes `status` to `cancelled`, clears `needs_reassignment`, updates the timestamp and releases capacity while preserving the booking record. Unknown valid IDs return 404. Invalid bodies return 400. Moving between centres is planned under the separate reassignment operation, not PATCH.
+Cancellation changes `status` to `cancelled`, clears `needs_reassignment`, updates the timestamp and releases capacity while preserving the booking record. It does not change the linked request status. Staff can then update that request separately, including resolving/cancelling it or changing its category. Unknown valid IDs return 404. Invalid bodies return 400. Moving between centres is planned under the separate reassignment operation, not PATCH.
 
 New booking timestamps use UTC ISO 8601 with milliseconds and a trailing `Z`; creation sets both timestamps to the same value. The first cancellation compares the current time, truncated to milliseconds, with the stored `updated_at` as timezone-aware datetimes inside the existing write transaction. If the clock has not advanced far enough or has moved backwards, cancellation uses the next representable millisecond after the stored value. Legacy whole-second timestamps remain supported, and `created_at` is never rewritten.
 
@@ -412,6 +415,8 @@ Clients should inspect `error.code` as well as HTTP status. Validation and busin
 | 409 | `centre_closed` | Centre is closed |
 | 409 | `duplicate_active_booking` | Request already has an active booking |
 | 409 | `request_not_cooling_space` | Request has another assistance category |
+| 409 | `request_not_bookable` | Request status is not `open` or `in_progress` when creating a booking |
+| 409 | `active_booking_conflict` | Cancel the active booking before changing request category away from `cooling_space` or status to `resolved` or `cancelled` |
 | 503 | `auth_unavailable` | Flask's API signing secret is not configured |
 
 The 503 check occurs after a syntactically valid Bearer header is supplied; a missing header still returns 401. Authentication and permission decorators run before matched request and booking handlers validate input, so unauthenticated and under-permitted requests remain 401 and 403 respectively. Unexpected server failures are not broadly caught and disguised as input errors.
@@ -561,10 +566,10 @@ Andre owns implementation of these endpoints and their detailed payloads. The te
 - `python frontend/manage.py test config.tests config.tests_integration -v 1` runs the separate Django suite with test users, groups, sessions and templates. Flask responses are mocked: these are not browser tests or live HTTP tests between servers.
 - Run `python frontend/manage.py check` and `git diff --check`; inspect untracked files separately. Pytest alone is not the full project test suite.
 - ID regressions are grouped in `tests/test_booking_id_validation.py`, including the SQLite boundary, long query IDs, leading zeroes and unchanged data after invalid writes. The existing concurrent booking test uses separate SQLite connections to check that the last place cannot be allocated twice.
+- Request/booking rule regressions are grouped in `tests/test_request_booking_consistency.py`. They cover booking eligibility through the API, active-booking update conflicts, unchanged data and timestamps on rejection, cancelled history, compatible/no-op updates and cancellation followed by a request update. Six deterministic concurrency cases exercise both operation orders for terminal-status and category changes using separate SQLite connections.
 
 **Retained later verification requirements:**
 
-- Support-request integration still needs tests for the agreed active-booking/category and request-status rules; request access-control tests are now included.
 - Audit implementation must test rollback, request-status audit consistency, and idempotent booking cancellation without duplicate audit events.
 - Jude tests the eventual Django-to-Flask workflows; Andre tests AI approval integration, pending-state behaviour after 409 conflicts, exclusion of personal data from AI input and manual bookings during AI failure/time-outs.
 - Mateusz tests later audit, closure, reassignment, duplicate-detection and reporting functionality when implemented. Existing tests do not verify these planned features.
@@ -573,7 +578,7 @@ Andre owns implementation of these endpoints and their detailed payloads. The te
 
 ## 15. Open points for team review
 
-1. Jude and the team: confirm the implemented request field values for the Django forms, including `area`, category, priority and the provisional status list. Request IDs and resident fields are already present in the Flask model.
+1. Jude and the team: confirm the remaining request field/form choices, including `area`, category and priority, and decide whether broader lifecycle restrictions such as preventing reopening are needed. The request/booking consistency rules in Section 3.2 are implemented. Request IDs and resident fields are already present in the Flask model.
 
 2. Mateusz, Jude and Andre: use the implemented request and booking authentication contract in Section 8. Local administrators provision the documented groups and accounts. Agree permissions and group mapping for the later AI operations before adding those endpoints.
 
@@ -582,5 +587,3 @@ Andre owns implementation of these endpoints and their detailed payloads. The te
 4. All: agree ownership and a versioned migration mechanism for the Flask business database. `CREATE TABLE IF NOT EXISTS` does not alter existing schemas; Django authentication migrations do not migrate Flask tables.
 
 5. All: check closure and reassignment against Francis's detailed change request.
-
-6. Jude and Mateusz: agree and implement the active-booking/category guard and its 409 code, the request statuses that permit booking, and the effect of cancelling or resolving a request with an active booking. Do not infer these rules from the provisional status names.

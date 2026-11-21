@@ -10,7 +10,7 @@ requests_bp = Blueprint("requests", __name__)
 
 CATEGORIES = ("cooling_space", "welfare_visit", "practical_assistance")
 PRIORITIES = ("low", "medium", "high", "urgent")
-# Provisional status list, pending team agreement (see docs/api.md).
+# Support request lifecycle values used by the booking eligibility rules.
 STATUSES = ("open", "in_progress", "resolved", "cancelled")
 REQUIRED_FIELDS = ("resident_name", "phone_number", "town_city", "area", "category")
 CREATE_FIELDS = REQUIRED_FIELDS + ("priority",)
@@ -183,6 +183,23 @@ def update_request(request_id):
             changes = {
                 field: value for field, value in clean.items() if row[field] != value
             }
+            incompatible_change = (
+                ("category" in changes and changes["category"] != "cooling_space")
+                or changes.get("status") in ("resolved", "cancelled")
+            )
+            if incompatible_change:
+                # Check while holding the same write lock as booking creation.
+                active_booking = db.execute(
+                    "SELECT 1 FROM bookings WHERE request_id = ? AND status = 'active'",
+                    (row["id"],),
+                ).fetchone()
+                if active_booking:
+                    return error_response(
+                        "Cancel the active booking before changing its request "
+                        "category or closing the request.",
+                        status=409,
+                        code="active_booking_conflict",
+                    )
             if changes:
                 changes["updated_at"] = newer_than(row["updated_at"])
                 # Column names come from the fixed field lists above, never from the client.

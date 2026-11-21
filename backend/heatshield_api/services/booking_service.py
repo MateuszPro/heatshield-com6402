@@ -47,7 +47,7 @@ class BookingService:
 
             # Check that the support request exists.
             support_request = db.execute(
-                "SELECT id, category FROM support_requests WHERE id = ?",
+                "SELECT id, category, status FROM support_requests WHERE id = ?",
                 (request_id,),
             ).fetchone()
 
@@ -63,6 +63,13 @@ class BookingService:
                 raise BookingError(
                     "request_not_cooling_space",
                     "This request is not for cooling-space assistance.",
+                    409,
+                )
+
+            if support_request["status"] not in ("open", "in_progress"):
+                raise BookingError(
+                    "request_not_bookable",
+                    "Only open or in-progress support requests can be booked.",
                     409,
                 )
 

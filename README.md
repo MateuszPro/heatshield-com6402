@@ -123,11 +123,17 @@ python frontend/manage.py runserver 8000
 
 Log in with an active staff account in a booking group to view centres. Logout uses the existing CSRF-protected POST form. Flask protects the request, centre and booking APIs with a Bearer token; opening those API URLs directly in a browser without a token returns HTTP 401. Request listing, search and filtering require `requests:read`; creating or updating a request requires `requests:write`. A valid token without the endpoint's permission returns HTTP 403. The health check remains public.
 
+## Request and booking workflow
+
+A new booking requires a `cooling_space` request with status `open` or `in_progress`. Other request statuses return HTTP 409 `request_not_bookable`.
+
+While a request has an active booking, cancel that booking before changing the request category away from `cooling_space` or setting its status to `resolved` or `cancelled`. Otherwise the request update returns HTTP 409 `active_booking_conflict` and changes nothing. Cancelled booking history does not block these updates. Cancelling a booking releases its place once and leaves the request status unchanged; update the request separately when needed. See the [API contract](docs/api.md) for the transaction and error details.
+
 ## Testing
 
 Use the project virtual environment and installed pinned dependencies. The project has **two separate test suites**; pytest alone is not the complete suite.
 
-- **`tests/`:** pytest exercises Flask APIs, SQLite constraints, validation, request and booking permissions, cancellation and competing bookings. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
+- **`tests/`:** pytest exercises Flask APIs, SQLite constraints, validation, request and booking permissions, cancellation, competing bookings and request/booking consistency in both concurrent operation orders. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
 - **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. The integration tests **mock Flask responses**; they are not browser tests or live HTTP tests between running servers.
 
 Configure local environment variables first so Django settings can load. Tests use test-only API secrets where authentication is exercised. Running these suites does not require a live Flask server or seeding the development database.
