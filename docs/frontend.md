@@ -3,11 +3,11 @@
 ## Local frontend and API integration
 
 The Django pages are served at `/requests/` (list, search and filters) and
-`/requests/<id>/` (request details and status update). `/` redirects to the
-request list. Django's `config.api` service uses Python's standard-library
-`urllib` to exchange JSON over HTTP with Flask at
-`HEATSHIELD_API_URL` (default `http://127.0.0.1:5000`). The service rejects
-non-loopback API URLs.
+`/requests/<id>/` (request details and status update). `/` is the staff
+dashboard. Django's `config.api` service uses Python's standard-library
+`urllib` to exchange JSON with Flask at `HEATSHIELD_FLASK_API_URL` (default
+`http://127.0.0.1:5000`). The shared URL validation requires HTTPS for remote
+servers, bypasses proxies for loopback HTTP and rejects redirects.
 
 The frontend uses only:
 
@@ -42,20 +42,24 @@ to resubmit a filtered form.
 
 ## Security and integration limitations
 
-The staff interface and Flask request endpoints are **unauthenticated**.
+The pages require active Django staff and the `HeatShield Request Viewers` or
+`HeatShield Request Editors` group. Django issues short-lived request-scoped
+tokens with the authenticated staff ID. Flask verifies `requests:read` for
+listing and `requests:write` for updates, including manually submitted forms.
+Editors receive both permissions; viewers receive read access only.
+
 Resident information is displayed on both list and detail pages. Keep the
 applications bound to loopback for local development, use fictional data only,
-and do not deploy or expose them publicly until the shared US06a staff
-authentication is implemented and agreed.
+and do not treat these development settings as production-ready.
 
 Staff-attributed status-change audit logging is also outstanding under US06b.
-The interface does not claim that status changes have an authenticated staff
-identity or an audit trail. The underlying statuses `open`, `in_progress`,
+Although Flask receives the authenticated staff identity in the token, status
+changes do not yet have a persisted audit trail. The statuses `open`, `in_progress`,
 `resolved` and `cancelled` remain provisional until team agreement.
 
 Bootstrap 5.3.3 CSS and JavaScript are loaded from jsDelivr with Subresource
 Integrity attributes. Internet access is needed for those assets; the custom
 stylesheet provides only small branding and layout adjustments.
 
-For PowerShell run commands and fictional local demonstration records, see the
-[README local interface instructions](../README.md#run-the-support-request-interface-locally).
+For local setup, group provisioning and run commands, see the
+[README local setup](../README.md#local-development-setup).

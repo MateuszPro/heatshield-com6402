@@ -3,7 +3,7 @@ import os
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 from urllib.error import URLError
 
 import pytest
@@ -22,6 +22,23 @@ from django.test import Client, override_settings
 
 from config import api
 from config.api import APIError, APIUnavailable, RequestNotFound
+
+
+@pytest.fixture(autouse=True)
+def staff_authentication():
+    staff = Mock()
+    staff.pk = 17
+    staff.username = "test_editor"
+    staff.is_authenticated = True
+    staff.is_active = True
+    staff.is_staff = True
+    staff.is_superuser = False
+    staff.groups.filter.return_value.exists.return_value = True
+    with (
+        patch("django.contrib.auth.middleware.get_user", return_value=staff),
+        patch("config.api.issue_request_token", return_value="test-token"),
+    ):
+        yield staff
 
 
 @pytest.fixture
@@ -45,11 +62,11 @@ def fictional_request():
     }
 
 
-def test_home_redirects_to_support_requests(client):
+def test_home_displays_staff_dashboard(client):
     response = client.get("/")
 
-    assert response.status_code == 302
-    assert response["Location"] == "/requests/"
+    assert response.status_code == 200
+    assert b"Staff Dashboard" in response.content
 
 
 def test_request_list_renders_fields_and_bootstrap(client, fictional_request):
@@ -130,7 +147,7 @@ def test_details_are_loaded_from_list_api_not_an_individual_get(
     assert b"Casey Example" in response.content
     assert b"07700 900123" in response.content
     assert b'name="csrfmiddlewaretoken"' in response.content
-    request_json.assert_called_once_with("/api/requests", params=None)
+    request_json.assert_called_once_with(ANY, "/api/requests", params=None)
 
 
 def test_missing_detail_returns_branded_404(client):
@@ -156,7 +173,7 @@ def test_successful_status_update_posts_json_to_flask(
     assert response.status_code == 200
     assert response.redirect_chain == [("/requests/17/", 302)]
     assert b"Support request status updated" in response.content
-    update.assert_called_once_with(17, "in_progress")
+    update.assert_called_once_with(ANY, 17, "in_progress")
 
 
 def test_rejected_status_is_not_sent_to_flask(client, fictional_request):
@@ -208,6 +225,22 @@ def test_api_validation_error_is_shown_on_details_page(
     assert b'aria-invalid="true"' in response.content
     assert b'status-help update-error field-errors' in response.content
     assert b'<option value="resolved" selected>' in response.content
+
+
+def test_booking_conflict_is_shown_on_status_update(client, fictional_request):
+    with (
+        patch("config.views.fetch_request", return_value=fictional_request),
+        patch(
+            "config.views.update_request_status",
+            side_effect=APIError("booking_conflict", "Active bookings prevent this update.", 409),
+        ),
+    ):
+        response = client.post("/requests/17/", {"status": "resolved"})
+
+    assert response.status_code == 409
+    assert b"Active bookings prevent this update." in response.content
+    assert b'<option value="resolved" selected>' in response.content
+    assert b"Save status" in response.content
 
 
 def test_missing_request_after_status_form_submission_returns_404(
@@ -266,14 +299,14 @@ def test_search_posts_town_query_and_combined_filters_to_api(
 
     assert response.status_code == 200
     assert b"Casey Example" in response.content
-    assert fetch.call_args_list[0].args == ()
-    assert fetch.call_args_list[1].args == ({
+    assert len(fetch.call_args_list[0].args) == 1
+    assert fetch.call_args_list[1].args[1] == {
         "q": "Bolton",
         "category": "cooling_space",
         "status": "in_progress",
         "priority": "high",
         "area": "Town Centre",
-    },)
+    }
 
 
 @pytest.mark.parametrize(
@@ -290,7 +323,7 @@ def test_search_supports_town_and_area_terms(
         response = client.post("/requests/", {"q": query})
 
     assert response.status_code == 200
-    assert fetch.call_args_list[1].args == ({"q": forwarded_query},)
+    assert fetch.call_args_list[1].args[1] == {"q": forwarded_query}
 
 
 @pytest.mark.parametrize(
@@ -308,8 +341,8 @@ def test_individual_filters_are_forwarded_to_flask(
         response = client.post("/requests/", {field: value})
 
     assert response.status_code == 200
-    assert fetch.call_args_list[0].args == ()
-    assert fetch.call_args_list[1].args == ({field: value},)
+    assert len(fetch.call_args_list[0].args) == 1
+    assert fetch.call_args_list[1].args[1] == {field: value}
 
 
 def test_filter_choices_include_all_areas_even_when_no_results_match(
@@ -335,7 +368,7 @@ def test_empty_filter_submission_loads_unfiltered_records_once(
         response = client.post("/requests/", {})
 
     assert response.status_code == 200
-    fetch.assert_called_once_with()
+    fetch.assert_called_once_with(ANY)
     assert b"Casey Example" in response.content
 
 
@@ -347,8 +380,8 @@ def test_area_filter_uses_a_known_area(client, fictional_request):
         response = client.post("/requests/", {"area": "Town Centre"})
 
     assert response.status_code == 200
-    assert fetch.call_args_list[0].args == ()
-    assert fetch.call_args_list[1].args == ({"area": "Town Centre"},)
+    assert len(fetch.call_args_list[0].args) == 1
+    assert fetch.call_args_list[1].args[1] == {"area": "Town Centre"}
 
 
 @pytest.mark.parametrize("query", ["Casey", "Example", "07700", "900123"])
@@ -361,7 +394,7 @@ def test_personal_search_terms_never_reach_flask(client, fictional_request, quer
     assert response.status_code == 400
     assert b"Names, phone numbers, and custom text are not searchable" in response.content
     assert query.encode() not in response.content
-    fetch.assert_called_once_with()
+    fetch.assert_called_once_with(ANY)
 
 
 def test_invalid_filters_are_reported_without_api_call(
@@ -406,9 +439,9 @@ def make_response(payload, status=200):
     return response
 
 
-def test_http_adapter_encodes_filters_and_decodes_json():
-    with patch("config.api.urlopen", return_value=make_response({"count": 0, "results": []})) as urlopen:
-        result = api.fetch_requests({"q": "Bolton", "area": "Town Centre"})
+def test_http_adapter_encodes_filters_and_decodes_json(staff_authentication):
+    with patch("urllib.request.OpenerDirector.open", return_value=make_response({"count": 0, "results": []})) as urlopen:
+        result = api.fetch_requests(staff_authentication, {"q": "Bolton", "area": "Town Centre"})
 
     assert result == []
     sent_request = urlopen.call_args.args[0]
@@ -416,9 +449,10 @@ def test_http_adapter_encodes_filters_and_decodes_json():
         "/api/requests?q=Bolton&area=Town+Centre"
     )
     assert sent_request.method == "GET"
+    assert sent_request.get_header("Authorization") == "Bearer test-token"
 
 
-def test_http_adapter_sends_status_updates_as_json():
+def test_http_adapter_sends_status_updates_as_json(staff_authentication):
     payload = {
         "id": 17,
         "resident_name": "Casey Example",
@@ -431,8 +465,8 @@ def test_http_adapter_sends_status_updates_as_json():
         "created_at": "2026-11-20T10:00:00.000Z",
         "updated_at": "2026-11-20T10:01:00.000Z",
     }
-    with patch("config.api.urlopen", return_value=make_response(payload)) as urlopen:
-        result = api.update_request_status(17, "resolved")
+    with patch("urllib.request.OpenerDirector.open", return_value=make_response(payload)) as urlopen:
+        result = api.update_request_status(staff_authentication, 17, "resolved")
 
     assert result["status"] == "resolved"
     sent_request = urlopen.call_args.args[0]
@@ -441,7 +475,7 @@ def test_http_adapter_sends_status_updates_as_json():
     assert json.loads(sent_request.data) == {"status": "resolved"}
 
 
-def test_http_adapter_reports_flask_validation_errors(monkeypatch):
+def test_http_adapter_reports_flask_validation_errors(staff_authentication):
     error = Mock()
     error.read.return_value = json.dumps({
         "error": {
@@ -451,7 +485,7 @@ def test_http_adapter_reports_flask_validation_errors(monkeypatch):
         }
     }).encode("utf-8")
     error.code = 400
-    with patch("config.api.urlopen", side_effect=api.HTTPError(
+    with patch("urllib.request.OpenerDirector.open", side_effect=api.HTTPError(
         "http://127.0.0.1:5000/api/requests/17",
         400,
         "Bad Request",
@@ -459,25 +493,25 @@ def test_http_adapter_reports_flask_validation_errors(monkeypatch):
         error,
     )):
         with pytest.raises(APIError) as raised:
-            api.update_request_status(17, "resolved")
+            api.update_request_status(staff_authentication, 17, "resolved")
 
     assert raised.value.code == "invalid_request"
     assert "status" in raised.value.fields
 
 
-def test_http_adapter_reports_api_unavailable():
-    with patch("config.api.urlopen", side_effect=URLError("connection refused")):
+def test_http_adapter_reports_api_unavailable(staff_authentication):
+    with patch("urllib.request.OpenerDirector.open", side_effect=URLError("connection refused")):
         with pytest.raises(APIUnavailable):
-            api.fetch_requests()
+            api.fetch_requests(staff_authentication)
 
 
-def test_http_adapter_rejects_non_local_api_url():
+def test_http_adapter_rejects_non_local_api_url(staff_authentication):
     with (
-        override_settings(HEATSHIELD_API_URL="http://example.invalid:5000"),
-        patch("config.api.urlopen") as urlopen,
+        override_settings(HEATSHIELD_FLASK_API_URL="http://example.invalid:5000"),
+        patch("urllib.request.OpenerDirector.open") as urlopen,
     ):
-        with pytest.raises(APIUnavailable, match="bound to this computer"):
-            api.fetch_requests()
+        with pytest.raises(APIUnavailable, match="address is invalid"):
+            api.fetch_requests(staff_authentication)
 
     urlopen.assert_not_called()
 
@@ -490,13 +524,13 @@ def test_http_adapter_rejects_non_local_api_url():
         {"count": 1, "results": [{"id": 17}]},
     ],
 )
-def test_http_adapter_rejects_malformed_list_response(payload):
-    with patch("config.api.urlopen", return_value=make_response(payload)):
+def test_http_adapter_rejects_malformed_list_response(payload, staff_authentication):
+    with patch("urllib.request.OpenerDirector.open", return_value=make_response(payload)):
         with pytest.raises(APIError, match="Unexpected response"):
-            api.fetch_requests()
+            api.fetch_requests(staff_authentication)
 
 
-def test_http_adapter_rejects_malformed_status_update():
-    with patch("config.api.urlopen", return_value=make_response({"ok": True})):
+def test_http_adapter_rejects_malformed_status_update(staff_authentication):
+    with patch("urllib.request.OpenerDirector.open", return_value=make_response({"ok": True})):
         with pytest.raises(APIError, match="Unexpected response"):
-            api.update_request_status(17, "resolved")
+            api.update_request_status(staff_authentication, 17, "resolved")

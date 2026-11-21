@@ -1,8 +1,17 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Lock, local
+
 import pytest
 
 from backend.heatshield_api import create_app
+from backend.heatshield_api.routes import requests as request_routes
 
 STATUSES = ["open", "in_progress", "resolved", "cancelled"]
+
+
+@pytest.fixture(autouse=True)
+def authenticated_request_operations(authorised_client):
+    """Use authorised staff for request behaviour tests."""
 
 
 def url(request_id):
@@ -108,12 +117,22 @@ def test_update_is_saved_in_sqlite(client, make_request, saved_requests):
     assert row["area"] == "Harwood"
 
 
-def test_update_persists_for_a_new_app_instance(client, db_path, make_request):
+def test_update_persists_for_a_new_app_instance(
+    app, client, db_path, make_request, auth_headers
+):
     created = make_request()
     client.patch(url(created["id"]), json={"status": "resolved"})
 
-    restarted = create_app({"TESTING": True, "DATABASE": str(db_path)})
-    results = restarted.test_client().get("/api/requests").get_json()["results"]
+    restarted = create_app({
+        "TESTING": True,
+        "DATABASE": str(db_path),
+        "API_JWT_SECRET": app.config["API_JWT_SECRET"],
+        "API_JWT_ISSUER": app.config["API_JWT_ISSUER"],
+        "API_JWT_AUDIENCE": app.config["API_JWT_AUDIENCE"],
+    })
+    response = restarted.test_client().get("/api/requests", headers=auth_headers)
+    assert response.status_code == 200
+    results = response.get_json()["results"]
 
     assert results[0]["status"] == "resolved"
 
@@ -161,6 +180,54 @@ def test_each_genuine_update_gets_a_strictly_newer_updated_at(
 
     assert seen == sorted(seen)
     assert len(set(seen)) == len(seen)
+
+
+def test_concurrent_updates_use_the_latest_record_and_timestamp(
+    app, make_request, fixed_clock, monkeypatch, saved_requests, auth_headers
+):
+    created = make_request()
+    fixed_clock["now"] = "2026-11-20T10:00:00.001Z"
+
+    original_find_request = request_routes.find_request
+    initial_reads = Barrier(2)
+    thread_state = local()
+    connection_ids = set()
+    connection_ids_lock = Lock()
+
+    def synchronized_find_request(db, request_id):
+        row = original_find_request(db, request_id)
+        if not getattr(thread_state, "initial_read_complete", False):
+            thread_state.initial_read_complete = True
+            with connection_ids_lock:
+                connection_ids.add(id(db))
+            initial_reads.wait(timeout=5)
+        return row
+
+    monkeypatch.setattr(request_routes, "find_request", synchronized_find_request)
+
+    def update(payload):
+        with app.test_client() as update_client:
+            response = update_client.patch(
+                url(created["id"]), json=payload, headers=auth_headers
+            )
+            return response.status_code, response.get_json()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(update, ({"priority": "urgent"}, {"status": "resolved"}))
+        )
+
+    assert [status for status, _ in results] == [200, 200]
+    assert len(connection_ids) == 2
+    timestamps = sorted(body["updated_at"] for _, body in results)
+    assert timestamps == [
+        "2026-11-20T10:00:00.001Z",
+        "2026-11-20T10:00:00.002Z",
+    ]
+    persisted = saved_requests()[0]
+    assert persisted["priority"] == "urgent"
+    assert persisted["status"] == "resolved"
+    assert persisted["updated_at"] == timestamps[-1]
 
 
 def test_update_with_identical_values_is_a_no_op(
@@ -318,6 +385,21 @@ def test_rejected_update_changes_nothing_in_the_database(
     )
 
     assert_invalid_request(response, "priority")
+    assert saved_requests() == before
+
+
+@pytest.mark.parametrize(
+    "field", ["resident_name", "phone_number", "town_city", "area"]
+)
+def test_nul_character_in_updated_free_text_is_rejected(
+    client, make_request, saved_requests, field
+):
+    created = make_request()
+    before = saved_requests()
+
+    response = client.patch(url(created["id"]), json={field: f"Invalid\x00{field}"})
+
+    assert_invalid_request(response, field)
     assert saved_requests() == before
 
 

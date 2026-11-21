@@ -3,6 +3,11 @@ import pytest
 URL = "/api/requests"
 
 
+@pytest.fixture(autouse=True)
+def authenticated_request_operations(authorised_client):
+    """Use authorised staff for request behaviour tests."""
+
+
 def assert_invalid_request(response, field=None):
     assert response.status_code == 400
     error = response.get_json()["error"]
@@ -146,6 +151,43 @@ def test_search_matches_town_and_area(client, seeded, query, expected):
     assert ids(client.get(f"{URL}?{query}")) == [seeded[i] for i in expected]
 
 
+@pytest.mark.parametrize("field", ["town_city", "area"])
+def test_search_matches_accented_text_without_case_sensitivity(
+    client, make_request, field
+):
+    created = make_request(**{field: "DÔL"})
+
+    response = client.get(URL, query_string={"q": "dôl"})
+
+    assert ids(response) == [created["id"]]
+
+
+def test_search_uses_unicode_casefolding(client, make_request):
+    created = make_request(town_city="Straße")
+
+    response = client.get(URL, query_string={"q": "STRASSE"})
+
+    assert ids(response) == [created["id"]]
+
+
+def test_search_normalizes_canonically_equivalent_unicode(client, make_request):
+    created = make_request(town_city="Cafe\u0301")
+
+    response = client.get(URL, query_string={"q": "CAFÉ"})
+
+    assert ids(response) == [created["id"]]
+
+
+def test_area_filter_matches_accented_text_without_case_sensitivity(
+    client, make_request
+):
+    created = make_request(area="DÔL")
+
+    response = client.get(URL, query_string={"area": "dôl"})
+
+    assert ids(response) == [created["id"]]
+
+
 @pytest.mark.parametrize(
     "query", ["q=Alice", "q=EXAMPLE", "q=900003", "q=07700", "q=07700%20900003"]
 )
@@ -217,3 +259,16 @@ def test_several_invalid_parameters_are_all_reported(client, seeded):
 
     fields = response.get_json()["error"]["fields"]
     assert "category" in fields and "status" in fields
+
+
+@pytest.mark.parametrize(
+    "query, field",
+    [
+        ("q=%00", "q"),
+        ("q=Bolton%00nonexistent", "q"),
+        ("area=%00", "area"),
+        ("area=Town%00Centre", "area"),
+    ],
+)
+def test_nul_character_in_search_parameters_is_rejected(client, seeded, query, field):
+    assert_invalid_request(client.get(f"{URL}?{query}"), field)

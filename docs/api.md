@@ -1,43 +1,59 @@
 # HeatShield — API Integration Contract
 
-**Version:** 0.2 (revised after Andre's review; pending approval)  
-**Owner:** Mateusz  
-**Module:** COM6402 Agile Programming  
+**Contract baseline:** 0.2
+
+**Owner:** Mateusz
+
+**Module:** COM6402 Agile Programming
 
 ## 1. Architecture and ownership
 
-- **Django (Jude):** Staff-facing interface, support request pages, booking forms and dashboard.
-- **Flask API (shared codebase):** Jude builds the support request API, Mateusz builds booking and related operations, and Andre builds AI suggestion/approval operations.
-- **SQLite:** Flask-owned application data for support requests, centres, bookings and audit records.
-- **Integration:** Django communicates with Flask via HTTP and JSON. Django must not write booking records directly.
-- **Authentication:** Django's built-in staff authentication, with signed, short-lived tokens for server-to-server calls to Flask. Exact claims, token signing and account-setup ownership need team confirmation.
+- **Django:** The current Django interface provides staff login, logout, a home page and cooling-centre availability. Jude owns frontend customisation and support-request interface work; booking forms and the wider dashboard remain later interface work.
+- **Flask API (shared codebase):** Jude implements support-request creation, updates, search and filtering. Mateusz implements booking and related access control, and Andre owns the planned AI suggestion/approval operations.
+- **SQLite:** One Flask-owned business database contains `support_requests`, `cooling_centres` and `bookings`. Audit records are planned. Django keeps authentication, groups and sessions in its separate database.
+- **Integration:** Django calls Flask with HTTP and JSON and must not write booking records directly. `config.flask_client.get_cooling_centres()` currently supplies the server-side centre request.
+- **Authentication:** The current implementation provides Django staff authentication and short-lived signed API tokens with the claims and permissions in Section 8.
 
-**Local API base URL (proposed):** http://127.0.0.1:5000/api
+**Local API base URL:** `http://127.0.0.1:5000/api`. Django's optional `HEATSHIELD_FLASK_API_URL` stores only the server address, defaulting to `http://127.0.0.1:5000`; the client adds `/api/centres`.
 
-## 2. Mateusz's API endpoints
+The configured base URL must be absolute HTTP or HTTPS, with a valid hostname and port, ASCII/IDNA hostnames and percent-encoded paths. Credentials, control characters, query strings and fragments are rejected before generating a token. Non-loopback destinations require HTTPS; HTTP is allowed only for exact `localhost` and literal loopback IP addresses such as `127.0.0.1` and `::1`. Hostnames are not resolved to decide this exception. Any base-path prefix is retained when appending `/api/centres`.
+
+## 2. API endpoints and implementation status
+
+### Implemented endpoints
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/api/health` | Health check | Public |
+| POST | `/api/requests` | Create a support request (US04a) | `requests:write` |
+| PATCH | `/api/requests/{id}` | Update a support request (US04b) | `requests:write` |
+| GET | `/api/requests` | List, search and filter requests (US05) | `requests:read` |
+| GET | `/api/centres` | Capacity, open status and availability | `bookings:read` |
+| GET | `/api/bookings` | List and filter bookings | `bookings:read` |
+| GET | `/api/bookings/{id}` | Retrieve one booking | `bookings:read` |
+| POST | `/api/bookings` | Create a booking (US04c/US04d) | `bookings:write` |
+| PATCH | `/api/bookings/{id}` | Cancel a booking | `bookings:write` |
+
+Jude's request endpoints are described in Sections 3.1 to 3.3. They use the existing Flask staff verifier with request-specific permissions and enforce the request/booking rules below. Staff-attributed status auditing remains outstanding.
+
+### Planned later contracts
 
 | Method | Path | Purpose | Story |
 | --- | --- | --- | --- |
-| GET | /api/health | Flask health check | US04c |
-| GET | /api/centres | Centre capacity, open status and availability | US04c |
-| GET | /api/bookings | List bookings and filter by request or centre | US04c |
-| GET | /api/bookings/{id} | Retrieve one booking | US04c |
-| POST | /api/bookings | Create an authorised booking | US04c/US04d |
-| PATCH | /api/bookings/{id} | Update status, including cancellation | US04c |
-| POST | /api/centres/{id}/close | Close a centre and flag affected bookings | US04e |
-| POST | /api/bookings/{id}/reassign | Move an existing booking to a new centre | US04f |
-| GET | /api/requests/{id}/duplicate-candidates | Suggest possible duplicate requests | US11 |
-| POST | /api/requests/{id}/duplicate-reviews | Record an authorised staff review | US11 |
-| GET | /api/reports/summary?format=json | Aggregated operational statistics as JSON | US15 |
-| GET | /api/reports/summary?format=csv | Aggregated operational statistics as CSV | US15 |
+| POST | `/api/centres/{id}/close` | Close a centre and flag affected bookings | US04e |
+| POST | `/api/bookings/{id}/reassign` | Move an existing booking | US04f |
+| GET | `/api/requests/{id}/duplicate-candidates` | Suggest possible duplicate requests | US11 |
+| POST | `/api/requests/{id}/duplicate-reviews` | Record a staff review | US11 |
+| GET | `/api/reports/summary?format=json` | Aggregated statistics as JSON | US15 |
+| GET | `/api/reports/summary?format=csv` | Aggregated statistics as CSV | US15 |
 
-The closure and reassignment contract must be checked against Francis's detailed change request before implementation. Some features are optional enhancements and may not be completed in the first increment.
+These endpoints are not implemented yet. Their contracts are retained for later work; closure and reassignment still need checking against Francis's detailed change request. Some features are optional enhancements.
 
 ## 3. Support request fields required from Jude
 
 A booking references an existing support request through its integer **request_id**. The support request has an integer primary key **id**.
 
-For duplicate detection we propose these support request fields:
+The proposed duplicate-detection workflow uses these existing support-request fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -47,15 +63,15 @@ For duplicate detection we propose these support request fields:
 | town_city | Town or city |
 | category | Assistance category (including cooling_space) |
 
-Jude owns the rest of his request model and API, including status, priority and filtering. The extra resident fields are a proposed integration requirement and should be reflected in Jude's form/model after review. The booking table does **not** duplicate these personal details.
+Jude owns the request model and API, including status, priority and filtering. These resident fields are present in the Flask model; their use in the planned Django forms remains subject to review. The booking table does **not** duplicate these personal details.
 
 **Privacy (mandatory):** Use fictional residents in tests and demonstrations. Restrict access to residents' personal details. **Never include personal data, API keys or other secrets in AI prompts, AI input/context or source repositories.** In particular, `resident_name`, `phone_number`, identifying location details, personal descriptions and other identifying fields must **never** be sent to the AI. Provide only the minimum non-personal structured information needed for a suggestion. Do not include personal details in audit events or aggregated exports. Andre's AI integration must enforce this exclusion before any AI call.
 
 ### 3.1 Create support request — POST /api/requests (US04a)
 
-Implemented by Jude in the Flask API. Fields, rules and values below are proposals for team confirmation (see the points at the end of this subsection). Examples use fictional residents.
+Implemented by Jude in the Flask API. The fields and validation below describe the current code; the wider agreement of these values with the Django forms remains subject to the review points at the end of this subsection. Examples use fictional residents.
 
-**Required fields** (all text, whitespace trimmed, 1-100 characters):
+**Required fields** (all text, whitespace trimmed, 1-100 characters; NUL characters are rejected):
 
 | Field | Rules |
 | --- | --- |
@@ -95,7 +111,7 @@ Success — **201 Created**, with header `Location: /api/requests/1`:
       "updated_at": "2026-11-20T10:00:00.000Z"
     }
 
-Timestamps are UTC ISO 8601 with millisecond precision. A genuine update always produces an `updated_at` strictly later than the previous value; `created_at` never changes.
+New support-request timestamps use UTC ISO 8601 with millisecond precision. A genuine update produces an `updated_at` strictly later than the previous value; `created_at` never changes.
 
 Validation failure — **400 Bad Request**, `error.code` `invalid_request`, using the Section 7 envelope with an additional optional `fields` object naming each problem field:
 
@@ -122,35 +138,45 @@ Messages never echo submitted personal details or internal database errors.
 
 **Storage:** the `support_requests` table in a Flask-owned SQLite file, by default `instance/heatshield.sqlite3` (git-ignored). Tests use a temporary database through the `DATABASE` config key.
 
-**Access control — currently unauthenticated (US06a outstanding):** `POST /api/requests`, `PATCH /api/requests/{id}` and `GET /api/requests` (3.1 to 3.3) have **no authentication yet**. Section 7 requires staff authorisation for mutation endpoints, and Trello US06a assigns protection of the support request operations to Jude, so these endpoints **must be protected under US06a before the integrated staff workflow is considered complete**. **Endpoints that expose or change resident information without authentication must not be deployed, and must not be treated as complete.** They deliberately do not add their own authentication scheme, and none of them accepts a client-supplied staff identity (fields such as `staff_id` or `updated_by` are rejected as unknown). Once the shared mechanism from Section 8 is agreed, the endpoints should take the staff identity from the authenticated session or token only. Until then, they must not be exposed beyond local development and testing. `GET /api/requests` returns residents' personal details, so it needs staff access as well.
+**Access control (US06a):** `GET /api/requests` requires `requests:read`; `POST /api/requests` and `PATCH /api/requests/{id}` require `requests:write`. The existing verifier checks the signed Django token before the route reads or changes resident data. Missing, invalid or expired tokens return 401 `unauthenticated`; valid tokens without the required permission return 403 `forbidden`. Section 8 defines the request groups and their permissions. Booking permissions alone do not grant request access. None of these endpoints accepts a client-supplied staff identity; fields such as `staff_id` or `updated_by` are rejected as unknown. The verified subject remains available in `g.staff_user_id` for later audit integration.
 
-**Audit logging — outstanding (US06b):** staff-attributed audit logging of status changes is **not implemented**. It depends on the shared audit function (Section 9), which does not exist yet. See 3.2.
+**Audit logging — outstanding (US06b):** staff-attributed audit logging of status changes is not included in this integrated baseline. The shared audit function and table described in Section 9 have not been merged here. See Section 3.2 for the required transaction behaviour.
 
-**Status values — provisional:** `open`, `in_progress`, `resolved` and `cancelled` are a proposal and **require team confirmation** before being treated as the agreed list.
+**Status values and booking eligibility:** requests accept `open`, `in_progress`, `resolved` and `cancelled`. New bookings require `open` or `in_progress`. A request with an active booking cannot change to `resolved` or `cancelled` until that booking is cancelled. Section 3.2 defines these implemented consistency rules; broader lifecycle restrictions, such as whether a cancelled request may be reopened, remain a separate team decision.
 
 #### Shared Flask SQLite database
 
-`DATABASE` (Flask config key) and `get_db()` in `backend/heatshield_api/db.py` are intended as the single shared SQLite foundation for the Flask API, not only for support requests:
+`DATABASE` and `get_db()` in `backend/heatshield_api/db.py` provide the shared business database for Flask:
 
-- `create_app()` sets `DATABASE` (default `instance/heatshield.sqlite3`; tests override it with a temporary file) and calls `init_db()`.
-- `get_db()` returns one connection per request, with `sqlite3.Row` rows, and `close_db()` closes it when the request ends. Every blueprint, including bookings, centres and audit code, should call `get_db()` instead of opening its own connection.
-- Tables are created in `init_db()` from the `SCHEMA` string using `CREATE TABLE IF NOT EXISTS`. Currently only `support_requests` exists. Other tables (for example `cooling_centres`, `bookings`, `audit_logs`) should be added to that same schema by the story that needs them, so that setup is not duplicated.
-- Foreign keys such as `bookings.request_id` refer to `support_requests.id`. SQLite does not enforce foreign keys until `PRAGMA foreign_keys = ON` is executed on each connection. `get_db()` does not do this yet, so whoever adds the first foreign key must add it (or agree to enforce the check in application code).
-- There is no migration tool. `IF NOT EXISTS` creates missing tables but does not alter existing ones, so changing an existing table's columns needs an agreed approach (see the open points below and Section 15, point 4).
+- `create_app()` sets `DATABASE` (normally `instance/heatshield.sqlite3`), accepts a temporary path in test configuration, and calls `init_db()`.
+- `get_db()` opens one connection per Flask application context, uses `sqlite3.Row`, enables `PRAGMA foreign_keys = ON`, and registers the deterministic `heatshield_casefold` function on that connection. The function uses Unicode NFC normalisation and case folding for request search/filtering. `close_db()` closes the connection at context teardown. Routes and `BookingService` use this shared connection rather than separate business databases.
+- `init_db()` creates missing tables and the active-booking index. Current tables are:
 
-**Not yet implemented:** duplicate detection (US11, owned by Mateusz). Staff authentication and audit logging for status changes are also outstanding; see 3.2.
+| Table | Current fields and constraints |
+| --- | --- |
+| `support_requests` | Integer autoincrement `id`; resident name, phone, town/city, area, category, status, priority and UTC timestamps. Category is constrained to the three values above. Jude owns this request model. |
+| `cooling_centres` | Integer `id`, nonblank `name`, nonnegative `capacity`, and `is_open` constrained to 0 or 1. |
+| `bookings` | Integer `id`, required `request_id` and `centre_id` foreign keys, `status` (`active` or `cancelled`), `needs_reassignment` (0 or 1), and UTC `created_at`/`updated_at`. |
+
+The foreign keys link bookings to existing support requests and centres. The partial unique index `idx_bookings_one_active_per_request` on `bookings(request_id) WHERE status = 'active'` prevents a request from having two active bookings, including direct database writes. A cancelled booking remains in history and does not prevent a later active booking.
+
+**Transaction behaviour:** `BookingService.create_booking()` and `cancel_booking()` issue `BEGIN IMMEDIATE` before reading and changing booking data. Creation checks request category and status, centre state, duplicate active bookings and capacity while holding the write transaction, then inserts and commits. Request PATCH uses the same write-lock strategy to re-read the current request, check active bookings and save compatible changes atomically. This serialises booking creation against category/status updates in either operation order. Errors trigger rollback and are re-raised; unrelated failures are not hidden. Cancellation commits its status change, or rolls back the no-op transaction if the booking was already cancelled. The booking service owns its transaction; atomic AI approval is a follow-up requirement in Section 13.
+
+**Schema follow-up:** `CREATE TABLE IF NOT EXISTS` is not a versioned migration mechanism and does not alter existing schemas. The team must agree ownership and a migration approach before changing existing business tables. Django's authentication migrations affect its separate database and do not migrate Flask's business database. No versioned Flask migration framework is currently configured.
+
+**Not yet implemented in this baseline:** duplicate detection (US11) and staff-attributed status auditing. Request creation, updates, listing, search, filtering, staff access control and the request/booking consistency rules in Section 3.2 are implemented.
 
 #### Field values: rationale and status of agreement
 
-Trello US04a only says "such as status, priority, area filtering", and US05 requires filters for category, status, operational priority and area. Neither Trello nor Section 3 defines the values, so the values below are **proposals, not agreed decisions**.
+The request routes currently implement the values below. The earlier contract recorded them as **proposals for wider team agreement**, because Trello US04a does not prescribe the values and US05 needs category, status, operational priority and area filters. The booking eligibility and active-booking guards are now agreed and implemented. The remaining field/form and broader lifecycle decisions are identified in the final column.
 
-| Field | Proposed value(s) | Rationale | Needs agreement |
+| Field | Current value(s) | Rationale | Remaining decisions |
 | --- | --- | --- | --- |
 | `town_city` | free text | Required by Section 3 for duplicate detection and identifies the resident's town or city | Already requested by Section 3 |
 | `area` | free text, required | US05 needs an area filter, and `town_city` alone is too coarse for a large town or city. It describes the neighbourhood or operational area | Whether `area` should be required (not in Section 3), and whether it should become a fixed list |
 | `category` | `cooling_space`, `welfare_visit`, `practical_assistance` | Names match the three Trello categories; `cooling_space` is the identifier the contract already uses for bookings | Whether the other two identifiers suit the Django forms |
 | `priority` | `low`, `medium` (default), `high`, `urgent` | A simple ordered scale for operational priority; US05 filters on it | Whether these values and the default suit Django forms and the booking flow |
-| `status` | `open` (set on creation), `in_progress`, `resolved`, `cancelled` | Trello US04b says welfare visits and practical assistance only need status tracking, so a short lifecycle is enough: new, being handled, finished, withdrawn. No visit scheduling states | The full status list and any rules about which status can follow which (none are enforced yet) |
+| `status` | `open` (set on creation), `in_progress`, `resolved`, `cancelled` | Trello US04b says welfare visits and practical assistance only need status tracking. Booking creation accepts only `open` or `in_progress`; an active booking blocks a change to `resolved` or `cancelled` | Broader lifecycle restrictions, such as whether a cancelled request may be reopened |
 
 Mateusz's review asked about `area` and the category and priority values specifically. Django forms and the booking flow should treat these values as provisional until confirmed.
 
@@ -160,14 +186,17 @@ Mateusz's review asked about `area` and the category and priority values specifi
 
 Partially updates one existing request. Send only the fields to change. Examples use fictional residents.
 
-**Accepted fields:** `resident_name`, `phone_number`, `town_city`, `area`, `category`, `priority` and `status`, all with the same rules as 3.1. `status` must be one of `open`, `in_progress`, `resolved` or `cancelled` (**provisional**, see the field values table above).
+**Accepted fields:** `resident_name`, `phone_number`, `town_city`, `area`, `category`, `priority` and `status`, all with the same rules as 3.1. `status` must be one of `open`, `in_progress`, `resolved` or `cancelled`; active-booking restrictions apply as described below.
 
 **Never accepted:** `id`, `created_at`, `updated_at` and anything else not listed, including any staff identity such as `staff_id` or `updated_by`. These are rejected with 400.
 
 **Behaviour:**
+
 - The request must exist, otherwise **404** `request_not_found`. A non-numeric id also returns this 404.
 - All submitted fields are validated together. If any value is invalid, **nothing is changed**.
+- If an active booking exists, changing `category` away from `cooling_space` or changing `status` to `resolved` or `cancelled` returns **409** `active_booking_conflict`, with a message instructing staff to cancel the booking first. The entire update is rejected: no other submitted fields, request timestamps, booking records or capacity change. Cancelled booking history does not block these changes.
 - Only genuine changes are saved. `id` and `created_at` never change; `updated_at` changes only when at least one value actually changed, and then it is always strictly later than the previous value (even for an edit made in the same instant as creation). Repeating an identical update returns 200 and leaves the record, including `updated_at`, untouched.
+- The read used for comparison, active-booking check, timestamp calculation and write are serialised in a SQLite `BEGIN IMMEDIATE` transaction. The current row is re-read after acquiring the write lock, so concurrent updates calculate `updated_at` from the latest committed version, and booking creation cannot slip between the guard and the update.
 - The response is the complete updated request, so the new values can be checked immediately. They can also be retrieved later with `GET /api/requests`.
 
 Example request to `PATCH /api/requests/1`:
@@ -198,6 +227,7 @@ Errors:
 | --- | --- | --- |
 | 400 | `invalid_request` | Body missing, malformed, not a JSON object or empty `{}`; or an invalid value (`fields` names the field, e.g. `"status": "Must be one of: open, in_progress, resolved, cancelled."`, `"phone_number": "Must be a valid phone number with 7 to 15 digits."`) |
 | 404 | `request_not_found` | No request with that id |
+| 409 | `active_booking_conflict` | An active booking must be cancelled before changing category away from `cooling_space` or status to `resolved` or `cancelled` |
 
     {
       "error": {
@@ -206,9 +236,19 @@ Errors:
       }
     }
 
+**Staff authorisation (US06a):** updates require `requests:write` through the existing shared verifier. Missing or invalid credentials return 401 `unauthenticated`; valid tokens without write permission return 403 `forbidden`, before update validation.
+
 **Outstanding dependencies (not implemented here):**
-- **Staff authorisation (US06a):** the endpoint is currently open. Once the shared mechanism exists it should return 401 `unauthenticated` or 403 `forbidden` as defined in Section 7.
-- **Audit logging (Section 9, US06b):** Mateusz's shared audit function and `audit_logs` table do not exist on `main` yet. When they do, a successful **status change** should call that function inside the same transaction as the update, recording the request, the old and new status and the authenticated staff member (taken from the token, never from the request body). Failed updates and no-op updates must not create audit events. Until then, status changes record no staff member, so the US04b criterion "Status changes record the staff member and timestamp" is **not yet met**. Only `updated_at` records when the change happened.
+
+- **Audit logging (Section 9, US06b):** the shared audit function and `audit_logs` table are not included in this integrated baseline. When integrated, a successful **status change** must call that function inside the same transaction as the update, recording the request, the old and new status and the authenticated staff member from the verified token. Failed updates and no-op updates must not create success audit events. Status changes currently record no staff member, so the US04b criterion "Status changes record the staff member and timestamp" is **not yet met**. Only `updated_at` records when the change happened.
+
+**Implemented request/booking consistency:**
+
+- New bookings require category `cooling_space` and status `open` or `in_progress`. `BookingService` checks the current request inside its existing `BEGIN IMMEDIATE` transaction, including when called directly. A different category returns 409 `request_not_cooling_space`; an ineligible status returns 409 `request_not_bookable` before any booking is inserted.
+- An active booking blocks the incompatible request changes described above with 409 `active_booking_conflict`. Staff must cancel the booking first, then update the request. Compatible changes, including `open` to `in_progress` and genuine no-op updates, retain their existing behaviour.
+- Only active bookings block request changes. Cancelled records remain as history and do not block a later category or status change.
+- Neither operation automatically changes the other record: changing a request never cancels a booking, and cancelling a booking never changes request status. Rejected operations leave request and booking data, timestamps and capacity unchanged.
+- Both paths acquire the SQLite write lock before their consistency check. If an incompatible request update commits first, subsequent booking creation rejects the current category/status. If booking creation commits first, the incompatible request update finds the active booking and rejects it.
 
 ### 3.3 List, search and filter support requests — GET /api/requests (US05)
 
@@ -218,13 +258,13 @@ Returns the matching requests, ordered by `id`, in a wrapper object so the Djang
 
 | Parameter | Behaviour |
 | --- | --- |
-| `q` | Search text. Case-insensitive partial match against `town_city` and `area`. **Resident names and phone numbers are not searchable** (see the privacy note below). `%` and `_` are treated as ordinary characters |
+| `q` | Search text. Unicode-aware, case-insensitive partial match against `town_city` and `area`, using NFC normalisation and Unicode case folding. **Resident names and phone numbers are not searchable** (see the privacy note below). `%` and `_` are treated as ordinary characters |
 | `category` | Exact match: `cooling_space`, `welfare_visit` or `practical_assistance` |
 | `status` | Exact match: `open`, `in_progress`, `resolved` or `cancelled` |
 | `priority` | Exact match: `low`, `medium`, `high` or `urgent` |
-| `area` | Exact match on the area, ignoring upper/lower case |
+| `area` | Exact match on the area, ignoring case with the same Unicode NFC normalisation and case folding as `q` |
 
-Each parameter may be supplied once. Values are trimmed and must not be blank or longer than 100 characters. All values are passed to SQLite as bound parameters, never built into the SQL text.
+Each parameter may be supplied once. Values are trimmed and must not be blank, contain a NUL character, or be longer than 100 characters. A NUL character returns **400** `invalid_request`; create and update validation also rejects NUL characters in stored text fields. Search and filter values are passed to SQLite as bound parameters, never built into the SQL text. A deterministic SQLite function backed by Python's standard-library NFC normalisation and `str.casefold()` provides the matching; no extra dependency is required. Matching is case-insensitive but not accent-insensitive: `DÔL` matches `dôl`, not `DOL`.
 
 Example: `GET /api/requests?category=cooling_space&status=open&q=bolton`
 
@@ -263,16 +303,16 @@ Invalid parameters return **400** `invalid_request`, with every problem listed i
       }
     }
 
-An unknown area is not an error; it simply matches nothing. Access control: see the note in 3.1 (currently unauthenticated, to be protected under US06a).
+An unknown area is not an error; it simply matches nothing. All listing, search and filter requests require `requests:read`, as described in Section 3.1.
 
-**Privacy note:** `q` and `area` are sent in the URL, and URLs are commonly recorded in server, proxy and browser logs. The API code itself writes no log entries and never echoes submitted values in error messages, but Flask's development server logs each request line, including the query string. `q` is therefore limited to town/city and area; resident names and phone numbers are not searched. Results still include names and phone numbers, which is why the staff-only protection below matters. Do not share development-server logs or run this unauthenticated service outside local testing.
+**Privacy note:** `q` and `area` are sent in the URL, and URLs are commonly recorded in server, proxy and browser logs. The API code itself writes no log entries and never echoes submitted values in error messages, but Flask's development server logs each request line, including the query string. `q` is therefore limited to town/city and area; resident names and phone numbers are not searched. Results still include names and phone numbers, so the route requires the verified `requests:read` permission. Do not share development-server logs or include personal details in search URLs.
 
 **Decisions for Mateusz and the team (all provisional until confirmed):**
-1. The status list and its names (3.2), and whether status changes should be restricted (for example no reopening a cancelled request).
+
+1. Whether broader lifecycle restrictions are needed beyond the implemented booking rules (for example no reopening a cancelled request). No such additional transition restrictions are currently enforced.
 2. Whether resident-name or phone-number lookup is needed, and if so, what privacy-safe approach the team agrees on (for example a request body instead of URL query parameters, plus appropriate access-log handling). Neither is searchable in the current implementation.
-3. Whether changing `category` away from `cooling_space` should be blocked while the request has an active booking. Bookings do not exist yet, so nothing is enforced.
-4. The response wrapper `{"count", "results"}` and `id` ordering. There is no pagination because the dataset is small; add `limit`/`offset` if the Django list needs it.
-5. How the audit function (Section 9) is called and what an audit event stores for a status change.
+3. The current response wrapper (`count` and `results`) and `id` ordering. There is no pagination; agree any pagination requirement when building the Django list.
+4. How the audit function (Section 9) is called and what an audit event stores for a status change.
 
 ## 4. Centre availability — GET /api/centres
 
@@ -311,35 +351,48 @@ Successful example response (HTTP 201 Created, Location: /api/bookings/25):
       "centre_id": 1,
       "status": "active",
       "needs_reassignment": false,
-      "created_at": "2026-11-23T10:30:00Z",
-      "updated_at": "2026-11-23T10:30:00Z"
+      "created_at": "2026-11-23T10:30:00.000Z",
+      "updated_at": "2026-11-23T10:30:00.000Z"
     }
 
-**Rules:**
+**Current booking rules:**
+
 - One active booking reserves one place for the single simulated heatwave session.
-- The linked support request must exist and be for cooling_space assistance.
-- The destination centre must exist, be open, and have free capacity.
+- The linked support request must exist, have category `cooling_space` and have status `open` or `in_progress`. A different category returns 409 `request_not_cooling_space`; any other status returns 409 `request_not_bookable`. The service checks status after category and before centre checks, inside its write transaction.
+- The centre must exist, be open and have free capacity.
 - A support request can have at most one active booking.
-- Client input never determines the authenticated staff identity.
-- A shared BookingService performs business validation for both manual and staff-approved AI bookings.
-- Check capacity inside a SQLite write transaction (planned BEGIN IMMEDIATE); use rollback for any failure. Test simultaneous competing bookings rather than assuming transactions alone prevent races.
-- Record successful changes with a shared audit mechanism within the same transaction.
+- The JSON object must contain exactly `request_id` and `centre_id`; client input never supplies the authenticated staff identity.
+- `BookingService` checks the business rules inside `BEGIN IMMEDIATE`, commits successful changes and rolls back failures. The partial unique index gives a second database-level duplicate-active-booking check.
+- Audit events and AI approval integration remain later work. The shared service is the intended integration point; it does not currently make an approval and booking atomic together.
 
-## 6. View, update and filter bookings
+### Supported numeric IDs
 
-- GET /api/bookings — list bookings. Proposed optional query parameters: request_id, centre_id and needs_reassignment (true/false).
-- GET /api/bookings/{id} — retrieve one booking.
-- PATCH /api/bookings/{id} — status updates, initially cancellation using:
+All booking IDs accepted by the implemented endpoints use the inclusive range **1 to 9223372036854775807**, the largest positive signed 64-bit integer supported by SQLite. This applies to POST request/centre IDs, both list filters and GET/PATCH booking IDs. Validation happens before passing the ID to SQLite.
+
+- POST IDs must be actual JSON integers. Booleans, floats and numeric strings are rejected.
+- Query IDs must be nonempty ASCII decimal strings. Leading zeroes are accepted, so `0001` selects ID 1. Empty strings, signs, spaces, decimals, non-ASCII digits and zero are rejected.
+- Query validation removes leading zeroes, checks significant length and compares the 19-digit boundary before calling `int()`. A 5,000-digit significant value is rejected without unbounded integer conversion. Valid 19-digit IDs within range are accepted.
+- Out-of-range numeric IDs return **400** with `error.code = "invalid_request"`. A valid but absent ID still reaches the normal 404 response (`request_not_found`, `centre_not_found` or `booking_not_found`), or an empty list for a filter.
+- Existing `<int:booking_id>` routing remains unchanged. Malformed or unmatched paths retain Flask's routing behaviour; The current API does not introduce a global JSON error handler for them.
+
+## 6. View, filter and cancel bookings
+
+- **GET `/api/bookings`** returns 200 and a list ordered by booking ID, including cancelled bookings. With no records it returns `[]`.
+- Optional filters are `request_id`, `centre_id` and `needs_reassignment`. Supplied filters are combined. `needs_reassignment` accepts exactly `true` or `false`; duplicate filters, unknown names and invalid values return 400 `invalid_request`.
+- **GET `/api/bookings/{id}`** returns 200 with one booking, or 404 `booking_not_found` for a valid absent ID.
+- **PATCH `/api/bookings/{id}`** currently accepts only the exact cancellation object:
 
       {"status": "cancelled"}
 
-Cancellation releases capacity while preserving booking history. Moving a booking between centres uses the dedicated reassignment operation, not PATCH.
+Cancellation changes `status` to `cancelled`, clears `needs_reassignment`, updates the timestamp and releases capacity while preserving the booking record. It does not change the linked request status. Staff can then update that request separately, including resolving/cancelling it or changing its category. Unknown valid IDs return 404. Invalid bodies return 400. Moving between centres is planned under the separate reassignment operation, not PATCH.
 
-**Idempotent cancellation:** The first successful `PATCH /api/bookings/{id}` with `{"status":"cancelled"}` returns **200 OK** with the updated booking and creates one `booking.cancelled` audit event. Repeating the same cancellation on a booking already cancelled also returns **200 OK** with its current representation, but **must not** change the timestamps, consume capacity or write another success audit event. Invalid state changes other than this no-op remain subject to validation.
+New booking timestamps use UTC ISO 8601 with milliseconds and a trailing `Z`; creation sets both timestamps to the same value. The first cancellation compares the current time, truncated to milliseconds, with the stored `updated_at` as timezone-aware datetimes inside the existing write transaction. If the clock has not advanced far enough or has moved backwards, cancellation uses the next representable millisecond after the stored value. Legacy whole-second timestamps remain supported, and `created_at` is never rewritten.
+
+**Idempotent cancellation:** The first valid cancellation returns **200** with the updated booking. Repeating it returns **200** with the current representation without changing timestamps or capacity. The current application has no audit table or audit events yet. When auditing is implemented, the first cancellation must record one `booking.cancelled` event in the same transaction, and retries must not produce another success event.
 
 ## 7. Errors and access control
 
-Standard error JSON:
+Implemented request and booking handlers use this error envelope. Request validation may also include the optional `fields` object shown in Section 3:
 
     {
       "error": {
@@ -348,52 +401,80 @@ Standard error JSON:
       }
     }
 
-| HTTP | Example |
-| --- | --- |
-| 400 | Missing or invalid request fields |
-| 401 | Missing, invalid or expired credentials |
-| 403 | Authenticated staff member lacks permission |
-| 404 | Referenced support request, centre or booking does not exist |
-| 409 | Centre full/closed; duplicate active booking; invalid reassignment |
-| 500 | Unexpected server-side error (without exposing sensitive details) |
+Clients should inspect `error.code` as well as HTTP status. Validation and business-error messages do not echo submitted personal details, tokens or database exception text.
 
-**Stable machine-readable `error.code` values** (clients must inspect the code as well as the HTTP status):
-
-| HTTP | `error.code` | Meaning |
+| HTTP | Current `error.code` | Meaning |
 | --- | --- | --- |
-| 400 | `invalid_request` | Missing, malformed or invalid request fields |
-| 401 | `unauthenticated` | No valid staff authentication |
-| 403 | `forbidden` | Staff member lacks permission |
+| 400 | `invalid_request` | Missing, malformed, unsupported or out-of-range fields/filters |
+| 401 | `unauthenticated` | Missing, invalid or expired credentials, or malformed identity/permission claims |
+| 403 | `forbidden` | Valid token lacks the required permission |
 | 404 | `request_not_found` | Support request does not exist |
-| 404 | `centre_not_found` | Cooling centre does not exist |
+| 404 | `centre_not_found` | Centre does not exist |
 | 404 | `booking_not_found` | Booking does not exist |
-| 404 | `suggestion_not_found` | AI suggestion does not exist |
-| 409 | `centre_full` | No bookable capacity at the selected centre |
-| 409 | `centre_closed` | Selected centre is not open for bookings |
-| 409 | `duplicate_active_booking` | Support request already has an active booking |
-| 409 | `request_not_cooling_space` | Support request is not eligible for cooling-space booking |
-| 409 | `invalid_reassignment` | Booking cannot be moved to that centre or in its current state |
-| 409 | `suggestion_not_pending` | AI suggestion has already been approved or rejected |
+| 409 | `centre_full` | No bookable capacity |
+| 409 | `centre_closed` | Centre is closed |
+| 409 | `duplicate_active_booking` | Request already has an active booking |
+| 409 | `request_not_cooling_space` | Request has another assistance category |
+| 409 | `request_not_bookable` | Request status is not `open` or `in_progress` when creating a booking |
+| 409 | `active_booking_conflict` | Cancel the active booking before changing request category away from `cooling_space` or status to `resolved` or `cancelled` |
+| 503 | `auth_unavailable` | Flask's API signing secret is not configured |
 
-All endpoints must return the same JSON error envelope; avoid exposing personal details, tokens or internal database errors in `message`. The `409` codes let Django and Andre's AI workflow distinguish capacity conflicts from other business-rule conflicts.
+The 503 check occurs after a syntactically valid Bearer header is supplied; a missing header still returns 401. Authentication and permission decorators run before matched request and booking handlers validate input, so unauthenticated and under-permitted requests remain 401 and 403 respectively. Unexpected server failures are not broadly caught and disguised as input errors.
 
-All mutation endpoints require authorised staff. Health checking may remain public. Other read endpoints require staff access under the agreed permissions policy. On failure, records and centre capacity must remain unchanged, with no misleading success audit event.
+**Later error contracts retained:** `suggestion_not_found` (404), `invalid_reassignment` (409) and `suggestion_not_pending` (409) belong to the later AI/reassignment endpoints. Those features must use the same envelope. Unmatched/malformed paths keep existing routing responses.
 
-## 8. Authentication integration (D06)
+The request, centre and booking APIs require the permissions in Section 2. Health remains public. The same verifier protects all three implemented support-request endpoints. Invalid booking operations leave records and availability unchanged. Audit consistency requirements apply when auditing is integrated.
 
-**Proposed flow:**
-1. Staff sign in using Django's built-in authentication.
-2. Django makes a server-side Flask request with a short-lived signed Bearer token.
-3. Flask verifies signature, expiry, audience and permissions before modifying business data.
-4. Audit events use the verified staff identity, never a supplied staff_id field.
+## 8. Authentication integration (D06 / US06a)
 
-Django Admin can create fictional staff accounts; a public registration page is not required.
+### Current authentication flow
 
-Mateusz has offered to set up the shared Django authentication foundation and Flask verification to reduce Jude's workload. **The team must confirm this ownership split.** Jude protects his Django pages; Andre protects AI approval operations. Do not share signing secrets through the browser or commit them to GitHub.
+1. Staff sign in through Django's `/login/` using `AdminAuthenticationForm`. Only active staff can sign in through that form. Staff page decorators also protect `/` and `/centres/`.
 
-## 9. Audit mechanism (D07)
+2. `config.api_tokens.issue_api_token(user)` is the general issuer for the combined permissions granted by recognised request and booking groups. `issue_booking_token(user)` retains the booking-compatible interface: it requires `bookings:read` and issues a token containing only the user's booking permissions. Both issuers share checks for an authenticated, active staff user with an ID, the explicit Django group mapping and JWT signing logic. They do not trust browser-supplied permissions.
 
-Mateusz will implement a shared Flask audit function and SQLite audit_logs table. Each event will contain:
+3. `config.flask_client.get_cooling_centres()` continues to call `issue_booking_token(user)`. Staff without booking-read permission receive Django HTTP 403 before any outbound HTTP request, including staff who belong only to a request group. For authorised booking staff, the client sends a server-side `Authorization: Bearer <token>` request to Flask `/api/centres`, using a five-second HTTP timeout. Tokens and signing secrets are not rendered in browser HTML.
+
+4. Flask's `require_permission()` verifies the token and required permission, then places the verified subject in `g.staff_user_id` for that request. Future audit code must use that identity, never a client-supplied `staff_id`.
+
+| Token property | Current implementation |
+| --- | --- |
+| Algorithm | `HS256` only |
+| Signing secret | `HEATSHIELD_API_JWT_SECRET`, shared by Django and Flask; separate from `DJANGO_SECRET_KEY` |
+| `sub` | Django user's primary key as a nonblank string |
+| `iss` | `heatshield-django` |
+| `aud` | `heatshield-flask` |
+| `iat` | Issue time |
+| `exp` | Expiry set by Django to five minutes after issue |
+| `permissions` | List of permission strings generated from the user's groups |
+
+Flask requires `sub`, `iss`, `aud`, `iat` and `exp` during JWT decoding, then requires a nonblank string subject and a list of string permissions. Signature, issuer, audience and time validity are checked. Django issues five-minute tokens; Flask verifies expiry rather than enforcing a separate maximum lifetime rule. Flask does not query Django's groups on each request.
+
+| Exact Django group | Permissions granted to the general issuer |
+| --- | --- |
+| `HeatShield Booking Viewers` | `bookings:read` |
+| `HeatShield Booking Editors` | `bookings:read`, `bookings:write` |
+| `HeatShield Request Viewers` | `requests:read` |
+| `HeatShield Request Editors` | `requests:read`, `requests:write` |
+| None of these groups | Token generation refused; Django returns 403 |
+
+Editor membership takes precedence within each resource when both its groups are assigned. Staff may belong to request and booking groups together; `issue_api_token(user)` includes their combined permissions, with booking permissions followed by request permissions and no duplicates. The booking compatibility wrapper includes only booking permissions. Request-editor membership never adds `bookings:write` to a booking viewer's token from either issuer. Superusers also need the relevant groups; `is_superuser` does not bypass this mapping or Flask permission verification. Django rejects inactive/non-staff users for token generation. Missing Django signing configuration raises a configuration error; it must be fixed in setup. Flask's missing signing configuration produces the 503 `auth_unavailable` response described above.
+
+The two permission sets are independent. Booking-only staff receive no request permissions, while request-only staff can receive an appropriate request token through `issue_api_token(user)` without gaining centre or booking access. The existing Django cooling-centres page still requires booking access; this integration adds no Django request interface.
+
+Django converts Flask HTTP/network/time-out failures, invalid JSON and a non-list centre response into a safe 503 page. The booking wrapper rejects staff without `bookings:read` locally with 403 before an API call, including members of only `HeatShield Request Viewers` or `HeatShield Request Editors` and staff with no recognised group. Opening `/centres/` for these accounts therefore returns the Django 403 response without sending a request-only token to Flask.
+
+The authenticated client uses its own urllib opener and rejects HTTP 301, 302, 303, 307 and 308 redirects, including same-origin redirects and HTTPS-to-HTTP downgrades. Loopback HTTP connects directly regardless of environment proxies. HTTPS retains the default certificate checks and proxy support, and requests keep the five-second timeout. Invalid URL configuration and redirect responses use the same generic 503 page without exposing tokens or configuration details; no process-wide opener or proxy setting is changed.
+
+### Setup and ownership
+
+The current implementation supplies the shared staff-login and API-token foundation as part of Mateusz's access-control and backend integration work, including protection of Jude's request endpoints. The local developer or deployment administrator creates users and the exact request/booking groups through Django Admin, as documented in [README.md](../README.md). The application does not automatically create accounts or provide public registration. Jude continues support-request frontend work, and Andre owns the future AI approval integration. Permissions for later AI operations still require agreement.
+
+Keep signing secrets on the servers. Django's separate `DJANGO_SECRET_KEY` secures Django's own signed data. The existing Bootstrap templates, CSRF protection and POST logout remain in use.
+
+## 9. Audit mechanism (D07, planned)
+
+This retained later contract calls for a shared Flask audit function and SQLite `audit_logs` table under Mateusz's audit work. Neither is included in this integrated baseline yet. Each event will contain:
 
 - action (e.g. booking.created, booking.cancelled, booking.reassigned, centre.closed)
 - entity_type and entity_id
@@ -405,11 +486,11 @@ For an AI approval/rejection, use the existing **verified `staff_user_id`** and 
 
 Audit records are append-only through normal application operations. Save the business change and its audit event atomically. Jude can call the same function for support request status changes; Andre can call it for AI approval/rejection events.
 
-## 10. Centre closure and reassignment (D08/D09)
+## 10. Centre closure and reassignment (D08/D09, planned)
 
 **POST /api/centres/{id}/close:** Require authorised staff, close an existing centre, flag affected active bookings with needs_reassignment=true, preserve booking records, prevent new bookings and audit the action. Repeated closure should not create duplicate success audit events.
 
-**GET /api/bookings?needs_reassignment=true:** Provide affected bookings to Jude's interface.
+**GET /api/bookings?needs_reassignment=true:** This filter is already implemented. Later closure work will set the flags whose affected bookings Jude's interface needs to display.
 
 **POST /api/bookings/{id}/reassign** request:
 
@@ -419,7 +500,7 @@ Validate that the existing booking is eligible and active, and the destination c
 
 **Important:** Final behaviour is provisional until the detailed Product Owner centre-closure change request is reviewed. Automatic reassignment is out of scope.
 
-## 11. Duplicate detection (D10)
+## 11. Duplicate detection (D10, planned)
 
 Mateusz will use Jude's existing support request data to flag **possible** duplicate requests by comparing normalised resident names, phone numbers and town/city, together with request category and relevant status.
 
@@ -432,7 +513,6 @@ Mateusz will use Jude's existing support request data to flag **possible** dupli
 **Proposed duplicate-candidates response (HTTP 200):**
 
     GET /api/requests/12/duplicate-candidates
-
     {
       "request_id": 12,
       "candidate_request_ids": [18, 27]
@@ -445,15 +525,17 @@ Proposed review request:
     POST /api/requests/12/duplicate-reviews
     {"candidate_request_id": 18, "decision": "rejected"}
 
-The exact matching thresholds and review response schema will be finalised when Jude's fields are available.
+The required request fields are available, but the matching thresholds and review response schema still need agreement before duplicate detection is implemented.
 
-## 12. Export and reporting (D12)
+## 12. Export and reporting (D12, planned)
 
 GET /api/reports/summary accepts format=json or format=csv, returning **aggregated** request and booking counts. Use database aggregation and enforce staff authorisation.
 
 Do not export resident names, telephone numbers, descriptions or other identifying details. Handle empty datasets and invalid format values. Detailed fields and example output will be finalised during implementation.
 
 ## 13. AI approval integration — Andre
+
+**Planned; not yet implemented. Transaction integration is a required follow-up:** `BookingService` currently starts and completes its own transaction. Before Andre integrates atomic AI approval, transaction ownership must allow the approval, booking and audit changes to succeed or fail together. Calling the present service inside an independently managed approval transaction does not supply that guarantee. Agree and implement that boundary before adding approval. Transaction ownership has not yet been refactored.
 
 Andre owns AI suggestions and staff approval. AI suggestions **cannot confirm bookings without human approval**.
 
@@ -478,20 +560,30 @@ Andre owns implementation of these endpoints and their detailed payloads. The te
 
 ## 14. Testing, reviews and CI (D11/D13)
 
-- Use pytest with isolated SQLite test data for repeatable unit/API tests.
-- Verify successful creation, idempotent cancellation (including no duplicate audit event), capacity, stable error codes, validation errors, permissions, rollback and audit consistency.
-- Include a concurrent booking test using **separate SQLite connections** to prove the last place cannot be allocated twice.
-- Jude tests Django-to-Flask integration and user-facing error codes; Andre tests AI approval integration, pending-state behaviour after 409 conflicts, absence of personal data in AI inputs, and manual-booking availability during AI failure/timeouts.
-- Mateusz tests his booking, security, audit, centre-closure, reassignment, duplicate-detection and reporting functionality.
-- Use feature branches and Pull Requests under docs/collaboration.md; have a teammate review changes.
-- Once the essential tests are available, US14 may add a GitHub Actions Pull Request workflow. Tests must not rely on private API credentials.
+**Current checks:**
+
+- `python -m pytest -q` runs request creation/update/search/filter tests, Unicode matching, request-update concurrency, and booking API, validation, permissions, constraints, cancellation and concurrency tests using isolated SQLite data. It also tests token generation with fictional user/group objects and Flask verification of a Django-issued token. Request access tests cover missing, invalid and expired tokens, request viewer/editor access and isolation from booking-only permissions. Token tests also cover combined group membership and the existing superuser convention.
+- `python frontend/manage.py test config.tests config.tests_integration -v 1` runs the separate Django suite with test users, groups, sessions and templates. Flask responses are mocked: these are not browser tests or live HTTP tests between servers.
+- Run `python frontend/manage.py check` and `git diff --check`; inspect untracked files separately. Pytest alone is not the full project test suite.
+- ID regressions are grouped in `tests/test_booking_id_validation.py`, including the SQLite boundary, long query IDs, leading zeroes and unchanged data after invalid writes. The existing concurrent booking test uses separate SQLite connections to check that the last place cannot be allocated twice.
+- Request/booking rule regressions are grouped in `tests/test_request_booking_consistency.py`. They cover booking eligibility through the API, active-booking update conflicts, unchanged data and timestamps on rejection, cancelled history, compatible/no-op updates and cancellation followed by a request update. Six deterministic concurrency cases exercise both operation orders for terminal-status and category changes using separate SQLite connections.
+
+**Retained later verification requirements:**
+
+- Audit implementation must test rollback, request-status audit consistency, and idempotent booking cancellation without duplicate audit events.
+- Jude tests the eventual Django-to-Flask workflows; Andre tests AI approval integration, pending-state behaviour after 409 conflicts, exclusion of personal data from AI input and manual bookings during AI failure/time-outs.
+- Mateusz tests later audit, closure, reassignment, duplicate-detection and reporting functionality when implemented. Existing tests do not verify these planned features.
+- Use feature branches and peer review under `docs/collaboration.md`. Record only actual commands and observed results, not reconstructed test-first evidence.
+- US14 may later add GitHub Actions. No GitHub Actions workflow is implemented yet, and tests must not rely on private API credentials.
 
 ## 15. Open points for team review
 
-1. Jude: confirm the request ID and proposed resident field names in the support request model/form.
-2. Jude and Andre: confirm who will configure Django authentication and the signed-token claims/permissions.
-3. Andre: provide detailed request/response schemas for the Section 13 AI endpoints in a follow-up change and confirm approval runs through the shared `BookingService`.
-4. All: confirm who owns business-database migrations and how the Django and Flask components share the project setup.
+1. Jude and the team: confirm the remaining request field/form choices, including `area`, category and priority, and decide whether broader lifecycle restrictions such as preventing reopening are needed. The request/booking consistency rules in Section 3.2 are implemented. Request IDs and resident fields are already present in the Flask model.
+
+2. Mateusz, Jude and Andre: use the implemented request and booking authentication contract in Section 8. Local administrators provision the documented groups and accounts. Agree permissions and group mapping for the later AI operations before adding those endpoints.
+
+3. Andre: provide detailed request/response schemas for the Section 13 AI endpoints. Agree transaction ownership so approval, the shared booking service and auditing can commit or roll back together before integration.
+
+4. All: agree ownership and a versioned migration mechanism for the Flask business database. `CREATE TABLE IF NOT EXISTS` does not alter existing schemas; Django authentication migrations do not migrate Flask tables.
+
 5. All: check closure and reassignment against Francis's detailed change request.
-
-

@@ -1,4 +1,5 @@
 import sqlite3
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 
@@ -18,15 +19,57 @@ CREATE TABLE IF NOT EXISTS support_requests (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS cooling_centres (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+    capacity INTEGER NOT NULL CHECK (capacity >= 0),
+    is_open INTEGER NOT NULL DEFAULT 1
+        CHECK (is_open IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS bookings (
+    id INTEGER PRIMARY KEY,
+    request_id INTEGER NOT NULL,
+    centre_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'cancelled')),
+    needs_reassignment INTEGER NOT NULL DEFAULT 0
+        CHECK (needs_reassignment IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+
+    FOREIGN KEY (request_id) REFERENCES support_requests(id),
+    FOREIGN KEY (centre_id) REFERENCES cooling_centres(id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS
+idx_bookings_one_active_per_request
+ON bookings(request_id)
+WHERE status = 'active';
 """
+
+
+def unicode_casefold(value):
+    """Normalize Unicode text for case-insensitive SQLite comparisons."""
+    return unicodedata.normalize("NFC", value).casefold()
 
 
 def get_db():
     """Return the SQLite connection for the current request."""
     if "db" not in g:
         g.db = sqlite3.connect(current_app.config["DATABASE"])
+
+         # Enforce relationships between database tables.
+        g.db.execute("PRAGMA foreign_keys = ON")
+
         g.db.row_factory = sqlite3.Row
+        g.db.create_function(
+            "heatshield_casefold", 1, unicode_casefold, deterministic=True
+        )
     return g.db
+
+
 
 
 def close_db(_error=None):

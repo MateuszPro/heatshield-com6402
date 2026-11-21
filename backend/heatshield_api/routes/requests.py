@@ -3,13 +3,14 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 
+from ..auth import require_permission
 from ..db import get_db
 
 requests_bp = Blueprint("requests", __name__)
 
 CATEGORIES = ("cooling_space", "welfare_visit", "practical_assistance")
 PRIORITIES = ("low", "medium", "high", "urgent")
-# Provisional status list, pending team agreement (see docs/api.md).
+# Support request lifecycle values used by the booking eligibility rules.
 STATUSES = ("open", "in_progress", "resolved", "cancelled")
 REQUIRED_FIELDS = ("resident_name", "phone_number", "town_city", "area", "category")
 CREATE_FIELDS = REQUIRED_FIELDS + ("priority",)
@@ -85,6 +86,9 @@ def validate(data, allowed_fields, require_all):
         if not isinstance(value, str):
             problems[field] = "Must be text."
             continue
+        if "\x00" in value:
+            problems[field] = "Must not contain NUL characters."
+            continue
         value = value.strip()
         if not value:
             problems[field] = "Must not be blank."
@@ -112,6 +116,7 @@ def find_request(db, request_id):
 
 
 @requests_bp.post("/api/requests")
+@require_permission("requests:write")
 def create_request():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -150,6 +155,7 @@ def create_request():
 
 
 @requests_bp.patch("/api/requests/<request_id>")
+@require_permission("requests:write")
 def update_request(request_id):
     db = get_db()
     row = find_request(db, request_id)
@@ -166,23 +172,53 @@ def update_request(request_id):
     if problems:
         return error_response("Some fields are invalid.", problems)
 
-    # Only genuine changes count, so repeating an update leaves updated_at alone.
-    changes = {field: value for field, value in clean.items() if row[field] != value}
-    if changes:
-        changes["updated_at"] = newer_than(row["updated_at"])
-        # Column names come from the fixed field lists above, never from the client.
-        assignments = ", ".join(f"{column} = ?" for column in changes)
-        db.execute(
-            f"UPDATE support_requests SET {assignments} WHERE id = ?",
-            (*changes.values(), row["id"]),
-        )
-        db.commit()
-        row = find_request(db, request_id)
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        with db:
+            row = find_request(db, request_id)
+            if row is None:
+                return request_not_found()
 
-    return jsonify(dict(row))
+            # Compare against the locked current row so concurrent updates serialize.
+            changes = {
+                field: value for field, value in clean.items() if row[field] != value
+            }
+            incompatible_change = (
+                ("category" in changes and changes["category"] != "cooling_space")
+                or changes.get("status") in ("resolved", "cancelled")
+            )
+            if incompatible_change:
+                # Check while holding the same write lock as booking creation.
+                active_booking = db.execute(
+                    "SELECT 1 FROM bookings WHERE request_id = ? AND status = 'active'",
+                    (row["id"],),
+                ).fetchone()
+                if active_booking:
+                    return error_response(
+                        "Cancel the active booking before changing its request "
+                        "category or closing the request.",
+                        status=409,
+                        code="active_booking_conflict",
+                    )
+            if changes:
+                changes["updated_at"] = newer_than(row["updated_at"])
+                # Column names come from the fixed field lists above, never from the client.
+                assignments = ", ".join(f"{column} = ?" for column in changes)
+                db.execute(
+                    f"UPDATE support_requests SET {assignments} WHERE id = ?",
+                    (*changes.values(), row["id"]),
+                )
+                row = find_request(db, request_id)
+
+            return jsonify(dict(row))
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
 
 
 @requests_bp.get("/api/requests")
+@require_permission("requests:read")
 def list_requests():
     problems = {}
     conditions = []
@@ -207,22 +243,26 @@ def list_requests():
         if name not in request.args or name in problems:
             continue
         value = request.args[name].strip()
-        if not value:
+        if "\x00" in value:
+            problems[name] = "Must not contain NUL characters."
+        elif not value:
             problems[name] = "Must not be blank."
         elif len(value) > MAX_LENGTH:
             problems[name] = f"Must be at most {MAX_LENGTH} characters."
         elif name == "area":
-            conditions.append("area = ? COLLATE NOCASE")
+            conditions.append("heatshield_casefold(area) = heatshield_casefold(?)")
             params.append(value)
         else:
-            # Escape LIKE wildcards so they are searched for as ordinary text.
-            escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             conditions.append(
                 "("
-                + " OR ".join(f"{field} LIKE ? ESCAPE '\\'" for field in SEARCH_FIELDS)
+                + " OR ".join(
+                    f"INSTR(heatshield_casefold({field}), "
+                    "heatshield_casefold(?)) > 0"
+                    for field in SEARCH_FIELDS
+                )
                 + ")"
             )
-            params.extend([f"%{escaped}%"] * len(SEARCH_FIELDS))
+            params.extend([value] * len(SEARCH_FIELDS))
 
     if problems:
         return error_response("Some search or filter parameters are invalid.", problems)

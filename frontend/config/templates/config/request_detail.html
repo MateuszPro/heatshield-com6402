@@ -56,6 +56,7 @@
         </section>
       </div>
       <div class="col-12 col-lg-4">
+        {% if can_edit %}
         <section class="card filter-card" aria-labelledby="update-heading">
           <div class="card-body p-4">
             <h2 class="h5 mb-2" id="update-heading">Update status</h2>
@@ -74,6 +75,9 @@
             </form>
           </div>
         </section>
+        {% else %}
+        <p class="text-secondary">You have read-only access to this request.</p>
+        {% endif %}
       </div>
     </div>
   {% endif %}

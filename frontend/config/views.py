@@ -1,9 +1,13 @@
 
 from django.contrib import messages
+from django.contrib.admin.views.decorators import staff_member_required
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 
 from .api import APIError, APIUnavailable, RequestNotFound
 from .api import fetch_request, fetch_requests, update_request_status
+from .api_tokens import REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP
+from .flask_client import FlaskAPIError, get_cooling_centres
 
 
 CATEGORIES = (
@@ -31,8 +35,23 @@ FILTER_FIELDS = {
 ALLOWED_FORM_FIELDS = {"q", "area", *FILTER_FIELDS, "csrfmiddlewaretoken"}
 
 
+@staff_member_required(login_url="login")
 def home(request):
-    return redirect("request-list")
+    return render(request, "home.html")
+
+
+@staff_member_required(login_url="login")
+def cooling_centres(request):
+    try:
+        centres = get_cooling_centres(request.user)
+    except FlaskAPIError:
+        return render(
+            request,
+            "centres.html",
+            {"centres": [], "error": "The cooling centre API is unavailable."},
+            status=503,
+        )
+    return render(request, "centres.html", {"centres": centres})
 
 
 def _filters_from_form(form):
@@ -109,8 +128,8 @@ def _status_for_api_error(error):
         return 503
     if error.status == 404:
         return 404
-    if error.status == 400:
-        return 400
+    if error.status in (400, 401, 403, 409):
+        return error.status
     return 502
 
 
@@ -120,7 +139,16 @@ def _display_request(record):
     return record
 
 
+def _require_request_access(user):
+    if not user.groups.filter(
+        name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
+    ).exists():
+        raise PermissionDenied("Support request access has not been granted.")
+
+
+@staff_member_required(login_url="login")
 def request_list(request):
+    _require_request_access(request.user)
     records = []
     filters = {}
     errors = []
@@ -133,7 +161,7 @@ def request_list(request):
         if request.method == "POST":
             filters, errors = _filters_from_form(request.POST)
             if not errors:
-                records = fetch_requests()
+                records = fetch_requests(request.user)
                 locations = _known_locations(records, ("town_city", "area"))
                 areas = _known_locations(records, ("area",))
                 if filters.get("q"):
@@ -159,9 +187,9 @@ def request_list(request):
                     if "area" in filters:
                         filters["area"] = area
                     if filters:
-                        records = fetch_requests(filters)
+                        records = fetch_requests(request.user, filters)
         else:
-            records = fetch_requests()
+            records = fetch_requests(request.user)
             locations = _known_locations(records, ("town_city", "area"))
             areas = _known_locations(records, ("area",))
     except APIError as error:
@@ -197,9 +225,11 @@ def request_list(request):
     )
 
 
+@staff_member_required(login_url="login")
 def request_detail(request, request_id):
+    _require_request_access(request.user)
     try:
-        record = fetch_request(request_id)
+        record = fetch_request(request.user, request_id)
     except RequestNotFound:
         return render(
             request,
@@ -235,13 +265,14 @@ def request_detail(request, request_id):
                     "record": record,
                     "error": "Choose a valid status.",
                     "status_invalid": True,
+                    "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
                     "categories": CATEGORIES,
                     "statuses": STATUSES,
                 },
                 status=400,
             )
         try:
-            update_request_status(request_id, status)
+            update_request_status(request.user, request_id, status)
         except APIError as error:
             return render(
                 request,
@@ -251,6 +282,7 @@ def request_detail(request, request_id):
                     "error": error.message,
                     "field_errors": error.fields,
                     "selected_status": status,
+                    "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
                     "categories": CATEGORIES,
                     "statuses": STATUSES,
                 },
@@ -264,6 +296,7 @@ def request_detail(request, request_id):
         "config/request_detail.html",
         {
             "record": record,
+            "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
             "categories": CATEGORIES,
             "statuses": STATUSES,
         },

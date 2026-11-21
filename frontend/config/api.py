@@ -1,10 +1,14 @@
 import json
-from ipaddress import ip_address
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode
+from urllib.request import ProxyHandler, Request, build_opener
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+
+from .api_tokens import issue_request_token
+from .flask_client import _api_endpoint, _NoRedirects
 
 
 REQUEST_FIELDS = (
@@ -39,22 +43,6 @@ class RequestNotFound(APIError):
         super().__init__("request_not_found", "Support request not found.", 404)
 
 
-def _local_api_url():
-    base_url = settings.HEATSHIELD_API_URL.rstrip("/")
-    parsed = urlsplit(base_url)
-    if parsed.scheme != "http" or not parsed.hostname or parsed.username or parsed.password:
-        raise APIUnavailable("The Flask API must use a local HTTP address.")
-    try:
-        is_loopback = parsed.hostname == "localhost" or ip_address(
-            parsed.hostname
-        ).is_loopback
-    except ValueError:
-        is_loopback = False
-    if not is_loopback or parsed.query or parsed.fragment:
-        raise APIUnavailable("The Flask API must be bound to this computer.")
-    return base_url
-
-
 def _decode_json(body):
     try:
         return json.loads(body.decode("utf-8"))
@@ -64,20 +52,31 @@ def _decode_json(body):
         ) from error
 
 
-def request_json(path, method="GET", params=None, payload=None):
-    url = _local_api_url() + path
+def request_json(user, path, method="GET", params=None, payload=None):
+    try:
+        url, direct_http = _api_endpoint(settings.HEATSHIELD_FLASK_API_URL, path)
+    except ValueError as error:
+        raise APIUnavailable("The Flask API address is invalid.") from error
     if params:
         url += "?" + urlencode(params)
 
     data = None
-    headers = {"Accept": "application/json"}
+    try:
+        token = issue_request_token(user)
+    except ImproperlyConfigured as error:
+        raise APIUnavailable("Flask API authentication is not configured.") from error
+    headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
 
     outgoing = Request(url, data=data, headers=headers, method=method)
+    handlers = [_NoRedirects()]
+    if direct_http:
+        handlers.append(ProxyHandler({}))
+    opener = build_opener(*handlers)
     try:
-        with urlopen(outgoing, timeout=settings.HEATSHIELD_API_TIMEOUT) as response:
+        with opener.open(outgoing, timeout=settings.HEATSHIELD_API_TIMEOUT) as response:
             body = response.read()
     except HTTPError as error:
         error_body = error.read()
@@ -94,7 +93,7 @@ def request_json(path, method="GET", params=None, payload=None):
             error.code,
             api_error.get("fields"),
         ) from error
-    except (URLError, TimeoutError, OSError) as error:
+    except (URLError, TimeoutError, OSError, HTTPException) as error:
         raise APIUnavailable() from error
 
     return _decode_json(body)
@@ -112,8 +111,8 @@ def _validated_request(record):
     return record
 
 
-def fetch_requests(params=None):
-    payload = request_json("/api/requests", params=params)
+def fetch_requests(user, params=None):
+    payload = request_json(user, "/api/requests", params=params)
     if (
         not isinstance(payload, dict)
         or type(payload.get("count")) is not int
@@ -127,15 +126,16 @@ def fetch_requests(params=None):
     return [_validated_request(record) for record in payload["results"]]
 
 
-def fetch_request(request_id):
-    for record in fetch_requests():
+def fetch_request(user, request_id):
+    for record in fetch_requests(user):
         if record["id"] == request_id:
             return record
     raise RequestNotFound()
 
 
-def update_request_status(request_id, status):
+def update_request_status(user, request_id, status):
     payload = request_json(
+        user,
         f"/api/requests/{request_id}",
         method="PATCH",
         payload={"status": status},
