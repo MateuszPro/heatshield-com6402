@@ -27,6 +27,15 @@ load_dotenv(BASE_DIR.parent / ".env")
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 
+# Shared secret used for server-to-server Flask authentication.
+HEATSHIELD_API_JWT_SECRET = os.getenv("HEATSHIELD_API_JWT_SECRET")
+
+# Address of the Flask API used by Django.
+HEATSHIELD_FLASK_API_URL = os.getenv(
+    "HEATSHIELD_FLASK_API_URL",
+    "http://127.0.0.1:5000",
+)
+
 if not SECRET_KEY:
     raise RuntimeError(
         "DJANGO_SECRET_KEY is missing. "
@@ -72,7 +81,7 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / "templates"],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -115,6 +124,11 @@ AUTH_PASSWORD_VALIDATORS = [
         'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
     },
 ]
+
+
+# Redirect visitors to the staff login page.
+LOGIN_URL = "login"
+LOGIN_REDIRECT_URL = "home"
 
 
 # Internationalization

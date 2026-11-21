@@ -1,0 +1,33 @@
+
+<!DOCTYPE html>
+<!-- Shared Bootstrap layout for HeatShield staff pages. -->
+<!-- Jude can reuse and customise this template later. -->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>HeatShield</title>
+
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+        integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
+        crossorigin="anonymous"
+    >
+</head>
+
+<body class="bg-light">
+
+    <nav class="navbar navbar-dark bg-primary">
+        <div class="container">
+            <span class="navbar-brand mb-0 h1">HeatShield</span>
+        </div>
+    </nav>
+
+    <main class="container py-5">
+        {% block content %}
+        {% endblock %}
+    </main>
+
+</body>
+</html>
