@@ -183,3 +183,115 @@ def test_viewer_cannot_create_booking(app, monkeypatch):
 
     assert response.status_code == 403
     assert response.get_json()["error"]["code"] == "forbidden"
+
+
+@pytest.mark.parametrize(
+    "groups, permissions",
+    [
+        (("HeatShield Request Viewers",), ["requests:read"]),
+        (("HeatShield Request Editors",), ["requests:read", "requests:write"]),
+        (
+            ("HeatShield Request Viewers", "HeatShield Request Editors"),
+            ["requests:read", "requests:write"],
+        ),
+        (
+            ("HeatShield Booking Viewers", "HeatShield Request Viewers"),
+            ["bookings:read", "requests:read"],
+        ),
+        (
+            ("HeatShield Booking Editors", "HeatShield Request Viewers"),
+            ["bookings:read", "bookings:write", "requests:read"],
+        ),
+        (
+            ("HeatShield Booking Viewers", "HeatShield Request Editors"),
+            ["bookings:read", "requests:read", "requests:write"],
+        ),
+        (
+            ("HeatShield Booking Editors", "HeatShield Request Editors"),
+            ["bookings:read", "bookings:write", "requests:read", "requests:write"],
+        ),
+        (
+            (
+                "HeatShield Booking Viewers", "HeatShield Booking Editors",
+                "HeatShield Request Viewers", "HeatShield Request Editors", "Unrelated Group",
+            ),
+            ["bookings:read", "bookings:write", "requests:read", "requests:write"],
+        ),
+    ],
+)
+def test_request_and_booking_group_permissions_are_combined(groups, permissions):
+    """Derive the exact union of request and booking group permissions."""
+    claims = decode_token(api_tokens.issue_booking_token(FakeUser(groups=groups)))
+
+    assert claims["permissions"] == permissions
+    assert claims["sub"] == "7"
+    assert claims["exp"] - claims["iat"] == 300
+
+
+def test_supplied_permission_attributes_do_not_grant_access():
+    """Ignore permission attributes that do not come from group membership."""
+    user = FakeUser(groups=("HeatShield Booking Viewers",))
+    user.permissions = ["requests:read", "requests:write", "bookings:write"]
+
+    claims = decode_token(api_tokens.issue_booking_token(user))
+
+    assert claims["permissions"] == ["bookings:read"]
+
+
+def test_superuser_without_api_groups_cannot_get_token():
+    """Keep group membership mandatory for superusers too."""
+    user = FakeUser(groups=())
+    user.is_superuser = True
+
+    with pytest.raises(PermissionDenied):
+        api_tokens.issue_booking_token(user)
+
+
+@pytest.mark.parametrize(
+    "groups, request_status, booking_status",
+    [
+        (("HeatShield Request Viewers",), 200, 403),
+        (("HeatShield Request Editors",), 200, 403),
+        (("HeatShield Booking Editors",), 403, 200),
+        (("HeatShield Booking Editors", "HeatShield Request Editors"), 200, 200),
+    ],
+)
+def test_group_derived_token_enforces_api_boundaries(
+    app, monkeypatch, groups, request_status, booking_status
+):
+    """Verify Django-issued permissions at the real Flask request and booking routes."""
+    monkeypatch.setattr(
+        api_tokens, "settings",
+        SimpleNamespace(HEATSHIELD_API_JWT_SECRET=app.config["API_JWT_SECRET"]),
+    )
+    token = api_tokens.issue_booking_token(FakeUser(groups=groups))
+    headers = {"Authorization": f"Bearer {token}"}
+    client = app.test_client()
+
+    requests_response = client.get("/api/requests", headers=headers)
+    bookings_response = client.get("/api/bookings", headers=headers)
+
+    assert requests_response.status_code == request_status
+    assert bookings_response.status_code == booking_status
+    for response in (requests_response, bookings_response):
+        if response.status_code == 403:
+            assert response.get_json()["error"]["code"] == "forbidden"
+
+
+def test_request_viewer_superuser_cannot_write_requests(app, monkeypatch, valid_payload):
+    """Do not let superuser status bypass Flask's verified write permission."""
+    monkeypatch.setattr(
+        api_tokens, "settings",
+        SimpleNamespace(HEATSHIELD_API_JWT_SECRET=app.config["API_JWT_SECRET"]),
+    )
+    user = FakeUser(groups=("HeatShield Request Viewers",))
+    user.is_superuser = True
+    token = api_tokens.issue_booking_token(user)
+
+    response = app.test_client().post(
+        "/api/requests", json=valid_payload,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 403
+    assert response.get_json()["error"]["code"] == "forbidden"

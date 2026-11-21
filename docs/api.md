@@ -25,16 +25,16 @@ The configured base URL must be absolute HTTP or HTTPS, with a valid hostname an
 | Method | Path | Purpose | Permission |
 | --- | --- | --- | --- |
 | GET | `/api/health` | Health check | Public |
-| POST | `/api/requests` | Create a support request (US04a) | Currently unauthenticated; US06a outstanding |
-| PATCH | `/api/requests/{id}` | Update a support request (US04b) | Currently unauthenticated; US06a outstanding |
-| GET | `/api/requests` | List, search and filter requests (US05) | Currently unauthenticated; US06a outstanding |
+| POST | `/api/requests` | Create a support request (US04a) | `requests:write` |
+| PATCH | `/api/requests/{id}` | Update a support request (US04b) | `requests:write` |
+| GET | `/api/requests` | List, search and filter requests (US05) | `requests:read` |
 | GET | `/api/centres` | Capacity, open status and availability | `bookings:read` |
 | GET | `/api/bookings` | List and filter bookings | `bookings:read` |
 | GET | `/api/bookings/{id}` | Retrieve one booking | `bookings:read` |
 | POST | `/api/bookings` | Create a booking (US04c/US04d) | `bookings:write` |
 | PATCH | `/api/bookings/{id}` | Cancel a booking | `bookings:write` |
 
-Jude's request endpoints are described in Sections 3.1 to 3.3. Combining these routes with the booking implementation does not protect them automatically. Request access control, status auditing and the remaining request/booking rules are still outstanding.
+Jude's request endpoints are described in Sections 3.1 to 3.3. They now use the existing Flask staff verifier with request-specific permissions. Status auditing and the remaining request/booking rules are still outstanding.
 
 ### Planned later contracts
 
@@ -138,7 +138,7 @@ Messages never echo submitted personal details or internal database errors.
 
 **Storage:** the `support_requests` table in a Flask-owned SQLite file, by default `instance/heatshield.sqlite3` (git-ignored). Tests use a temporary database through the `DATABASE` config key.
 
-**Access control — currently unauthenticated (US06a outstanding):** `POST /api/requests`, `PATCH /api/requests/{id}` and `GET /api/requests` (Sections 3.1 to 3.3) have **no authentication yet**. They must be protected before the integrated staff workflow is considered complete. `GET /api/requests` returns resident details, so read access also requires protection. Mateusz is coordinating the shared backend integration with Jude's request implementation. The shared staff verifier and Django booking-token mechanism are implemented in Section 8, but suitable support-request permissions and their Django group mapping still need agreement and integration. None of these endpoints accepts a client-supplied staff identity; fields such as `staff_id` or `updated_by` are rejected as unknown. Future staff attribution must use the verified token identity. Until protected, these endpoints must remain limited to local development and testing.
+**Access control (US06a):** `GET /api/requests` requires `requests:read`; `POST /api/requests` and `PATCH /api/requests/{id}` require `requests:write`. The existing verifier checks the signed Django token before the route reads or changes resident data. Missing, invalid or expired tokens return 401 `unauthenticated`; valid tokens without the required permission return 403 `forbidden`. Section 8 defines the request groups and their permissions. Booking permissions alone do not grant request access. None of these endpoints accepts a client-supplied staff identity; fields such as `staff_id` or `updated_by` are rejected as unknown. The verified subject remains available in `g.staff_user_id` for later audit integration.
 
 **Audit logging — outstanding (US06b):** staff-attributed audit logging of status changes is not included in this integrated baseline. The shared audit function and table described in Section 9 have not been merged here. See Section 3.2 for the required transaction behaviour.
 
@@ -164,7 +164,7 @@ The foreign keys link bookings to existing support requests and centres. The par
 
 **Schema follow-up:** `CREATE TABLE IF NOT EXISTS` is not a versioned migration mechanism and does not alter existing schemas. The team must agree ownership and a migration approach before changing existing business tables. Django's authentication migrations affect its separate database and do not migrate Flask's business database. No versioned Flask migration framework is currently configured.
 
-**Not yet implemented in this baseline:** duplicate detection (US11), support-request authentication, staff-attributed status auditing and the cross-feature rules listed in Section 3.2. Request creation, updates, listing, search and filtering are implemented.
+**Not yet implemented in this baseline:** duplicate detection (US11), staff-attributed status auditing and the cross-feature rules listed in Section 3.2. Request creation, updates, listing, search, filtering and staff access control are implemented.
 
 #### Field values: rationale and status of agreement
 
@@ -234,15 +234,15 @@ Errors:
       }
     }
 
+**Staff authorisation (US06a):** updates require `requests:write` through the existing shared verifier. Missing or invalid credentials return 401 `unauthenticated`; valid tokens without write permission return 403 `forbidden`, before update validation.
+
 **Outstanding dependencies (not implemented here):**
 
-- **Staff authorisation (US06a):** the endpoint is currently open. Connect it to the existing shared verifier and Django token flow after agreeing support-request permissions. Protected operations should return 401 `unauthenticated` or 403 `forbidden` as defined in Section 7.
 - **Audit logging (Section 9, US06b):** the shared audit function and `audit_logs` table are not included in this integrated baseline. When integrated, a successful **status change** must call that function inside the same transaction as the update, recording the request, the old and new status and the authenticated staff member from the verified token. Failed updates and no-op updates must not create success audit events. Status changes currently record no staff member, so the US04b criterion "Status changes record the staff member and timestamp" is **not yet met**. Only `updated_at` records when the change happened.
 
 **Outstanding request/booking integration:**
 
 - The booking and request routes now share the same application and database, but request updates currently permit changing `category` without checking for an active booking. Before this integration is complete, a change away from `cooling_space` must check the booking and update the request within one transaction; reject a conflicting change with 409 and an agreed error code. This guard is **not implemented here**.
-- Request creation, reads and updates still need the shared staff verifier and an agreed Django token permission mapping, with access-control tests. Existing booking-group membership does not define a request-access policy.
 - Staff-attributed status audit events remain outstanding under US06b. The request update and its future audit event must commit or roll back together.
 - The team must agree which request statuses allow a new booking and what happens to an active booking when its request is cancelled or resolved. Currently, booking creation does not check request status, and changing request status does not cancel an existing booking. No automatic cancellation or terminal-status policy has been agreed or implemented here.
 
@@ -299,9 +299,9 @@ Invalid parameters return **400** `invalid_request`, with every problem listed i
       }
     }
 
-An unknown area is not an error; it simply matches nothing. Access control: see the note in 3.1 (currently unauthenticated, to be protected under US06a).
+An unknown area is not an error; it simply matches nothing. All listing, search and filter requests require `requests:read`, as described in Section 3.1.
 
-**Privacy note:** `q` and `area` are sent in the URL, and URLs are commonly recorded in server, proxy and browser logs. The API code itself writes no log entries and never echoes submitted values in error messages, but Flask's development server logs each request line, including the query string. `q` is therefore limited to town/city and area; resident names and phone numbers are not searched. Results still include names and phone numbers, which is why the outstanding staff-only protection in Section 3.1 matters. Do not share development-server logs or run this unauthenticated service outside local testing.
+**Privacy note:** `q` and `area` are sent in the URL, and URLs are commonly recorded in server, proxy and browser logs. The API code itself writes no log entries and never echoes submitted values in error messages, but Flask's development server logs each request line, including the query string. `q` is therefore limited to town/city and area; resident names and phone numbers are not searched. Results still include names and phone numbers, so the route requires the verified `requests:read` permission. Do not share development-server logs or include personal details in search URLs.
 
 **Decisions for Mateusz and the team (all provisional until confirmed):**
 
@@ -414,11 +414,11 @@ Clients should inspect `error.code` as well as HTTP status. Validation and busin
 | 409 | `request_not_cooling_space` | Request has another assistance category |
 | 503 | `auth_unavailable` | Flask's API signing secret is not configured |
 
-The 503 check occurs after a syntactically valid Bearer header is supplied; a missing header still returns 401. Authentication and permission decorators run before the matched booking handler validates input, so unauthenticated and under-permitted requests remain 401 and 403 respectively. Unexpected server failures are not broadly caught and disguised as input errors.
+The 503 check occurs after a syntactically valid Bearer header is supplied; a missing header still returns 401. Authentication and permission decorators run before matched request and booking handlers validate input, so unauthenticated and under-permitted requests remain 401 and 403 respectively. Unexpected server failures are not broadly caught and disguised as input errors.
 
 **Later error contracts retained:** `suggestion_not_found` (404), `invalid_reassignment` (409) and `suggestion_not_pending` (409) belong to the later AI/reassignment endpoints. Those features must use the same envelope. Unmatched/malformed paths keep existing routing responses.
 
-The centre and booking APIs require the permissions in Section 2. Health remains public. All three support-request endpoints remain unauthenticated as described in Sections 3.1 to 3.3; adding their access control is still required. Invalid booking operations leave records and availability unchanged. Audit consistency requirements apply when auditing is integrated.
+The request, centre and booking APIs require the permissions in Section 2. Health remains public. The same verifier protects all three implemented support-request endpoints. Invalid booking operations leave records and availability unchanged. Audit consistency requirements apply when auditing is integrated.
 
 ## 8. Authentication integration (D06 / US06a)
 
@@ -426,7 +426,7 @@ The centre and booking APIs require the permissions in Section 2. Health remains
 
 1. Staff sign in through Django's `/login/` using `AdminAuthenticationForm`. Only active staff can sign in through that form. Staff page decorators also protect `/` and `/centres/`.
 
-2. `config.api_tokens.issue_booking_token()` checks that the current user is authenticated, active staff with an ID and a recognised booking group. It generates the permissions from the Django database rather than trusting browser input.
+2. `config.api_tokens.issue_booking_token()` keeps its existing interface and checks that the current user is authenticated, active staff with an ID and at least one recognised request or booking group. It combines the permissions from verified Django group membership rather than trusting browser input.
 
 3. `config.flask_client.get_cooling_centres()` sends a server-side `Authorization: Bearer <token>` request to Flask `/api/centres`, using a five-second HTTP timeout. Tokens and signing secrets are not rendered in browser HTML.
 
@@ -449,19 +449,21 @@ Flask requires `sub`, `iss`, `aud`, `iat` and `exp` during JWT decoding, then re
 | --- | --- |
 | `HeatShield Booking Viewers` | `bookings:read` |
 | `HeatShield Booking Editors` | `bookings:read`, `bookings:write` |
-| Neither group | Token generation refused; Django returns 403 |
+| `HeatShield Request Viewers` | `requests:read` |
+| `HeatShield Request Editors` | `requests:read`, `requests:write` |
+| None of these groups | Token generation refused; Django returns 403 |
 
-Editor membership takes precedence if both groups are assigned. Superusers also need a booking group; `is_superuser` does not bypass this mapping. Django rejects inactive/non-staff users for token generation. Missing Django signing configuration raises a configuration error; it must be fixed in setup. Flask's missing signing configuration produces the 503 `auth_unavailable` response described above.
+Editor membership takes precedence within each resource when both its groups are assigned. Staff may belong to request and booking groups together; the token contains their combined permissions, with booking permissions followed by request permissions and no duplicates. Superusers also need the relevant groups; `is_superuser` does not bypass this mapping or Flask permission verification. Django rejects inactive/non-staff users for token generation. Missing Django signing configuration raises a configuration error; it must be fixed in setup. Flask's missing signing configuration produces the 503 `auth_unavailable` response described above.
 
-These are booking permissions only. Support-request permission names, group assignments and token issuance still need agreement and implementation. The request routes are not protected by the existence of this booking-token flow.
+The two permission sets are independent. Booking-only staff receive no request permissions, while request-only staff can receive a token without gaining centre or booking access. The existing Django cooling-centres page still requires booking access; this integration adds no Django request interface.
 
-Django converts Flask HTTP/network/time-out failures, invalid JSON and a non-list centre response into a safe 503 page. A staff member without a booking group is rejected locally with 403 before an API call.
+Django converts Flask HTTP/network/time-out failures, invalid JSON and a non-list centre response into a safe 503 page. Staff with no recognised request or booking group are rejected locally with 403 before an API call. Flask rejects a request-only token at the centre endpoint with 403; the current centre client handles that HTTP failure through its generic safe-error page.
 
 The authenticated client uses its own urllib opener and rejects HTTP 301, 302, 303, 307 and 308 redirects, including same-origin redirects and HTTPS-to-HTTP downgrades. Loopback HTTP connects directly regardless of environment proxies. HTTPS retains the default certificate checks and proxy support, and requests keep the five-second timeout. Invalid URL configuration and redirect responses use the same generic 503 page without exposing tokens or configuration details; no process-wide opener or proxy setting is changed.
 
 ### Setup and ownership
 
-The current implementation supplies the shared staff-login and booking-token foundation as part of Mateusz's booking/access-control work. The local developer or deployment administrator creates users and the exact groups through Django Admin, as documented in [README.md](../README.md). The application does not automatically create accounts or provide public registration. Mateusz coordinates the shared backend integration, including connecting the request endpoints to this authentication mechanism. Jude continues support-request frontend work, and Andre owns the future AI approval integration. Permission names and group mappings for these additional operations still require agreement.
+The current implementation supplies the shared staff-login and API-token foundation as part of Mateusz's access-control and backend integration work, including protection of Jude's request endpoints. The local developer or deployment administrator creates users and the exact request/booking groups through Django Admin, as documented in [README.md](../README.md). The application does not automatically create accounts or provide public registration. Jude continues support-request frontend work, and Andre owns the future AI approval integration. Permissions for later AI operations still require agreement.
 
 Keep signing secrets on the servers. Django's separate `DJANGO_SECRET_KEY` secures Django's own signed data. The existing Bootstrap templates, CSRF protection and POST logout remain in use.
 
@@ -555,14 +557,14 @@ Andre owns implementation of these endpoints and their detailed payloads. The te
 
 **Current checks:**
 
-- `python -m pytest -q` runs request creation/update/search/filter tests, Unicode matching, request-update concurrency, and booking API, validation, permissions, constraints, cancellation and concurrency tests using isolated SQLite data. It also tests token generation with fictional user/group objects and Flask verification of a Django-issued token. The request tests currently exercise unprotected routes; they do not establish request access control.
+- `python -m pytest -q` runs request creation/update/search/filter tests, Unicode matching, request-update concurrency, and booking API, validation, permissions, constraints, cancellation and concurrency tests using isolated SQLite data. It also tests token generation with fictional user/group objects and Flask verification of a Django-issued token. Request access tests cover missing, invalid and expired tokens, request viewer/editor access and isolation from booking-only permissions. Token tests also cover combined group membership and the existing superuser convention.
 - `python frontend/manage.py test config.tests config.tests_integration -v 1` runs the separate Django suite with test users, groups, sessions and templates. Flask responses are mocked: these are not browser tests or live HTTP tests between servers.
 - Run `python frontend/manage.py check` and `git diff --check`; inspect untracked files separately. Pytest alone is not the full project test suite.
 - ID regressions are grouped in `tests/test_booking_id_validation.py`, including the SQLite boundary, long query IDs, leading zeroes and unchanged data after invalid writes. The existing concurrent booking test uses separate SQLite connections to check that the last place cannot be allocated twice.
 
 **Retained later verification requirements:**
 
-- Support-request integration must add access-control tests and tests for the agreed active-booking/category and request-status rules.
+- Support-request integration still needs tests for the agreed active-booking/category and request-status rules; request access-control tests are now included.
 - Audit implementation must test rollback, request-status audit consistency, and idempotent booking cancellation without duplicate audit events.
 - Jude tests the eventual Django-to-Flask workflows; Andre tests AI approval integration, pending-state behaviour after 409 conflicts, exclusion of personal data from AI input and manual bookings during AI failure/time-outs.
 - Mateusz tests later audit, closure, reassignment, duplicate-detection and reporting functionality when implemented. Existing tests do not verify these planned features.
@@ -573,7 +575,7 @@ Andre owns implementation of these endpoints and their detailed payloads. The te
 
 1. Jude and the team: confirm the implemented request field values for the Django forms, including `area`, category, priority and the provisional status list. Request IDs and resident fields are already present in the Flask model.
 
-2. Mateusz, Jude and Andre: use the implemented authentication contract in Section 8, and agree the additional permission names, group mapping and token flow for support requests and AI operations. Support-request routes remain unprotected until that work is implemented and tested. Local administrators provision the documented groups and accounts.
+2. Mateusz, Jude and Andre: use the implemented request and booking authentication contract in Section 8. Local administrators provision the documented groups and accounts. Agree permissions and group mapping for the later AI operations before adding those endpoints.
 
 3. Andre: provide detailed request/response schemas for the Section 13 AI endpoints. Agree transaction ownership so approval, the shared booking service and auditing can commit or roll back together before integration.
 

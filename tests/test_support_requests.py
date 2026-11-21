@@ -6,6 +6,11 @@ URL = "/api/requests"
 REQUIRED_FIELDS = ["resident_name", "phone_number", "town_city", "area", "category"]
 
 
+@pytest.fixture(autouse=True)
+def authenticated_request_operations(authorised_client):
+    """Use authorised staff for request behaviour tests."""
+
+
 def assert_invalid_request(response, field=None):
     assert response.status_code == 400
     error = response.get_json()["error"]
@@ -71,12 +76,21 @@ def test_valid_request_is_saved_in_sqlite(client, valid_payload, saved_requests)
 
 
 def test_saved_request_persists_for_a_new_app_instance(
-    client, db_path, valid_payload, saved_requests
+    app, client, db_path, valid_payload, saved_requests, auth_headers
 ):
     client.post(URL, json=valid_payload)
 
-    restarted_app = create_app({"TESTING": True, "DATABASE": str(db_path)})
-    restarted_app.test_client().post(URL, json=valid_payload)
+    restarted_app = create_app({
+        "TESTING": True,
+        "DATABASE": str(db_path),
+        "API_JWT_SECRET": app.config["API_JWT_SECRET"],
+        "API_JWT_ISSUER": app.config["API_JWT_ISSUER"],
+        "API_JWT_AUDIENCE": app.config["API_JWT_AUDIENCE"],
+    })
+    response = restarted_app.test_client().post(
+        URL, json=valid_payload, headers=auth_headers
+    )
+    assert response.status_code == 201
 
     assert len(saved_requests()) == 2
 

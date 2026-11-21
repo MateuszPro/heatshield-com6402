@@ -15,6 +15,8 @@ from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 
 VIEWERS_GROUP = "HeatShield Booking Viewers"
 EDITORS_GROUP = "HeatShield Booking Editors"
+REQUEST_VIEWERS_GROUP = "HeatShield Request Viewers"
+REQUEST_EDITORS_GROUP = "HeatShield Request Editors"
 
 
 def issue_booking_token(user):
@@ -32,14 +34,21 @@ def issue_booking_token(user):
     # Read the groups assigned to the user in Django.
     groups = set(user.groups.values_list("name", flat=True))
 
+    permissions = []
     if EDITORS_GROUP in groups:
-        permissions = ["bookings:read", "bookings:write"]
+        permissions.extend(["bookings:read", "bookings:write"])
 
     elif VIEWERS_GROUP in groups:
-        permissions = ["bookings:read"]
+        permissions.append("bookings:read")
 
-    else:
-        raise PermissionDenied("Booking access has not been granted.")
+    if REQUEST_EDITORS_GROUP in groups:
+        permissions.extend(["requests:read", "requests:write"])
+
+    elif REQUEST_VIEWERS_GROUP in groups:
+        permissions.append("requests:read")
+
+    if not permissions:
+        raise PermissionDenied("Staff API access has not been granted.")
 
     # Read the signing secret from the environment.
     secret = settings.HEATSHIELD_API_JWT_SECRET

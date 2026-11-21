@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 
+from ..auth import require_permission
 from ..db import get_db
 
 requests_bp = Blueprint("requests", __name__)
@@ -115,6 +116,7 @@ def find_request(db, request_id):
 
 
 @requests_bp.post("/api/requests")
+@require_permission("requests:write")
 def create_request():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -153,6 +155,7 @@ def create_request():
 
 
 @requests_bp.patch("/api/requests/<request_id>")
+@require_permission("requests:write")
 def update_request(request_id):
     db = get_db()
     row = find_request(db, request_id)
@@ -198,6 +201,7 @@ def update_request(request_id):
 
 
 @requests_bp.get("/api/requests")
+@require_permission("requests:read")
 def list_requests():
     problems = {}
     conditions = []
