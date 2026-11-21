@@ -16,6 +16,8 @@
 
 **Local API base URL:** `http://127.0.0.1:5000/api`. Django's optional `HEATSHIELD_FLASK_API_URL` stores only the server address, defaulting to `http://127.0.0.1:5000`; the client adds `/api/centres`.
 
+The configured base URL must be absolute HTTP or HTTPS, with a valid hostname and port, ASCII/IDNA hostnames and percent-encoded paths. Credentials, control characters, query strings and fragments are rejected before generating a token. Non-loopback destinations require HTTPS; HTTP is allowed only for exact `localhost` and literal loopback IP addresses such as `127.0.0.1` and `::1`. Hostnames are not resolved to decide this exception. Any base-path prefix is retained when appending `/api/centres`.
+
 ## 2. API endpoints and implementation status
 
 ### Implemented endpoints
@@ -314,6 +316,8 @@ Flask requires `sub`, `iss`, `aud`, `iat` and `exp` during JWT decoding, then re
 Editor membership takes precedence if both groups are assigned. Superusers also need a booking group; `is_superuser` does not bypass this mapping. Django rejects inactive/non-staff users for token generation. Missing Django signing configuration raises a configuration error; it must be fixed in setup. Flask's missing signing configuration produces the 503 `auth_unavailable` response described above.
 
 Django converts Flask HTTP/network/time-out failures, invalid JSON and a non-list centre response into a safe 503 page. A staff member without a booking group is rejected locally with 403 before an API call.
+
+The authenticated client uses its own urllib opener and rejects HTTP 301, 302, 303, 307 and 308 redirects, including same-origin redirects and HTTPS-to-HTTP downgrades. Loopback HTTP connects directly regardless of environment proxies. HTTPS retains the default certificate checks and proxy support, and requests keep the five-second timeout. Invalid URL configuration and redirect responses use the same generic 503 page without exposing tokens or configuration details; no process-wide opener or proxy setting is changed.
 
 ### Setup and ownership
 
