@@ -1,0 +1,482 @@
+
+# This file provides shared audit logging for HeatShield.
+# It records important changes made by authorised staff members.
+# It gets the staff identity from existing Flask authentication.
+# It only accepts approved actions and non-sensitive values.
+# It checks that the action matches the actual change.
+# It records relevant values before and after each change.
+# It uses the same SQLite transaction as the business operation.
+# It never commits or rolls back a transaction.
+# Booking, request, centre and AI services can reuse this function.
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+
+from flask import g, has_request_context
+
+
+MAX_RECORD_ID = 9223372036854775807
+
+
+# Define the supported actions and fields for each record type.
+# Unknown actions and fields must be rejected.
+AUDIT_ACTIONS = {
+    "booking.created": (
+        "booking",
+        {"request_id", "centre_id", "status", "needs_reassignment"},
+    ),
+    "booking.cancelled": (
+        "booking",
+        {"status", "needs_reassignment"},
+    ),
+    "booking.reassigned": (
+        "booking",
+        {"centre_id", "needs_reassignment"},
+    ),
+    "centre.closed": (
+        "cooling_centre",
+        {"is_open"},
+    ),
+    "request.status_changed": (
+        "support_request",
+        {"status"},
+    ),
+    "request.updated": (
+        "support_request",
+        {"category", "priority", "changed_fields"},
+    ),
+    "suggestion.approved": (
+        "ai_suggestion",
+        {"status", "booking_id"},
+    ),
+    "suggestion.rejected": (
+        "ai_suggestion",
+        {"status"},
+    ),
+    "suggestion.edited": (
+        "ai_suggestion",
+        {"status", "category", "priority", "centre_id"},
+    ),
+}
+
+
+# Only approved status values may appear in audit records.
+ALLOWED_STATUSES = {
+    "booking": {"active", "cancelled"},
+    "support_request": {
+        "open",
+        "in_progress",
+        "resolved",
+        "cancelled",
+    },
+    "ai_suggestion": {
+        "pending",
+        "approved",
+        "rejected",
+    },
+}
+
+ALLOWED_CATEGORIES = {
+    "cooling_space",
+    "welfare_visit",
+    "practical_assistance",
+}
+
+ALLOWED_PRIORITIES = {
+    "low",
+    "medium",
+    "high",
+    "urgent",
+}
+
+ID_FIELDS = {
+    "request_id",
+    "centre_id",
+    "booking_id",
+}
+
+BOOLEAN_FIELDS = {
+    "is_open",
+    "needs_reassignment",
+}
+
+
+# We can record that these fields changed.
+# Their actual values must never appear in the audit.
+PRIVATE_REQUEST_FIELDS = {
+    "resident_name",
+    "phone_number",
+    "town_city",
+    "area",
+}
+
+
+def _validate_field(field, value, entity_type):
+    """Check that an audit field contains an approved value."""
+
+    if field in ID_FIELDS:
+        if (
+            type(value) is not int
+            or not 1 <= value <= MAX_RECORD_ID
+        ):
+            raise ValueError(
+                "Invalid audit record reference."
+            )
+
+    elif field in BOOLEAN_FIELDS:
+        if type(value) is not bool:
+            raise ValueError(
+                "Invalid audit boolean value."
+            )
+
+    elif field == "status":
+        allowed = ALLOWED_STATUSES.get(
+            entity_type, set()
+        )
+
+        if type(value) is not str or value not in allowed:
+            raise ValueError(
+                "Invalid audit status value."
+            )
+
+    elif field == "category":
+        if (
+            type(value) is not str
+            or value not in ALLOWED_CATEGORIES
+        ):
+            raise ValueError(
+                "Invalid audit category value."
+            )
+
+    elif field == "priority":
+        if (
+            type(value) is not str
+            or value not in ALLOWED_PRIORITIES
+        ):
+            raise ValueError(
+                "Invalid audit priority value."
+            )
+
+    elif field == "changed_fields":
+        # Store only approved names, not private values.
+        if type(value) is not list or not value:
+            raise ValueError(
+                "Invalid changed-fields list."
+            )
+
+        if not all(
+            type(item) is str
+            and item in PRIVATE_REQUEST_FIELDS
+            for item in value
+        ):
+            raise ValueError(
+                "Unapproved changed field."
+            )
+
+        if len(value) != len(set(value)):
+            raise ValueError(
+                "Duplicate changed fields."
+            )
+
+    else:
+        raise ValueError(
+            "Unapproved audit field."
+        )
+
+
+def _encode_state(state, allowed_fields, entity_type):
+    """Validate approved state values and convert them to JSON."""
+
+    if state is None:
+        return None
+
+    if type(state) is not dict or not state:
+        raise ValueError(
+            "Audit state must be a non-empty dictionary."
+        )
+
+    for field, value in state.items():
+
+        # Reject personal information and unknown fields.
+        if field not in allowed_fields:
+            raise ValueError(
+                "Audit state contains an unapproved field."
+            )
+
+        _validate_field(
+            field,
+            value,
+            entity_type,
+        )
+
+    # Store JSON with a consistent field order.
+    return json.dumps(
+        state,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+
+
+def _validate_action_result(action, before, after):
+    """Check that an audit action matches the recorded change."""
+
+    # A newly created booking must be active.
+    if action == "booking.created":
+        required_fields = {
+            "request_id",
+            "centre_id",
+            "status",
+            "needs_reassignment",
+        }
+
+        if (
+            not required_fields.issubset(after)
+            or after["status"] != "active"
+            or after["needs_reassignment"] is not False
+        ):
+            raise ValueError(
+                "A created booking must be active."
+            )
+
+    # Cancellation must move an active booking to cancelled.
+    elif action == "booking.cancelled":
+        if (
+            before.get("status") != "active"
+            or after.get("status") != "cancelled"
+            or (
+                "needs_reassignment" in after
+                and after["needs_reassignment"] is not False
+            )
+        ):
+            raise ValueError(
+                "Invalid booking cancellation audit."
+            )
+
+    # Reassignment must move to a different centre.
+    # The reassignment flag must be cleared.
+    elif action == "booking.reassigned":
+        if (
+            "centre_id" not in before
+            or "centre_id" not in after
+            or before["centre_id"] == after["centre_id"]
+            or after.get("needs_reassignment") is not False
+        ):
+            raise ValueError(
+                "Invalid booking reassignment audit."
+            )
+
+    # Closing a centre must change it from open to closed.
+    elif action == "centre.closed":
+        if (
+            before.get("is_open") is not True
+            or after.get("is_open") is not False
+        ):
+            raise ValueError(
+                "A centre closure must change open to closed."
+            )
+
+    # A request status event must contain a real status change.
+    elif action == "request.status_changed":
+        if (
+            "status" not in before
+            or "status" not in after
+            or before["status"] == after["status"]
+        ):
+            raise ValueError(
+                "A request status change is required."
+            )
+
+    # A request update may contain safe fields or names
+    # of private fields that changed.
+    elif action == "request.updated":
+        if before is None and "changed_fields" not in after:
+            raise ValueError(
+                "Changed field names are required."
+            )
+
+    # AI approval must move a pending suggestion to approved.
+    elif action == "suggestion.approved":
+        if (
+            before.get("status") != "pending"
+            or after.get("status") != "approved"
+        ):
+            raise ValueError(
+                "Invalid AI approval audit."
+            )
+
+    # AI rejection must move a pending suggestion to rejected.
+    elif action == "suggestion.rejected":
+        if (
+            before.get("status") != "pending"
+            or after.get("status") != "rejected"
+        ):
+            raise ValueError(
+                "Invalid AI rejection audit."
+            )
+
+    # Editing a suggestion must not approve it automatically.
+    elif action == "suggestion.edited":
+        if (
+            before.get("status") != "pending"
+            or after.get("status") != "pending"
+        ):
+            raise ValueError(
+                "An edited suggestion must remain pending."
+            )
+
+
+def record_audit_event(
+    connection: sqlite3.Connection,
+    *,
+    action: str,
+    entity_type: str,
+    entity_id: int,
+    before=None,
+    after=None,
+):
+    """Save a verified audit event in the caller's transaction."""
+
+    # Only an authenticated Flask request may record an event.
+    if not has_request_context():
+        raise PermissionError(
+            "A verified staff request is required for auditing."
+        )
+
+    # Read the staff identity verified by our JWT decorator.
+    # Never trust a staff ID submitted by the frontend.
+    staff_user_id = getattr(
+        g,
+        "staff_user_id",
+        None,
+    )
+
+    if (
+        type(staff_user_id) is not str
+        or not staff_user_id.strip()
+    ):
+        raise PermissionError(
+            "A verified staff identity is required for auditing."
+        )
+
+    # Accept only actions defined by the application.
+    if type(action) is not str:
+        raise ValueError(
+            "Unapproved audit action."
+        )
+
+    event = AUDIT_ACTIONS.get(action)
+
+    if event is None:
+        raise ValueError(
+            "Unapproved audit action."
+        )
+
+    expected_type, allowed_fields = event
+
+    if entity_type != expected_type:
+        raise ValueError(
+            "Audit action and record type do not match."
+        )
+
+    # IDs must fit the SQLite integer range.
+    if (
+        type(entity_id) is not int
+        or not 1 <= entity_id <= MAX_RECORD_ID
+    ):
+        raise ValueError(
+            "Invalid audit record ID."
+        )
+
+    # Every success event must have a resulting state.
+    if after is None:
+        raise ValueError(
+            "An audit event requires an after state."
+        )
+
+    # Newly created bookings have no previous state.
+    if action == "booking.created" and before is not None:
+        raise ValueError(
+            "A new booking must not have a before state."
+        )
+
+    # Most other actions must include the previous state.
+    if (
+        action not in {
+            "booking.created",
+            "request.updated",
+        }
+        and before is None
+    ):
+        raise ValueError(
+            "This audit event requires a before state."
+        )
+
+    # Never write an audit event when nothing changed.
+    if before is not None and before == after:
+        raise ValueError(
+            "An unchanged state must not be audited."
+        )
+
+    # First check that all stored values are permitted.
+    before_json = _encode_state(
+        before,
+        allowed_fields,
+        entity_type,
+    )
+
+    after_json = _encode_state(
+        after,
+        allowed_fields,
+        entity_type,
+    )
+
+    # Then verify that the action describes the actual result.
+    _validate_action_result(
+        action,
+        before,
+        after,
+    )
+
+    # The caller is responsible for starting the transaction.
+    if not connection.in_transaction:
+        raise RuntimeError(
+            "Audit logging requires an active database transaction."
+        )
+
+    # Generate the timestamp in UTC on the server.
+    created_at = (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+    # Use the existing transaction and database connection.
+    cursor = connection.execute(
+        """
+        INSERT INTO audit_logs (
+            action,
+            entity_type,
+            entity_id,
+            staff_user_id,
+            created_at,
+            before_json,
+            after_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            action,
+            entity_type,
+            entity_id,
+            staff_user_id,
+            created_at,
+            before_json,
+            after_json,
+        ),
+    )
+
+    # Do not commit or roll back here.
+    # The business operation controls both changes.
+    return cursor.lastrowid

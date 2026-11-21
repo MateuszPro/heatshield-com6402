@@ -1,12 +1,18 @@
-# This file contains the main booking business logic.
-# It creates, retrieves, filters and cancels bookings.
-# It checks business rules before changing database records.
-# It uses SQLite transactions to protect booking changes.
-# Flask and AI approval can use the same booking service.
+
+# This file contains the main booking business logic for HeatShield.
+# It creates, retrieves, filters and cancels cooling-space bookings.
+# It checks support requests, centre status and available capacity.
+# It uses SQLite transactions to prevent invalid booking changes.
+# It records successful booking changes using the shared AuditService.
+# It gets staff identity from existing Flask authentication.
+# Booking changes and audit events are saved in the same transaction.
+# If an operation fails, both the booking change and audit are rolled back.
+# The same booking rules can be reused by other HeatShield features.
 
 from datetime import datetime, timezone
 
 from ..db import get_db
+from .audit_service import record_audit_event
 
 
 class BookingError(Exception):
@@ -19,20 +25,38 @@ class BookingError(Exception):
 
 
 class BookingService:
-    """Manage cooling-space bookings using shared validation rules."""
+    """Manage cooling-space bookings using shared business rules."""
+
+    @staticmethod
+    def _booking_from_row(row):
+        """Convert a SQLite booking record into a Python dictionary."""
+
+        booking = dict(row)
+
+        # SQLite stores boolean values as integers.
+        booking["needs_reassignment"] = bool(
+            booking["needs_reassignment"]
+        )
+
+        return booking
 
     def create_booking(self, request_id, centre_id):
-        """Validate a booking and save it if a place is available."""
+        """Validate, create and audit a cooling-space booking."""
 
         db = get_db()
 
         try:
-            # Lock the database for this write transaction.
+            # Lock the database for the entire booking operation.
+            # This protects the capacity check and the write.
             db.execute("BEGIN IMMEDIATE")
 
             # Check that the support request exists.
             support_request = db.execute(
-                "SELECT id, category FROM support_requests WHERE id = ?",
+                """
+                SELECT id, category
+                FROM support_requests
+                WHERE id = ?
+                """,
                 (request_id,),
             ).fetchone()
 
@@ -43,7 +67,7 @@ class BookingService:
                     404,
                 )
 
-            # Only cooling-space requests can have a centre booking.
+            # Only cooling-space requests can have bookings.
             if support_request["category"] != "cooling_space":
                 raise BookingError(
                     "request_not_cooling_space",
@@ -51,9 +75,13 @@ class BookingService:
                     409,
                 )
 
-            # Check that the selected centre exists and is open.
+            # Check that the selected centre exists.
             centre = db.execute(
-                "SELECT id, capacity, is_open FROM cooling_centres WHERE id = ?",
+                """
+                SELECT id, capacity, is_open
+                FROM cooling_centres
+                WHERE id = ?
+                """,
                 (centre_id,),
             ).fetchone()
 
@@ -64,6 +92,7 @@ class BookingService:
                     404,
                 )
 
+            # A closed centre cannot accept new bookings.
             if not centre["is_open"]:
                 raise BookingError(
                     "centre_closed",
@@ -71,31 +100,36 @@ class BookingService:
                     409,
                 )
 
-            # Prevent two active bookings for the same request.
+            # Prevent a request from having two active bookings.
             existing = db.execute(
                 """
-                SELECT id FROM bookings
-                WHERE request_id = ? AND status = 'active'
+                SELECT id
+                FROM bookings
+                WHERE request_id = ?
+                  AND status = 'active'
                 """,
                 (request_id,),
             ).fetchone()
 
-            if existing:
+            if existing is not None:
                 raise BookingError(
                     "duplicate_active_booking",
                     "This request already has an active booking.",
                     409,
                 )
 
-            # Count the centre's active bookings.
+            # Count existing active bookings at this centre.
             active_bookings = db.execute(
                 """
-                SELECT COUNT(*) FROM bookings
-                WHERE centre_id = ? AND status = 'active'
+                SELECT COUNT(*)
+                FROM bookings
+                WHERE centre_id = ?
+                  AND status = 'active'
                 """,
                 (centre_id,),
             ).fetchone()[0]
 
+            # Do not allow more bookings than available places.
             if active_bookings >= centre["capacity"]:
                 raise BookingError(
                     "centre_full",
@@ -103,50 +137,72 @@ class BookingService:
                     409,
                 )
 
-            # Save the booking using the current UTC time.
+            # Generate the booking timestamp on the server.
             now = datetime.now(timezone.utc).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             )
 
+            # Insert the new booking into SQLite.
             cursor = db.execute(
                 """
-                INSERT INTO bookings
-                    (request_id, centre_id, created_at, updated_at)
+                INSERT INTO bookings (
+                    request_id,
+                    centre_id,
+                    created_at,
+                    updated_at
+                )
                 VALUES (?, ?, ?, ?)
                 """,
-                (request_id, centre_id, now, now),
+                (
+                    request_id,
+                    centre_id,
+                    now,
+                    now,
+                ),
             )
 
-            booking = dict(
-                db.execute(
-                    "SELECT * FROM bookings WHERE id = ?",
-                    (cursor.lastrowid,),
-                ).fetchone()
+            # Read the saved booking before committing.
+            row = db.execute(
+                """
+                SELECT *
+                FROM bookings
+                WHERE id = ?
+                """,
+                (cursor.lastrowid,),
+            ).fetchone()
+
+            booking = self._booking_from_row(row)
+
+            # Record the successful booking creation.
+            # The audit service reads the verified staff identity.
+            # Only approved non-sensitive values are included.
+            # This uses the same database transaction.
+            record_audit_event(
+                db,
+                action="booking.created",
+                entity_type="booking",
+                entity_id=booking["id"],
+                before=None,
+                after={
+                    "request_id": booking["request_id"],
+                    "centre_id": booking["centre_id"],
+                    "status": booking["status"],
+                    "needs_reassignment": booking[
+                        "needs_reassignment"
+                    ],
+                },
             )
 
+            # Commit both the booking and audit event together.
             db.commit()
-
-            # SQLite stores booleans as integers.
-            booking["needs_reassignment"] = bool(
-                booking["needs_reassignment"]
-            )
 
             return booking
 
         except Exception:
-            # Undo any changes if booking creation fails.
+            # If validation, booking or audit fails,
+            # undo the whole transaction.
             db.rollback()
             raise
-
-
-    @staticmethod
-    def _booking_from_row(row):
-        """Convert a SQLite booking record into a Python dictionary."""
-        booking = dict(row)
-        booking["needs_reassignment"] = bool(
-            booking["needs_reassignment"]
-        )
-        return booking
 
     def list_bookings(
         self,
@@ -157,6 +213,7 @@ class BookingService:
         """Return bookings using the selected filters."""
 
         db = get_db()
+
         conditions = []
         values = []
 
@@ -172,6 +229,7 @@ class BookingService:
             conditions.append("needs_reassignment = ?")
             values.append(int(needs_reassignment))
 
+        # Build the query using fixed column names.
         sql = "SELECT * FROM bookings"
 
         if conditions:
@@ -179,17 +237,25 @@ class BookingService:
 
         sql += " ORDER BY id"
 
+        # Use parameters for all supplied filter values.
         rows = db.execute(sql, values).fetchall()
 
-        return [self._booking_from_row(row) for row in rows]
+        return [
+            self._booking_from_row(row)
+            for row in rows
+        ]
 
     def get_booking(self, booking_id):
-        """Return one booking or raise an error if it does not exist."""
+        """Return an existing booking or raise a not-found error."""
 
         db = get_db()
 
         row = db.execute(
-            "SELECT * FROM bookings WHERE id = ?",
+            """
+            SELECT *
+            FROM bookings
+            WHERE id = ?
+            """,
             (booking_id,),
         ).fetchone()
 
@@ -203,15 +269,21 @@ class BookingService:
         return self._booking_from_row(row)
 
     def cancel_booking(self, booking_id):
-        """Cancel a booking and release its reserved place."""
+        """Cancel a booking and save the change with its audit event."""
 
         db = get_db()
 
         try:
+            # Lock the database while cancelling the booking.
             db.execute("BEGIN IMMEDIATE")
 
+            # Read the current booking state.
             row = db.execute(
-                "SELECT * FROM bookings WHERE id = ?",
+                """
+                SELECT *
+                FROM bookings
+                WHERE id = ?
+                """,
                 (booking_id,),
             ).fetchone()
 
@@ -222,14 +294,27 @@ class BookingService:
                     404,
                 )
 
+            # Repeated cancellation is a no-op.
+            # Do not change timestamps or create another audit.
             if row["status"] == "cancelled":
                 db.rollback()
                 return self._booking_from_row(row)
 
+            # Remember the original state for the audit.
+            before = {
+                "status": row["status"],
+                "needs_reassignment": bool(
+                    row["needs_reassignment"]
+                ),
+            }
+
+            # Generate the cancellation timestamp.
             now = datetime.now(timezone.utc).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             )
 
+            # Cancel the booking and clear reassignment.
+            # Cancelled bookings no longer use centre capacity.
             db.execute(
                 """
                 UPDATE bookings
@@ -238,18 +323,50 @@ class BookingService:
                     updated_at = ?
                 WHERE id = ?
                 """,
-                (now, booking_id),
+                (
+                    now,
+                    booking_id,
+                ),
             )
 
-            updated = db.execute(
-                "SELECT * FROM bookings WHERE id = ?",
+            # Read the updated booking before committing.
+            updated_row = db.execute(
+                """
+                SELECT *
+                FROM bookings
+                WHERE id = ?
+                """,
                 (booking_id,),
             ).fetchone()
 
+            updated = self._booking_from_row(updated_row)
+
+            # Prepare the new state using approved audit fields.
+            after = {
+                "status": updated["status"],
+                "needs_reassignment": updated[
+                    "needs_reassignment"
+                ],
+            }
+
+            # Save the cancellation audit in the same transaction.
+            # The verified staff identity comes from authentication.
+            record_audit_event(
+                db,
+                action="booking.cancelled",
+                entity_type="booking",
+                entity_id=booking_id,
+                before=before,
+                after=after,
+            )
+
+            # Both the cancellation and audit must succeed.
             db.commit()
 
-            return self._booking_from_row(updated)
+            return updated
 
         except Exception:
+            # A failed audit must not leave a cancelled booking.
+            # Restore the original booking and audit state.
             db.rollback()
             raise
