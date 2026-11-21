@@ -1,0 +1,80 @@
+{% extends "config/base.html" %}
+
+{% block title %}Request details · HeatShield{% endblock %}
+
+{% block content %}
+  <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3 mb-4">
+    <div>
+      <h1 class="h2 mb-1">
+        {% if record %}Request #{{ record.id }}{% else %}Request details{% endif %}
+      </h1>
+      <p class="text-secondary mb-0">Review request information and update its status.</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{% url 'request-list' %}">Back to all requests</a>
+  </div>
+
+  {% if error %}
+    <div class="alert alert-danger" role="alert" id="update-error">{{ error }}</div>
+  {% endif %}
+  {% if field_errors %}
+    <div class="alert alert-danger" role="alert" id="field-errors">
+      <ul class="mb-0">
+        {% for field, message in field_errors.items %}
+          <li><strong>{{ field|title }}:</strong> {{ message }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  {% if record %}
+    <div class="row g-4">
+      <div class="col-12 col-lg-8">
+        <section class="card request-card h-100" aria-labelledby="details-heading">
+          <div class="card-body p-4">
+            <h2 class="h5 mb-4" id="details-heading">Request information</h2>
+            <dl class="row details-list mb-0">
+              <dt class="col-sm-4">Resident</dt>
+              <dd class="col-sm-8">{{ record.resident_name }}</dd>
+              <dt class="col-sm-4">Phone number</dt>
+              <dd class="col-sm-8">{{ record.phone_number }}</dd>
+              <dt class="col-sm-4">Town/city</dt>
+              <dd class="col-sm-8">{{ record.town_city }}</dd>
+              <dt class="col-sm-4">Area</dt>
+              <dd class="col-sm-8">{{ record.area }}</dd>
+              <dt class="col-sm-4">Category</dt>
+              <dd class="col-sm-8">{{ record.category_label }}</dd>
+              <dt class="col-sm-4">Status</dt>
+              <dd class="col-sm-8">{% include "config/request_badges.html" with item=record badge_type="status" only %}</dd>
+              <dt class="col-sm-4">Priority</dt>
+              <dd class="col-sm-8">{% include "config/request_badges.html" with item=record badge_type="priority" only %}</dd>
+              <dt class="col-sm-4">Created</dt>
+              <dd class="col-sm-8">{{ record.created_at }}</dd>
+              <dt class="col-sm-4">Last updated</dt>
+              <dd class="col-sm-8 mb-0">{{ record.updated_at }}</dd>
+            </dl>
+          </div>
+        </section>
+      </div>
+      <div class="col-12 col-lg-4">
+        <section class="card filter-card" aria-labelledby="update-heading">
+          <div class="card-body p-4">
+            <h2 class="h5 mb-2" id="update-heading">Update status</h2>
+            <p class="text-secondary small" id="status-help">Status values are provisional and need team confirmation.</p>
+            <form method="post" action="{% url 'request-detail' record.id %}">
+              {% csrf_token %}
+              <label class="form-label" for="status">New status</label>
+              <select class="form-select mb-3" id="status" name="status" required
+                      {% if status_invalid or field_errors.status %}aria-invalid="true"{% endif %}
+                      aria-describedby="status-help{% if error and request.method == 'POST' %} update-error{% endif %}{% if field_errors %} field-errors{% endif %}">
+                {% for value, label in statuses %}
+                  <option value="{{ value }}"{% if selected_status == value or not selected_status and record.status == value %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button class="btn btn-primary w-100" type="submit">Save status</button>
+            </form>
+          </div>
+        </section>
+      </div>
+    </div>
+  {% endif %}
+{% endblock %}

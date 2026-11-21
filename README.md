@@ -71,6 +71,65 @@ python frontend/manage.py runserver 8000
 Frontend:
 http://127.0.0.1:8000/
 
+### Run the support request interface locally
+
+The Django interface calls the Flask JSON API over HTTP. It does not read or
+write Flask's SQLite database directly. For a safe demonstration, use the
+separate, git-ignored `instance/heatshield-demo.sqlite3` database and fictional
+resident data only. The commands below also put Django's session database in
+the ignored `instance/` folder, rather than the regular frontend database.
+
+In the first PowerShell terminal, from the repository root, start Flask with the
+demo database:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from pathlib import Path; from backend.heatshield_api import create_app; create_app({'DATABASE': str(Path('instance') / 'heatshield-demo.sqlite3')}).run(host='127.0.0.1', port=5000, debug=False)"
+```
+
+In a second PowerShell terminal, generate a temporary Django signing key,
+configure the local API address, and start Django:
+
+```powershell
+$env:DJANGO_SECRET_KEY = (& .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(50))").Trim()
+$env:DJANGO_DEBUG = "true"
+$env:HEATSHIELD_API_URL = "http://127.0.0.1:5000"
+$env:DJANGO_DATABASE_PATH = "instance/heatshield-django-demo.sqlite3"
+.\.venv\Scripts\python.exe frontend\manage.py migrate
+.\.venv\Scripts\python.exe frontend\manage.py runserver 127.0.0.1:8000
+```
+
+Open <http://127.0.0.1:8000/>; the home page links to the support request list
+at `/requests/`. Add fictional requests to the local demo database from a
+third PowerShell terminal:
+
+```powershell
+$demoRequests = @(
+    @{ resident_name = "Casey Example"; phone_number = "07700 900101"; town_city = "Bolton"; area = "Town Centre"; category = "cooling_space"; priority = "high" },
+    @{ resident_name = "Jordan Sample"; phone_number = "07700 900102"; town_city = "Salford"; area = "Pendleton"; category = "welfare_visit"; priority = "medium" },
+    @{ resident_name = "Taylor Fiction"; phone_number = "07700 900103"; town_city = "Bolton"; area = "Harwood"; category = "practical_assistance"; priority = "urgent" }
+)
+foreach ($demoRequest in $demoRequests) {
+    Invoke-RestMethod -Uri "http://127.0.0.1:5000/api/requests" `
+        -Method Post -ContentType "application/json" `
+        -Body ($demoRequest | ConvertTo-Json)
+}
+```
+
+Select a row to view its details and change its status. Use the list form to
+search town/city or area and combine category, status, priority, and area
+filters. Search terms are submitted to Django in a POST body; the search box
+suggests known town/city and area values, and Django forwards only a matching
+known location (never the entered arbitrary text). Resident names and
+digit-containing terms are rejected. The current status values are provisional. Bootstrap 5 is loaded
+from jsDelivr, so the browser needs an internet connection to load the styling
+and responsive navigation.
+
+**Security limitation:** US06a staff authentication and US06b staff-attributed
+audit logging are not implemented. The API and frontend are unauthenticated and
+display resident data; run them only on loopback for local development. Do not
+bind them to a public interface, deploy them, or use real resident information.
+See [the frontend integration notes](docs/frontend.md).
+
 ### 8. Run automated tests
 
 See the [Testing](#testing) section below for test setup and commands.
