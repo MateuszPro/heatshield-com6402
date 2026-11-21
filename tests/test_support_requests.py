@@ -168,6 +168,17 @@ def test_overlong_value_is_rejected(client, valid_payload):
     assert_invalid_request(client.post(URL, json=valid_payload), "town_city")
 
 
+@pytest.mark.parametrize(
+    "field", ["resident_name", "phone_number", "town_city", "area"]
+)
+def test_nul_character_in_stored_free_text_is_rejected(
+    client, valid_payload, field
+):
+    valid_payload[field] = f"Invalid\x00{field}"
+
+    assert_invalid_request(client.post(URL, json=valid_payload), field)
+
+
 @pytest.mark.parametrize("field", ["id", "status", "created_at", "nonsense"])
 def test_fields_set_by_the_server_or_unknown_are_rejected(
     client, valid_payload, field
