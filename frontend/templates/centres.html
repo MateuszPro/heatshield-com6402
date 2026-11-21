@@ -1,0 +1,43 @@
+
+{% extends "base.html" %}
+
+{% block content %}
+
+<!-- Display cooling centres received from the Flask API. -->
+<!-- The data is loaded by Django, not directly by the browser. -->
+<!-- Jude can customise this page later. -->
+
+<h1 class="h3 mb-4">Cooling Centres</h1>
+
+{% if error %}
+    <div class="alert alert-warning" role="alert">
+        {{ error }}
+    </div>
+{% else %}
+    <div class="card shadow-sm">
+        <div class="card-body">
+            {% for centre in centres %}
+                <div class="border-bottom py-3">
+                    <h2 class="h5">{{ centre.name }}</h2>
+                    <p class="mb-1">
+                        Capacity: {{ centre.capacity }}
+                    </p>
+                    <p class="mb-1">
+                        Available places: {{ centre.available_places }}
+                    </p>
+                    <p>
+                        {% if centre.is_open %}
+                            Open
+                        {% else %}
+                            Closed
+                        {% endif %}
+                    </p>
+                </div>
+            {% empty %}
+                <p>No cooling centres have been added yet.</p>
+            {% endfor %}
+        </div>
+    </div>
+{% endif %}
+
+{% endblock %}

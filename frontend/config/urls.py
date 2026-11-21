@@ -1,11 +1,36 @@
 
+# This file defines the Django application URLs.
+# Staff can log in and log out using Django's authentication.
+# Only active staff members are allowed to use the login page.
+# Django Admin is used to manage staff accounts.
+
 from django.contrib import admin
+from django.contrib.admin.forms import AdminAuthenticationForm
+from django.contrib.auth.views import LoginView, LogoutView
 from django.urls import path
 
-from .views import home
+from .views import cooling_centres, home
 
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+
+    path(
+        "login/",
+        LoginView.as_view(
+            template_name="registration/login.html",
+            authentication_form=AdminAuthenticationForm,
+            next_page="home",
+        ),
+        name="login",
+    ),
+
+    path(
+        "logout/",
+        LogoutView.as_view(next_page="login"),
+        name="logout",
+    ),
+
     path("", home, name="home"),
+    path("centres/", cooling_centres, name="centres"),
 ]

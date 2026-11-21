@@ -3,14 +3,32 @@ from pathlib import Path
 
 from flask import Flask
 
+import os
+
+from dotenv import load_dotenv
+
 from .db import init_db
 from .routes.health import health_bp
 from .routes.requests import requests_bp
+from .routes.centres import centres_bp
+from .routes.bookings import bookings_bp
 
+from .seed import seed_centres_command
+
+# Load local development settings from the project root.
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 def create_app(test_config=None):
     """Create and configure the HeatShield Flask application."""
     app = Flask(__name__)
+
+    # Configure authentication between Django and Flask.
+    app.config.update(
+    API_JWT_SECRET=os.getenv("HEATSHIELD_API_JWT_SECRET"),
+    API_JWT_ISSUER="heatshield-django",
+    API_JWT_AUDIENCE="heatshield-flask",
+)
+
     # Default database lives in the git-ignored instance/ folder.
     app.config["DATABASE"] = str(Path(app.instance_path) / "heatshield.sqlite3")
     if test_config:
@@ -21,5 +39,11 @@ def create_app(test_config=None):
     # Register the API routes.
     app.register_blueprint(health_bp)
     app.register_blueprint(requests_bp)
+    # Make the sample-data command available through Flask.
+    app.cli.add_command(seed_centres_command)
+    # Register the cooling centre API endpoints.
+    app.register_blueprint(centres_bp)
+    # Register the booking API endpoints.
+    app.register_blueprint(bookings_bp)
 
     return app

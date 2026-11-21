@@ -1,0 +1,64 @@
+
+# This file creates authentication tokens for Django staff.
+# Only logged-in, active staff members can receive a token.
+# Staff permissions are taken from their Django groups.
+# Tokens are signed and expire after five minutes.
+# Django sends these tokens to Flask through server-side requests.
+
+from datetime import datetime, timedelta, timezone
+
+import jwt
+
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
+
+
+VIEWERS_GROUP = "HeatShield Booking Viewers"
+EDITORS_GROUP = "HeatShield Booking Editors"
+
+
+def issue_booking_token(user):
+    """Create a signed API token for an authorised staff member."""
+
+    # Check that the user is an active, logged-in staff member.
+    if (
+        not getattr(user, "is_authenticated", False)
+        or not getattr(user, "is_active", False)
+        or not getattr(user, "is_staff", False)
+        or getattr(user, "pk", None) is None
+    ):
+        raise PermissionDenied("An active staff account is required.")
+
+    # Read the groups assigned to the user in Django.
+    groups = set(user.groups.values_list("name", flat=True))
+
+    if EDITORS_GROUP in groups:
+        permissions = ["bookings:read", "bookings:write"]
+
+    elif VIEWERS_GROUP in groups:
+        permissions = ["bookings:read"]
+
+    else:
+        raise PermissionDenied("Booking access has not been granted.")
+
+    # Read the signing secret from the environment.
+    secret = settings.HEATSHIELD_API_JWT_SECRET
+
+    if not secret:
+        raise ImproperlyConfigured(
+            "HEATSHIELD_API_JWT_SECRET is missing."
+        )
+
+    now = datetime.now(timezone.utc)
+
+    # Create a short-lived token with verified staff permissions.
+    payload = {
+        "sub": str(user.pk),
+        "iss": "heatshield-django",
+        "aud": "heatshield-flask",
+        "iat": now,
+        "exp": now + timedelta(minutes=5),
+        "permissions": permissions,
+    }
+
+    return jwt.encode(payload, secret, algorithm="HS256")
