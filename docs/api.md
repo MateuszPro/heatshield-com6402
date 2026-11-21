@@ -208,8 +208,8 @@ Successful example response (HTTP 201 Created, Location: /api/bookings/25):
       "centre_id": 1,
       "status": "active",
       "needs_reassignment": false,
-      "created_at": "2026-11-23T10:30:00Z",
-      "updated_at": "2026-11-23T10:30:00Z"
+      "created_at": "2026-11-23T10:30:00.000Z",
+      "updated_at": "2026-11-23T10:30:00.000Z"
     }
 
 **Current booking rules:**
@@ -242,6 +242,8 @@ All booking IDs accepted by the implemented endpoints use the inclusive range **
       {"status": "cancelled"}
 
 Cancellation changes `status` to `cancelled`, clears `needs_reassignment`, updates the timestamp and releases capacity while preserving the booking record. Unknown valid IDs return 404. Invalid bodies return 400. Moving between centres is planned under the separate reassignment operation, not PATCH.
+
+New booking timestamps use UTC ISO 8601 with milliseconds and a trailing `Z`; creation sets both timestamps to the same value. The first cancellation compares the current time, truncated to milliseconds, with the stored `updated_at` as timezone-aware datetimes inside the existing write transaction. If the clock has not advanced far enough or has moved backwards, cancellation uses the next representable millisecond after the stored value. Legacy whole-second timestamps remain supported, and `created_at` is never rewritten.
 
 **Idempotent cancellation:** The first valid cancellation returns **200** with the updated booking. Repeating it returns **200** with the current representation without changing timestamps or capacity. The current application has no audit table or audit events yet. When auditing is implemented, the first cancellation must record one `booking.cancelled` event in the same transaction, and retries must not produce another success event.
 

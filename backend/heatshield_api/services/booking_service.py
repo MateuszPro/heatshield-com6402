@@ -4,9 +4,24 @@
 # It uses SQLite transactions to protect booking changes.
 # Flask and AI approval can use the same booking service.
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ..db import get_db
+
+
+def _booking_timestamp(previous=None):
+    """Return UTC milliseconds, advancing beyond a previous stored time."""
+    now = datetime.now(timezone.utc)
+    now = now.replace(microsecond=now.microsecond // 1000 * 1000)
+    if previous is not None:
+        previous_time = datetime.fromisoformat(previous)
+        if now <= previous_time:
+            now = previous_time.replace(
+                microsecond=previous_time.microsecond // 1000 * 1000
+            ) + timedelta(milliseconds=1)
+    return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace(
+        "+00:00", "Z"
+    )
 
 
 class BookingError(Exception):
@@ -104,9 +119,7 @@ class BookingService:
                 )
 
             # Save the booking using the current UTC time.
-            now = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            )
+            now = _booking_timestamp()
 
             cursor = db.execute(
                 """
@@ -226,9 +239,7 @@ class BookingService:
                 db.rollback()
                 return self._booking_from_row(row)
 
-            now = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            )
+            now = _booking_timestamp(row["updated_at"])
 
             db.execute(
                 """

@@ -5,6 +5,9 @@
 # It also checks that cancelling twice does not change a booking again.
 # All tests use fictional residents and a temporary SQLite database.
 
+from datetime import datetime, timezone
+from unittest.mock import patch
+
 import pytest
 
 from backend.heatshield_api.db import get_db
@@ -343,3 +346,178 @@ def test_cancelled_request_can_be_booked_again(client, booking_records):
 
     assert response.status_code == 201
     assert response.get_json()["status"] == "active"
+
+
+def create_timestamp_booking(app, client, valid_payload):
+    """Create a fictional booking for deterministic clock tests."""
+    with app.app_context():
+        db = get_db()
+        seed_cooling_centres(db)
+        centre_id = db.execute(
+            "SELECT id FROM cooling_centres WHERE name = ?",
+            ("Cooling Centre A",),
+        ).fetchone()["id"]
+
+    support_request = client.post("/api/requests", json=valid_payload)
+    assert support_request.status_code == 201
+    response = client.post(
+        "/api/bookings",
+        json={
+            "request_id": support_request.get_json()["id"],
+            "centre_id": centre_id,
+        },
+    )
+    assert response.status_code == 201
+    return response.get_json()
+
+
+def timestamp_booking_state(app, client, booking):
+    """Read the persisted booking and its centre's available places."""
+    with app.app_context():
+        stored = dict(get_db().execute(
+            "SELECT * FROM bookings WHERE id = ?", (booking["id"],)
+        ).fetchone())
+    response = client.get("/api/centres")
+    assert response.status_code == 200
+    centre = next(
+        centre for centre in response.get_json()
+        if centre["id"] == booking["centre_id"]
+    )
+    return stored, centre["available_places"]
+
+
+def test_booking_creation_uses_millisecond_utc(app, client, valid_payload):
+    """Store identical millisecond UTC timestamps when creating a booking."""
+    with patch(
+        "backend.heatshield_api.services.booking_service.datetime",
+        wraps=datetime,
+    ) as clock:
+        clock.now.return_value = datetime(
+            2026, 1, 2, 3, 4, 5, 123456, tzinfo=timezone.utc
+        )
+        booking = create_timestamp_booking(app, client, valid_payload)
+
+    assert booking["created_at"] == "2026-01-02T03:04:05.123Z"
+    assert booking["updated_at"] == booking["created_at"]
+    stored, available = timestamp_booking_state(app, client, booking)
+    assert stored == booking
+    assert available == 9
+
+
+@pytest.mark.parametrize(
+    "created_time, cancelled_time, legacy_timestamp, expected",
+    [
+        (
+            "2026-01-02T03:04:05.100100Z",
+            "2026-01-02T03:04:05.200900Z",
+            None,
+            "2026-01-02T03:04:05.200Z",
+        ),
+        (
+            "2026-01-02T03:04:05.123100Z",
+            "2026-01-02T03:04:05.123900Z",
+            None,
+            "2026-01-02T03:04:05.124Z",
+        ),
+        (
+            "2026-01-02T03:04:05.123456Z",
+            "2026-01-02T03:04:05.123456Z",
+            None,
+            "2026-01-02T03:04:05.124Z",
+        ),
+        (
+            "2026-01-02T03:04:05.123456Z",
+            "2026-01-02T03:04:04.999999Z",
+            None,
+            "2026-01-02T03:04:05.124Z",
+        ),
+        (
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.000900Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.001Z",
+        ),
+    ],
+    ids=[
+        "same-second",
+        "same-millisecond",
+        "unchanged-clock",
+        "backwards-clock",
+        "legacy-whole-seconds",
+    ],
+)
+def test_cancellation_timestamp_advances(
+    app, client, valid_payload,
+    created_time, cancelled_time, legacy_timestamp, expected,
+):
+    """Advance persisted cancellation time without changing creation time."""
+    with patch(
+        "backend.heatshield_api.services.booking_service.datetime",
+        wraps=datetime,
+    ) as clock:
+        clock.now.return_value = datetime.fromisoformat(created_time)
+        booking = create_timestamp_booking(app, client, valid_payload)
+
+        if legacy_timestamp is not None:
+            with app.app_context():
+                db = get_db()
+                db.execute(
+                    "UPDATE bookings SET created_at = ?, updated_at = ? WHERE id = ?",
+                    (legacy_timestamp, legacy_timestamp, booking["id"]),
+                )
+                db.commit()
+
+        before, available_before = timestamp_booking_state(app, client, booking)
+        clock.now.return_value = datetime.fromisoformat(cancelled_time)
+        response = client.patch(
+            f"/api/bookings/{booking['id']}", json={"status": "cancelled"}
+        )
+
+    assert response.status_code == 200
+    cancelled = response.get_json()
+    stored, available_after = timestamp_booking_state(app, client, booking)
+    assert cancelled["updated_at"] == expected
+    assert datetime.fromisoformat(cancelled["updated_at"]) > datetime.fromisoformat(
+        before["updated_at"]
+    )
+    assert cancelled["created_at"] == before["created_at"]
+    assert cancelled["status"] == "cancelled"
+    assert stored == cancelled
+    assert available_before == 9
+    assert available_after == available_before + 1
+
+
+def test_repeated_cancellation_preserves_time_and_capacity(
+    app, client, valid_payload,
+):
+    """Keep the full cancelled record unchanged even when the clock advances."""
+    with patch(
+        "backend.heatshield_api.services.booking_service.datetime",
+        wraps=datetime,
+    ) as clock:
+        clock.now.return_value = datetime(
+            2026, 1, 2, 3, 4, 5, 100000, tzinfo=timezone.utc
+        )
+        booking = create_timestamp_booking(app, client, valid_payload)
+        _, available_before = timestamp_booking_state(app, client, booking)
+        url = f"/api/bookings/{booking['id']}"
+
+        clock.now.return_value = datetime(
+            2026, 1, 2, 3, 4, 6, 200000, tzinfo=timezone.utc
+        )
+        first = client.patch(url, json={"status": "cancelled"})
+        assert first.status_code == 200
+        first_stored, available_first = timestamp_booking_state(app, client, booking)
+
+        clock.now.return_value = datetime(
+            2030, 1, 2, 3, 4, 5, tzinfo=timezone.utc
+        )
+        second = client.patch(url, json={"status": "cancelled"})
+
+    assert second.status_code == 200
+    second_stored, available_second = timestamp_booking_state(app, client, booking)
+    assert second.get_json() == first.get_json()
+    assert second_stored == first_stored == first.get_json()
+    assert second_stored["created_at"] == booking["created_at"]
+    assert available_first == available_before + 1 == 10
+    assert available_second == available_first
