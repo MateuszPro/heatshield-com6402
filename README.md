@@ -53,9 +53,11 @@ For a new setup, copy `.env.example` to `.env`. Keep an existing `.env` rather t
 | `HEATSHIELD_API_JWT_SECRET` | Shared signing secret: Django signs staff API tokens with it and Flask verifies them using the same value. |
 | `DJANGO_DEBUG` | Local development setting; the example uses `true`. |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated Django host names; the local example uses `127.0.0.1,localhost`. |
-| `HEATSHIELD_FLASK_API_URL` | Optional Flask server address, without `/api`; defaults to `http://127.0.0.1:5000`. |
+| `HEATSHIELD_FLASK_API_URL` | Optional Flask base URL, without `/api`; defaults to `http://127.0.0.1:5000`. Remote destinations require HTTPS. |
 
 Both applications load the repository-root `.env`. If they run in separate environments, set the **same** `HEATSHIELD_API_JWT_SECRET` in both. Keep it separate from `DJANGO_SECRET_KEY` and do not send it to the browser. Never commit or share the real `.env`, include it in review archives, or copy its contents into documentation. `.env.example` contains placeholders and non-secret local defaults only.
+
+The Flask URL must be an absolute HTTP or HTTPS URL with a valid hostname and port. Use ASCII/IDNA hostnames and percent-encoded paths. HTTP is allowed only for exact `localhost` or literal loopback IP addresses, including `127.0.0.1` and `[::1]`; these requests bypass environment proxies. Remote servers require HTTPS with normal certificate verification. Credentials, query strings, fragments and malformed URLs are rejected before a staff token is generated. Base paths are preserved when `/api/centres` is appended. The authenticated client rejects all redirects, including same-server redirects, and retains the five-second timeout and standard HTTPS proxy support.
 
 ### 3. Django database and administrator
 

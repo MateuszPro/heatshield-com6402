@@ -1,4 +1,3 @@
-
 # This file manages the shared SQLite database for HeatShield.
 # It creates the main tables for requests, cooling centres and bookings.
 # It provides database connections for our Flask API.
@@ -7,6 +6,7 @@
 # It also closes database connections when they are no longer needed.
 
 import sqlite3
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 
@@ -69,6 +69,11 @@ WHERE status = 'active';
 """
 
 
+def unicode_casefold(value):
+    """Normalize Unicode text for case-insensitive SQLite comparisons."""
+    return unicodedata.normalize("NFC", value).casefold()
+
+
 def get_db():
     """Return the shared SQLite connection for the current Flask context."""
 
@@ -83,6 +88,11 @@ def get_db():
 
         # Make SQLite check relationships between tables.
         connection.execute("PRAGMA foreign_keys = ON")
+
+        # Support Unicode-aware searching on this connection.
+        connection.create_function(
+            "heatshield_casefold", 1, unicode_casefold, deterministic=True
+        )
 
         # Store the connection for reuse during this Flask context.
         g.db = connection

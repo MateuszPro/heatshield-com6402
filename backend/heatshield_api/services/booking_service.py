@@ -1,4 +1,3 @@
-
 # This file contains the main booking business logic for HeatShield.
 # It creates, retrieves, filters and cancels cooling-space bookings.
 # It checks support requests, centre status and available capacity.
@@ -9,10 +8,25 @@
 # If an operation fails, both the booking change and audit are rolled back.
 # The same booking rules can be reused by other HeatShield features.
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ..db import get_db
 from .audit_service import record_audit_event
+
+
+def _booking_timestamp(previous=None):
+    """Return UTC milliseconds, advancing beyond a previous stored time."""
+    now = datetime.now(timezone.utc)
+    now = now.replace(microsecond=now.microsecond // 1000 * 1000)
+    if previous is not None:
+        previous_time = datetime.fromisoformat(previous)
+        if now <= previous_time:
+            now = previous_time.replace(
+                microsecond=previous_time.microsecond // 1000 * 1000
+            ) + timedelta(milliseconds=1)
+    return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace(
+        "+00:00", "Z"
+    )
 
 
 class BookingError(Exception):
@@ -138,9 +152,7 @@ class BookingService:
                 )
 
             # Generate the booking timestamp on the server.
-            now = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            )
+            now = _booking_timestamp()
 
             # Insert the new booking into SQLite.
             cursor = db.execute(
@@ -309,9 +321,7 @@ class BookingService:
             }
 
             # Generate the cancellation timestamp.
-            now = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            )
+            now = _booking_timestamp(row["updated_at"])
 
             # Cancel the booking and clear reassignment.
             # Cancelled bookings no longer use centre capacity.
