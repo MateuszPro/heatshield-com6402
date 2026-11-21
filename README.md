@@ -6,7 +6,7 @@ HeatShield is a group project for the COM6402 Agile Programming module at the Un
 
 The project helps staff coordinate support during heatwaves. It covers support requests, cooling-space bookings and planned AI-assisted suggestions that require human review and approval.
 
-The current implementation provides a booking API, booking validation, staff login, group-based API permissions and a Django page showing cooling-centre availability. Jude's support-request creation API supplies the requests used by bookings. AI approval, audit logging, centre closure and reassignment, duplicate detection and reports are planned for later development. The Django interface does not yet provide booking creation or cancellation forms.
+The current implementation provides a booking API, booking validation, staff login, group-based API permissions and a Django page showing cooling-centre availability. Jude's support-request creation, update and search API supplies the requests used by bookings and now uses the shared staff permission checks. AI approval, audit logging, centre closure and reassignment, duplicate detection and reports are planned for later development. The Django interface does not yet provide booking creation or cancellation forms.
 
 ## Team Members
 
@@ -70,20 +70,22 @@ python frontend/manage.py createsuperuser
 
 Flask owns a separate business database, normally `instance/heatshield.sqlite3`, containing support requests, centres and bookings. Django's authentication migrations do **not** migrate the Flask database. Flask currently creates missing tables with `CREATE TABLE IF NOT EXISTS`; this does not migrate an existing table to a changed schema. See the follow-up requirements in the [API contract](docs/api.md).
 
-### 4. Booking groups and staff accounts
+### 4. Request and booking groups and staff accounts
 
 Once Django is running, sign in at `http://127.0.0.1:8000/admin/` with the administrator account. The local developer or deployment administrator is responsible for provisioning accounts and groups.
 
 1. Under **Groups**, create these exact names:
    - `HeatShield Booking Viewers`
    - `HeatShield Booking Editors`
+   - `HeatShield Request Viewers`
+   - `HeatShield Request Editors`
 2. Under **Users**, create the required staff accounts with passwords. For demonstrations, use fictional accounts.
 3. Set both **Active** and **Staff status** for each account that needs the staff interface.
-4. Assign the appropriate booking group. Viewers receive `bookings:read`; editors receive both `bookings:read` and `bookings:write`. If an account has both groups, editor access applies.
+4. Assign the appropriate groups. Booking viewers receive `bookings:read`; booking editors receive both `bookings:read` and `bookings:write`. Request viewers receive `requests:read`; request editors receive both `requests:read` and `requests:write`. Staff can belong to request and booking groups together; permissions are combined. Editor access takes precedence within each pair of groups.
 
-The mapping uses these exact group names, not Django's model-permission checkboxes. These booking groups do not themselves grant permission to administer Django users. A **superuser also needs a booking group** to access the booking API through Django; superuser status does not bypass API permissions. Active staff without a booking group can log in but receive HTTP 403 when trying to load cooling centres.
+The mapping uses these exact group names, not Django's model-permission checkboxes. These groups do not themselves grant permission to administer Django users. A **superuser also needs the relevant request or booking group**; superuser status does not bypass API permissions. Booking membership alone does not grant request access, and request membership alone does not grant centre or booking access. Active staff with none of these groups can log in, but token generation is refused with HTTP 403.
 
-No public registration or separate user-management system is required.
+No public registration or separate user-management system is required. Request permissions protect the existing Flask endpoints; no new Django request interface is provided by this change.
 
 ### 5. Fictional cooling centres
 
@@ -119,13 +121,19 @@ python frontend/manage.py runserver 8000
 | `http://127.0.0.1:8000/` | Staff home page. |
 | `http://127.0.0.1:8000/centres/` | Staff cooling-centre availability, retrieved from Flask on the server. |
 
-Log in with an active staff account in a booking group to view centres. Logout uses the existing CSRF-protected POST form. Flask protects the centre and booking APIs with a Bearer token; opening those API URLs directly in a browser without a token returns HTTP 401. Jude's support-request endpoint currently remains unauthenticated, so this development setup must not be exposed as a completed production staff workflow.
+Log in with an active staff account in a booking group to view centres. Logout uses the existing CSRF-protected POST form. Flask protects the request, centre and booking APIs with a Bearer token; opening those API URLs directly in a browser without a token returns HTTP 401. Request listing, search and filtering require `requests:read`; creating or updating a request requires `requests:write`. A valid token without the endpoint's permission returns HTTP 403. The health check remains public.
+
+## Request and booking workflow
+
+A new booking requires a `cooling_space` request with status `open` or `in_progress`. Other request statuses return HTTP 409 `request_not_bookable`.
+
+While a request has an active booking, cancel that booking before changing the request category away from `cooling_space` or setting its status to `resolved` or `cancelled`. Otherwise the request update returns HTTP 409 `active_booking_conflict` and changes nothing. Cancelled booking history does not block these updates. Cancelling a booking releases its place once and leaves the request status unchanged; update the request separately when needed. See the [API contract](docs/api.md) for the transaction and error details.
 
 ## Testing
 
 Use the project virtual environment and installed pinned dependencies. The project has **two separate test suites**; pytest alone is not the complete suite.
 
-- **`tests/`:** pytest exercises Flask APIs, SQLite constraints, validation, permissions, cancellation and competing bookings. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
+- **`tests/`:** pytest exercises Flask APIs, SQLite constraints, validation, request and booking permissions, cancellation, competing bookings and request/booking consistency in both concurrent operation orders. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
 - **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. The integration tests **mock Flask responses**; they are not browser tests or live HTTP tests between running servers.
 
 Configure local environment variables first so Django settings can load. Tests use test-only API secrets where authentication is exercised. Running these suites does not require a live Flask server or seeding the development database.
