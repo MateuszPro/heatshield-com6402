@@ -1,4 +1,5 @@
 import sqlite3
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 
@@ -21,11 +22,19 @@ CREATE TABLE IF NOT EXISTS support_requests (
 """
 
 
+def unicode_casefold(value):
+    """Normalize Unicode text for case-insensitive SQLite comparisons."""
+    return unicodedata.normalize("NFC", value).casefold()
+
+
 def get_db():
     """Return the SQLite connection for the current request."""
     if "db" not in g:
         g.db = sqlite3.connect(current_app.config["DATABASE"])
         g.db.row_factory = sqlite3.Row
+        g.db.create_function(
+            "heatshield_casefold", 1, unicode_casefold, deterministic=True
+        )
     return g.db
 
 

@@ -168,6 +168,7 @@ Partially updates one existing request. Send only the fields to change. Examples
 - The request must exist, otherwise **404** `request_not_found`. A non-numeric id also returns this 404.
 - All submitted fields are validated together. If any value is invalid, **nothing is changed**.
 - Only genuine changes are saved. `id` and `created_at` never change; `updated_at` changes only when at least one value actually changed, and then it is always strictly later than the previous value (even for an edit made in the same instant as creation). Repeating an identical update returns 200 and leaves the record, including `updated_at`, untouched.
+- The read used for comparison, timestamp calculation and write are serialized in a SQLite `BEGIN IMMEDIATE` transaction. The current row is re-read after acquiring the write lock, so concurrent updates calculate `updated_at` from the latest committed version.
 - The response is the complete updated request, so the new values can be checked immediately. They can also be retrieved later with `GET /api/requests`.
 
 Example request to `PATCH /api/requests/1`:
@@ -210,6 +211,12 @@ Errors:
 - **Staff authorisation (US06a):** the endpoint is currently open. Once the shared mechanism exists it should return 401 `unauthenticated` or 403 `forbidden` as defined in Section 7.
 - **Audit logging (Section 9, US06b):** Mateusz's shared audit function and `audit_logs` table do not exist on `main` yet. When they do, a successful **status change** should call that function inside the same transaction as the update, recording the request, the old and new status and the authenticated staff member (taken from the token, never from the request body). Failed updates and no-op updates must not create audit events. Until then, status changes record no staff member, so the US04b criterion "Status changes record the staff member and timestamp" is **not yet met**. Only `updated_at` records when the change happened.
 
+**Outstanding booking integration — coordinate with [PR #8](https://github.com/MateuszPro/heatshield-com6402/pull/8):**
+- This endpoint currently permits changing `category` without checking for an active booking. Before booking integration is complete, a change away from `cooling_space` must check the booking and update the request within one transaction; reject a conflicting change with 409 and an agreed error code. This guard is **not implemented here**.
+- PR #8 develops booking and staff-authentication functionality, but request reads and updates still need to be connected to the shared staff verifier and Django token flow, with access-control tests. They remain unauthenticated until that integration is completed.
+- Staff-attributed status audit events remain outstanding under US06b; the PR #8 description lists audit logging as future work. Once the shared audit mechanism exists, the request update and audit event must commit or roll back together.
+- The team must agree whether cancelling or resolving a request cancels an active booking, and which request statuses allow a new booking. No such status/booking rules are enforced here.
+
 ### 3.3 List, search and filter support requests — GET /api/requests (US05)
 
 Returns the matching requests, ordered by `id`, in a wrapper object so the Django interface can read `count` and `results`. With no parameters it returns every request.
@@ -218,13 +225,13 @@ Returns the matching requests, ordered by `id`, in a wrapper object so the Djang
 
 | Parameter | Behaviour |
 | --- | --- |
-| `q` | Search text. Case-insensitive partial match against `town_city` and `area`. **Resident names and phone numbers are not searchable** (see the privacy note below). `%` and `_` are treated as ordinary characters |
+| `q` | Search text. Unicode-aware, case-insensitive partial match against `town_city` and `area`, using NFC normalization and Unicode case folding. **Resident names and phone numbers are not searchable** (see the privacy note below). `%` and `_` are treated as ordinary characters |
 | `category` | Exact match: `cooling_space`, `welfare_visit` or `practical_assistance` |
 | `status` | Exact match: `open`, `in_progress`, `resolved` or `cancelled` |
 | `priority` | Exact match: `low`, `medium`, `high` or `urgent` |
-| `area` | Exact match on the area, ignoring upper/lower case |
+| `area` | Exact match on the area, ignoring case with the same Unicode NFC normalization and case folding as `q` |
 
-Each parameter may be supplied once. Values are trimmed and must not be blank or longer than 100 characters. All values are passed to SQLite as bound parameters, never built into the SQL text.
+Each parameter may be supplied once. Values are trimmed and must not be blank, contain a NUL character, or be longer than 100 characters. A NUL character returns **400** `invalid_request`; create and update validation also rejects NUL characters in stored text fields. Search and filter values are passed to SQLite as bound parameters, never built into the SQL text. A deterministic SQLite function backed by Python's standard-library NFC normalization and `str.casefold()` provides the matching; no extra dependency is required. Matching is case-insensitive but not accent-insensitive: `DÔL` matches `dôl`, not `DOL`.
 
 Example: `GET /api/requests?category=cooling_space&status=open&q=bolton`
 
