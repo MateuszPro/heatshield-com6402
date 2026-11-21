@@ -1,5 +1,5 @@
 
-# This file tests Django's booking authentication tokens.
+# This file tests Django's general and booking authentication tokens.
 # It checks staff permissions, token expiry and rejected users.
 # It verifies that Flask accepts a valid Django-issued token.
 # Tests use fictional staff accounts and a test-only secret.
@@ -67,6 +67,12 @@ def decode_token(token, secret=TEST_SECRET):
     )
 
 
+@pytest.fixture(params=["issue_booking_token", "issue_api_token"])
+def issue_token(request):
+    """Run shared authentication guarantees against both public issuers."""
+    return getattr(api_tokens, request.param)
+
+
 def test_editor_receives_read_and_write_permissions():
     """Allow booking editors to read and change bookings."""
 
@@ -99,23 +105,23 @@ def test_viewer_receives_read_permission_only():
         {"pk": None},
     ],
 )
-def test_invalid_staff_accounts_are_rejected(changes):
+def test_invalid_staff_accounts_are_rejected(changes, issue_token):
     """Reject anonymous, disabled or non-staff accounts."""
 
     with pytest.raises(PermissionDenied):
-        api_tokens.issue_booking_token(FakeUser(**changes))
+        issue_token(FakeUser(**changes))
 
 
-def test_staff_without_booking_group_is_rejected():
-    """Reject staff without booking access."""
+def test_staff_without_api_group_is_rejected(issue_token):
+    """Reject staff without explicitly assigned API access."""
 
     user = FakeUser(groups=())
 
     with pytest.raises(PermissionDenied):
-        api_tokens.issue_booking_token(user)
+        issue_token(user)
 
 
-def test_missing_signing_secret_is_rejected(monkeypatch):
+def test_missing_signing_secret_is_rejected(monkeypatch, issue_token):
     """Do not issue tokens without a configured secret."""
 
     monkeypatch.setattr(
@@ -125,14 +131,14 @@ def test_missing_signing_secret_is_rejected(monkeypatch):
     )
 
     with pytest.raises(ImproperlyConfigured):
-        api_tokens.issue_booking_token(FakeUser())
+        issue_token(FakeUser())
 
 
-def test_token_expires_after_five_minutes():
+def test_token_expires_after_five_minutes(issue_token):
     """Check that staff tokens have a short lifetime."""
 
     claims = decode_token(
-        api_tokens.issue_booking_token(FakeUser())
+        issue_token(FakeUser())
     )
 
     assert claims["exp"] - claims["iat"] == 300
@@ -161,8 +167,15 @@ def test_django_token_is_accepted_by_flask(app, monkeypatch):
     assert response.status_code == 200
 
 
-def test_viewer_cannot_create_booking(app, monkeypatch):
-    """Verify that Flask refuses write access to a viewer."""
+@pytest.mark.parametrize(
+    "groups",
+    [
+        ("HeatShield Booking Viewers",),
+        ("HeatShield Booking Viewers", "HeatShield Request Editors"),
+    ],
+)
+def test_viewer_cannot_create_booking(app, monkeypatch, issue_token, groups):
+    """Request editing must not grant booking-write access through either issuer."""
 
     secret = app.config["API_JWT_SECRET"]
 
@@ -172,8 +185,8 @@ def test_viewer_cannot_create_booking(app, monkeypatch):
         SimpleNamespace(HEATSHIELD_API_JWT_SECRET=secret),
     )
 
-    user = FakeUser(groups=("HeatShield Booking Viewers",))
-    token = api_tokens.issue_booking_token(user)
+    user = FakeUser(groups=groups)
+    token = issue_token(user)
 
     response = app.test_client().post(
         "/api/bookings",
@@ -221,30 +234,61 @@ def test_viewer_cannot_create_booking(app, monkeypatch):
 )
 def test_request_and_booking_group_permissions_are_combined(groups, permissions):
     """Derive the exact union of request and booking group permissions."""
-    claims = decode_token(api_tokens.issue_booking_token(FakeUser(groups=groups)))
+    claims = decode_token(api_tokens.issue_api_token(FakeUser(groups=groups)))
 
     assert claims["permissions"] == permissions
     assert claims["sub"] == "7"
     assert claims["exp"] - claims["iat"] == 300
 
 
-def test_supplied_permission_attributes_do_not_grant_access():
+def test_supplied_permission_attributes_do_not_grant_access(issue_token):
     """Ignore permission attributes that do not come from group membership."""
     user = FakeUser(groups=("HeatShield Booking Viewers",))
     user.permissions = ["requests:read", "requests:write", "bookings:write"]
 
-    claims = decode_token(api_tokens.issue_booking_token(user))
+    claims = decode_token(issue_token(user))
 
     assert claims["permissions"] == ["bookings:read"]
 
 
-def test_superuser_without_api_groups_cannot_get_token():
+def test_superuser_without_api_groups_cannot_get_token(issue_token):
     """Keep group membership mandatory for superusers too."""
     user = FakeUser(groups=())
     user.is_superuser = True
 
     with pytest.raises(PermissionDenied):
+        issue_token(user)
+
+
+@pytest.mark.parametrize(
+    "group", ["HeatShield Request Viewers", "HeatShield Request Editors"]
+)
+def test_booking_issuer_rejects_request_only_staff(group):
+    """Keep booking callers restricted to explicit booking group membership."""
+    user = FakeUser(groups=(group,))
+    user.permissions = ["bookings:read", "bookings:write"]
+    user.is_superuser = True
+
+    with pytest.raises(PermissionDenied):
         api_tokens.issue_booking_token(user)
+
+
+@pytest.mark.parametrize(
+    "booking_group, permissions",
+    [
+        ("HeatShield Booking Viewers", ["bookings:read"]),
+        ("HeatShield Booking Editors", ["bookings:read", "bookings:write"]),
+    ],
+)
+def test_booking_issuer_limits_mixed_group_token_to_booking_permissions(
+    booking_group, permissions
+):
+    """Keep request permissions out of the compatibility token."""
+    user = FakeUser(groups=(booking_group, "HeatShield Request Editors"))
+
+    claims = decode_token(api_tokens.issue_booking_token(user))
+
+    assert claims["permissions"] == permissions
 
 
 @pytest.mark.parametrize(
@@ -264,7 +308,7 @@ def test_group_derived_token_enforces_api_boundaries(
         api_tokens, "settings",
         SimpleNamespace(HEATSHIELD_API_JWT_SECRET=app.config["API_JWT_SECRET"]),
     )
-    token = api_tokens.issue_booking_token(FakeUser(groups=groups))
+    token = api_tokens.issue_api_token(FakeUser(groups=groups))
     headers = {"Authorization": f"Bearer {token}"}
     client = app.test_client()
 
@@ -286,7 +330,7 @@ def test_request_viewer_superuser_cannot_write_requests(app, monkeypatch, valid_
     )
     user = FakeUser(groups=("HeatShield Request Viewers",))
     user.is_superuser = True
-    token = api_tokens.issue_booking_token(user)
+    token = api_tokens.issue_api_token(user)
 
     response = app.test_client().post(
         "/api/requests", json=valid_payload,

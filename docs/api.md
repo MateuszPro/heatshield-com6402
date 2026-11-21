@@ -431,9 +431,9 @@ The request, centre and booking APIs require the permissions in Section 2. Healt
 
 1. Staff sign in through Django's `/login/` using `AdminAuthenticationForm`. Only active staff can sign in through that form. Staff page decorators also protect `/` and `/centres/`.
 
-2. `config.api_tokens.issue_booking_token()` keeps its existing interface and checks that the current user is authenticated, active staff with an ID and at least one recognised request or booking group. It combines the permissions from verified Django group membership rather than trusting browser input.
+2. `config.api_tokens.issue_api_token(user)` is the general issuer for the combined permissions granted by recognised request and booking groups. `issue_booking_token(user)` retains the booking-compatible interface: it requires `bookings:read` and issues a token containing only the user's booking permissions. Both issuers share checks for an authenticated, active staff user with an ID, the explicit Django group mapping and JWT signing logic. They do not trust browser-supplied permissions.
 
-3. `config.flask_client.get_cooling_centres()` sends a server-side `Authorization: Bearer <token>` request to Flask `/api/centres`, using a five-second HTTP timeout. Tokens and signing secrets are not rendered in browser HTML.
+3. `config.flask_client.get_cooling_centres()` continues to call `issue_booking_token(user)`. Staff without booking-read permission receive Django HTTP 403 before any outbound HTTP request, including staff who belong only to a request group. For authorised booking staff, the client sends a server-side `Authorization: Bearer <token>` request to Flask `/api/centres`, using a five-second HTTP timeout. Tokens and signing secrets are not rendered in browser HTML.
 
 4. Flask's `require_permission()` verifies the token and required permission, then places the verified subject in `g.staff_user_id` for that request. Future audit code must use that identity, never a client-supplied `staff_id`.
 
@@ -450,7 +450,7 @@ The request, centre and booking APIs require the permissions in Section 2. Healt
 
 Flask requires `sub`, `iss`, `aud`, `iat` and `exp` during JWT decoding, then requires a nonblank string subject and a list of string permissions. Signature, issuer, audience and time validity are checked. Django issues five-minute tokens; Flask verifies expiry rather than enforcing a separate maximum lifetime rule. Flask does not query Django's groups on each request.
 
-| Exact Django group | Issued permissions |
+| Exact Django group | Permissions granted to the general issuer |
 | --- | --- |
 | `HeatShield Booking Viewers` | `bookings:read` |
 | `HeatShield Booking Editors` | `bookings:read`, `bookings:write` |
@@ -458,11 +458,11 @@ Flask requires `sub`, `iss`, `aud`, `iat` and `exp` during JWT decoding, then re
 | `HeatShield Request Editors` | `requests:read`, `requests:write` |
 | None of these groups | Token generation refused; Django returns 403 |
 
-Editor membership takes precedence within each resource when both its groups are assigned. Staff may belong to request and booking groups together; the token contains their combined permissions, with booking permissions followed by request permissions and no duplicates. Superusers also need the relevant groups; `is_superuser` does not bypass this mapping or Flask permission verification. Django rejects inactive/non-staff users for token generation. Missing Django signing configuration raises a configuration error; it must be fixed in setup. Flask's missing signing configuration produces the 503 `auth_unavailable` response described above.
+Editor membership takes precedence within each resource when both its groups are assigned. Staff may belong to request and booking groups together; `issue_api_token(user)` includes their combined permissions, with booking permissions followed by request permissions and no duplicates. The booking compatibility wrapper includes only booking permissions. Request-editor membership never adds `bookings:write` to a booking viewer's token from either issuer. Superusers also need the relevant groups; `is_superuser` does not bypass this mapping or Flask permission verification. Django rejects inactive/non-staff users for token generation. Missing Django signing configuration raises a configuration error; it must be fixed in setup. Flask's missing signing configuration produces the 503 `auth_unavailable` response described above.
 
-The two permission sets are independent. Booking-only staff receive no request permissions, while request-only staff can receive a token without gaining centre or booking access. The existing Django cooling-centres page still requires booking access; this integration adds no Django request interface.
+The two permission sets are independent. Booking-only staff receive no request permissions, while request-only staff can receive an appropriate request token through `issue_api_token(user)` without gaining centre or booking access. The existing Django cooling-centres page still requires booking access; this integration adds no Django request interface.
 
-Django converts Flask HTTP/network/time-out failures, invalid JSON and a non-list centre response into a safe 503 page. Staff with no recognised request or booking group are rejected locally with 403 before an API call. Flask rejects a request-only token at the centre endpoint with 403; the current centre client handles that HTTP failure through its generic safe-error page.
+Django converts Flask HTTP/network/time-out failures, invalid JSON and a non-list centre response into a safe 503 page. The booking wrapper rejects staff without `bookings:read` locally with 403 before an API call, including members of only `HeatShield Request Viewers` or `HeatShield Request Editors` and staff with no recognised group. Opening `/centres/` for these accounts therefore returns the Django 403 response without sending a request-only token to Flask.
 
 The authenticated client uses its own urllib opener and rejects HTTP 301, 302, 303, 307 and 308 redirects, including same-origin redirects and HTTPS-to-HTTP downgrades. Loopback HTTP connects directly regardless of environment proxies. HTTPS retains the default certificate checks and proxy support, and requests keep the five-second timeout. Invalid URL configuration and redirect responses use the same generic 503 page without exposing tokens or configuration details; no process-wide opener or proxy setting is changed.
 

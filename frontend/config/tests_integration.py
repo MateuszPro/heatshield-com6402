@@ -71,6 +71,13 @@ class DjangoFlaskIntegrationTests(TestCase):
             name="HeatShield Booking Viewers"
         )
 
+        request_viewers = Group.objects.create(
+            name="HeatShield Request Viewers"
+        )
+        request_editors = Group.objects.create(
+            name="HeatShield Request Editors"
+        )
+
         cls.editor = user_model.objects.create_user(
             username="test_editor",
             password="TestPassword123!",
@@ -84,6 +91,20 @@ class DjangoFlaskIntegrationTests(TestCase):
             is_staff=True,
         )
         cls.viewer.groups.add(viewers)
+
+        cls.request_viewer = user_model.objects.create_user(
+            username="test_request_viewer",
+            password="TestPassword123!",
+            is_staff=True,
+        )
+        cls.request_viewer.groups.add(request_viewers)
+
+        cls.request_editor = user_model.objects.create_user(
+            username="test_request_editor",
+            password="TestPassword123!",
+            is_staff=True,
+        )
+        cls.request_editor.groups.add(request_editors)
 
         cls.staff_without_group = user_model.objects.create_user(
             username="test_no_group",
@@ -227,6 +248,51 @@ class DjangoFlaskIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 403)
         mocked_api.assert_not_called()
 
+    def assert_request_only_staff_cannot_view_centres(self, user):
+        """Reject a real request-only account before any outbound request."""
+        self.assertTrue(self.client.login(
+            username=user.username, password="TestPassword123!"
+        ))
+
+        # Before the compatibility fix this transport returns Flask's 403,
+        # which the Django centres view incorrectly presents as a 503.
+        with synthetic_transport(status=403) as calls:
+            response = self.client.get(reverse("centres"))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(calls, [])
+
+    def test_request_only_viewer_is_rejected_without_api_call(self):
+        """Request viewing permission does not grant booking access."""
+        self.assert_request_only_staff_cannot_view_centres(self.request_viewer)
+
+    def test_request_only_editor_is_rejected_without_api_call(self):
+        """Request editing permission does not grant booking access."""
+        self.assert_request_only_staff_cannot_view_centres(self.request_editor)
+
+    def test_booking_viewer_with_request_editor_keeps_read_only_booking_access(self):
+        """Keep mixed-group staff access scoped to their booking membership."""
+        self.viewer.groups.add(Group.objects.get(name="HeatShield Request Editors"))
+        self.assertTrue(self.client.login(
+            username=self.viewer.username, password="TestPassword123!"
+        ))
+
+        with synthetic_transport() as calls:
+            response = self.client.get(reverse("centres"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(calls), 1)
+        token = calls[0][0].get_header("Authorization").removeprefix("Bearer ")
+        claims = jwt.decode(
+            token,
+            settings.HEATSHIELD_API_JWT_SECRET,
+            algorithms=["HS256"],
+            issuer="heatshield-django",
+            audience="heatshield-flask",
+        )
+        self.assertEqual(claims["sub"], str(self.viewer.pk))
+        self.assertEqual(claims["permissions"], ["bookings:read"])
+
     def test_flask_connection_failure_returns_503(self):
         """Display a safe error when Flask is unavailable."""
 
@@ -249,6 +315,17 @@ class DjangoFlaskIntegrationTests(TestCase):
         self.assertNotIn(
             "Internal connection failed",
             response.content.decode("utf-8"),
+        )
+
+    def test_authorised_staff_receives_503_for_flask_http_error(self):
+        """Keep genuine upstream rejection separate from local access checks."""
+        self.client.force_login(self.editor)
+        with synthetic_transport(status=403) as calls:
+            response = self.client.get(reverse("centres"))
+
+        self.assertEqual(len(calls), 1)
+        self.assertContains(
+            response, "The cooling centre API is unavailable.", status_code=503
         )
 
     def test_invalid_flask_json_returns_503(self):
