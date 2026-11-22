@@ -9,15 +9,15 @@ dashboard. Django's `config.api` service uses Python's standard-library
 `http://127.0.0.1:5000`). The shared URL validation requires HTTPS for remote
 servers, bypasses proxies for loopback HTTP and rejects redirects.
 
-The frontend uses only:
+The support-request frontend uses:
 
 - `GET /api/requests` to list and filter requests.
 - `PATCH /api/requests/<id>` to change a request's status.
 
-The Flask API has no `GET /api/requests/<id>` endpoint. For a detail page,
-Django retrieves the list response and selects the requested ID. This is
-suitable for the current small project dataset; pagination or a dedicated
-detail endpoint should be agreed before the dataset grows.
+For a detail page, Django still retrieves the list response and selects the
+requested ID. Flask now also provides protected `GET /api/requests/<id>`;
+adopting that endpoint in the interface remains a separate change. Agree any
+pagination requirement before the dataset grows.
 
 The request list uses a table on larger screens and stacked request cards on
 smaller screens. Both layouts show the same status and priority labels.
@@ -52,10 +52,11 @@ Resident information is displayed on both list and detail pages. Keep the
 applications bound to loopback for local development, use fictional data only,
 and do not treat these development settings as production-ready.
 
-Staff-attributed status-change audit logging is also outstanding under US06b.
-Although Flask receives the authenticated staff identity in the token, status
-changes do not yet have a persisted audit trail. The statuses `open`, `in_progress`,
-`resolved` and `cancelled` remain provisional until team agreement.
+Actual status changes now persist a US06b audit event with the verified staff
+identity in the same transaction as the request update. Audit failure rolls
+both back; no-op or rejected updates create no success event. Existing booking
+restrictions remain enforced by Flask. The statuses `open`, `in_progress`,
+`resolved` and `cancelled` remain subject to wider team agreement.
 
 Bootstrap 5.3.3 CSS and JavaScript are loaded from jsDelivr with Subresource
 Integrity attributes. Internet access is needed for those assets; the custom

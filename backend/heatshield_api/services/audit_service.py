@@ -50,6 +50,10 @@ AUDIT_ACTIONS = {
         "support_request",
         {"category", "priority", "changed_fields"},
     ),
+    "duplicate.reviewed": (
+        "duplicate_review",
+        {"request_id_low", "request_id_high", "decision"},
+    ),
     "suggestion.approved": (
         "ai_suggestion",
         {"status", "booking_id"},
@@ -96,6 +100,8 @@ ALLOWED_PRIORITIES = {
 
 ID_FIELDS = {
     "request_id",
+    "request_id_low",
+    "request_id_high",
     "centre_id",
     "booking_id",
 }
@@ -161,6 +167,10 @@ def _validate_field(field, value, entity_type):
             raise ValueError(
                 "Invalid audit priority value."
             )
+
+    elif field == "decision":
+        if type(value) is not str or value not in {"accepted", "rejected"}:
+            raise ValueError("Invalid duplicate review decision.")
 
     elif field == "changed_fields":
         # Store only approved names, not private values.
@@ -313,6 +323,14 @@ def _validate_action_result(action, before, after):
                 "Changed field names are required."
             )
 
+    # A review records only a canonical request pair and its immutable decision.
+    elif action == "duplicate.reviewed":
+        if (
+            not {"request_id_low", "request_id_high", "decision"}.issubset(after)
+            or after["request_id_low"] >= after["request_id_high"]
+        ):
+            raise ValueError("Invalid duplicate review audit.")
+
     # AI approval must move a pending suggestion to approved.
     elif action == "suggestion.approved":
         if (
@@ -412,16 +430,17 @@ def record_audit_event(
             "An audit event requires an after state."
         )
 
-    # Newly created bookings have no previous state.
-    if action == "booking.created" and before is not None:
+    # New bookings and immutable review decisions have no previous state.
+    if action in {"booking.created", "duplicate.reviewed"} and before is not None:
         raise ValueError(
-            "A new booking must not have a before state."
+            "A creation event must not have a before state."
         )
 
     # Most other actions must include the previous state.
     if (
         action not in {
             "booking.created",
+            "duplicate.reviewed",
             "request.updated",
         }
         and before is None

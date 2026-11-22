@@ -135,7 +135,7 @@ def init_db(app):
         connection.executescript(SCHEMA)
 
         # Apply pending database migrations.
-        # This will add the audit_logs table.
+        # These add audit storage and immutable duplicate-review history.
         apply_migrations(connection)
 
     # Register automatic connection cleanup.

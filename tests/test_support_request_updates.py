@@ -1,9 +1,13 @@
+# This file tests authenticated support-request updates and validation.
+# It checks atomic changes, UTC versions, no-op behaviour and concurrent edits.
+
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Lock, local
 
 import pytest
 
 from backend.heatshield_api import create_app
+from backend.heatshield_api.db import get_db
 from backend.heatshield_api.routes import requests as request_routes
 
 STATUSES = ["open", "in_progress", "resolved", "cancelled"]
@@ -153,7 +157,7 @@ def test_updated_at_changes_when_something_changes(client, make_request, fixed_c
 
     body = client.patch(url(created["id"]), json={"priority": "high"}).get_json()
 
-    assert body["updated_at"] == "2026-11-21T09:30:00Z"
+    assert body["updated_at"] == "2026-11-21T09:30:00.000Z"
     assert body["updated_at"] != created["updated_at"]
 
 
@@ -271,6 +275,80 @@ def test_non_numeric_id_returns_json_404(client):
 
     assert response.status_code == 404
     assert response.get_json()["error"]["code"] == "request_not_found"
+
+
+@pytest.mark.parametrize("request_id", [1000000000000000000, 9223372036854775807])
+@pytest.mark.parametrize("prefix", ["", "000"])
+def test_get_and_patch_support_19_digit_request_ids(
+    app, client, valid_payload, saved_requests, request_id, prefix
+):
+    """Both routes must reach the same explicitly assigned SQLite-range ID."""
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            "INSERT INTO support_requests (id, resident_name, phone_number, town_city,"
+            " area, category, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                request_id, valid_payload["resident_name"], valid_payload["phone_number"],
+                valid_payload["town_city"], valid_payload["area"], valid_payload["category"],
+                "2026-11-20T10:00:00.000Z", "2026-11-20T10:00:00.000Z",
+            ),
+        )
+        db.commit()
+
+    path = url(f"{prefix}{request_id}")
+    detail = client.get(path)
+    assert detail.status_code == 200
+    original = detail.get_json()
+    assert original["id"] == request_id
+
+    response = client.patch(path, json={"priority": "high"})
+    assert response.status_code == 200
+    updated = response.get_json()
+    assert updated["id"] == request_id
+    assert updated["priority"] == "high"
+    assert updated["updated_at"] > original["updated_at"]
+    for field in original.keys() - {"priority", "updated_at"}:
+        assert updated[field] == original[field]
+    assert saved_requests() == [updated]
+    assert client.get(path).get_json() == updated
+    with app.app_context():
+        events = get_db().execute(
+            "SELECT action, entity_id, staff_user_id FROM audit_logs ORDER BY id"
+        ).fetchall()
+        assert [tuple(event) for event in events] == [
+            ("request.updated", request_id, "test-staff-1")
+        ]
+
+
+@pytest.mark.parametrize("request_id", [
+    "0", "-1", "1.0", "+1", "abc", "\u0661", "9223372036854775808",
+    "0009223372036854775808", pytest.param("9" * 5000, id="5000-digits"),
+])
+def test_invalid_request_path_ids_preserve_errors_and_data(
+    app, client, make_request, saved_requests, request_id
+):
+    created = make_request()
+
+    detail = client.get(url(request_id))
+    assert detail.status_code == 400
+    assert detail.get_json()["error"]["code"] == "invalid_request"
+    update = client.patch(url(request_id), json={"priority": "high"})
+    assert update.status_code == 404
+    assert update.get_json()["error"]["code"] == "request_not_found"
+    assert saved_requests() == [created]
+    with app.app_context():
+        assert get_db().execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("request_id", [1000000000000000000, 9223372036854775807])
+def test_missing_19_digit_request_id_returns_404(client, request_id):
+    for response in (
+        client.get(url(request_id)),
+        client.patch(url(request_id), json={"priority": "high"}),
+    ):
+        assert response.status_code == 404
+        assert response.get_json()["error"]["code"] == "request_not_found"
 
 
 def test_missing_request_is_not_created_by_patch(client, saved_requests):

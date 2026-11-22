@@ -1,4 +1,7 @@
 
+# This file configures the Flask application and its shared database.
+# It registers authenticated request, booking and reporting API routes.
+
 from pathlib import Path
 
 from flask import Flask
@@ -12,6 +15,8 @@ from .routes.health import health_bp
 from .routes.requests import requests_bp
 from .routes.centres import centres_bp
 from .routes.bookings import bookings_bp
+from .routes.reports import reports_bp
+from .routes.duplicates import duplicates_bp
 
 from .seed import seed_centres_command
 
@@ -45,5 +50,7 @@ def create_app(test_config=None):
     app.register_blueprint(centres_bp)
     # Register the booking API endpoints.
     app.register_blueprint(bookings_bp)
+    app.register_blueprint(reports_bp)
+    app.register_blueprint(duplicates_bp)
 
     return app

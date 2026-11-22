@@ -6,7 +6,7 @@ HeatShield is a group project for the COM6402 Agile Programming module at the Un
 
 The project helps staff coordinate support during heatwaves. It covers support requests, cooling-space bookings and planned AI-assisted suggestions that require human review and approval.
 
-The current implementation provides request and booking Flask APIs, staff login, group-based API permissions and Django pages for support-request listing, search, details, status updates and cooling-centre availability. The backend also provides audited request updates, centre closure and manual booking reassignment. The Django booking, centre-closure and reassignment forms remain separate frontend work. AI approval, duplicate detection and reporting are not yet integrated.
+The current implementation provides request and booking Flask APIs, staff login, group-based API permissions and Django pages for support-request listing, search, details, status updates and cooling-centre availability. The backend also provides audited request updates, centre closure, manual booking reassignment, exact duplicate reviews (US11) and aggregate JSON/CSV reports (US15). Django controls for booking, closure, reassignment, duplicate reviews and reports remain separate frontend work; AI approval is not yet implemented.
 
 ## Team Members
 
@@ -58,7 +58,7 @@ For a new setup, copy `.env.example` to `.env`. Keep an existing `.env` rather t
 
 Both applications load the repository-root `.env`. If they run in separate environments, set the **same** `HEATSHIELD_API_JWT_SECRET` in both. Keep it separate from `DJANGO_SECRET_KEY` and do not send it to the browser. Never commit or share the real `.env`, include it in review archives, or copy its contents into documentation. `.env.example` contains placeholders and non-secret local defaults only.
 
-The Flask URL must be an absolute HTTP or HTTPS URL with a valid hostname and port. Use ASCII/IDNA hostnames and percent-encoded paths. HTTP is allowed only for exact `localhost` or literal loopback IP addresses, including `127.0.0.1` and `[::1]`; these requests bypass environment proxies. Remote servers require HTTPS with normal certificate verification. Credentials, query strings, fragments and malformed URLs are rejected before a staff token is generated. Base paths are preserved when `/api/centres` is appended. The authenticated client rejects all redirects, including same-server redirects, and retains the five-second timeout and standard HTTPS proxy support.
+The Flask URL must be an absolute HTTP or HTTPS URL with a valid hostname and port. Use ASCII/IDNA hostnames and percent-encoded paths. HTTP is allowed only for exact `localhost` or literal loopback IP addresses, including `127.0.0.1` and `[::1]`; these requests bypass environment proxies. Remote servers require HTTPS with normal certificate verification. Credentials, query strings, fragments and malformed URLs are rejected before a staff token is generated. Base paths are preserved when the endpoint path, such as `/api/centres` or `/api/requests`, is appended. The authenticated clients reject all redirects, including same-server redirects, and use five-second timeouts by default with standard HTTPS proxy support.
 
 ### 3. Django database and administrator
 
@@ -69,7 +69,7 @@ python frontend/manage.py migrate
 python frontend/manage.py createsuperuser
 ```
 
-Flask owns a separate business database, normally `instance/heatshield.sqlite3`, containing support requests, centres, bookings and append-only audit records. Django's authentication migrations do **not** migrate the Flask database. Flask creates missing base tables, then applies its versioned SQLite migration v1 for audit logging. Startup rejects a newer database version before creating base tables; migrations recheck the version within their write transaction. Existing records are preserved, and repeated startup is safe. Future business-table changes still need explicit migrations. See the [API contract](docs/api.md).
+Flask owns a separate business database, normally `instance/heatshield.sqlite3`, containing support requests, centres, bookings, append-only audit records and immutable duplicate reviews. Django's authentication migrations do **not** migrate the Flask database. Flask creates missing base tables, then applies pending versioned SQLite migrations: v1 for audit logging and v2 for duplicate-review history. Startup rejects a newer database version before creating base tables; migrations recheck the version within their write transaction. Existing records are preserved, and repeated startup is safe. Future business-table changes still need explicit migrations. See the [API contract](docs/api.md).
 
 ### 4. Request and booking groups and staff accounts
 
@@ -87,6 +87,8 @@ Once Django is running, sign in at `http://127.0.0.1:8000/admin/` with the admin
 The mapping uses these exact group names, not Django's model-permission checkboxes. These groups do not themselves grant permission to administer Django users. A **superuser also needs the relevant request or booking group**; superuser status does not bypass API permissions. Booking membership alone does not grant request access, and request membership alone does not grant centre or booking access. Active staff with none of these groups can log in, but token generation is refused with HTTP 403.
 
 No public registration or separate user-management system is required. The request interface uses the same staff groups and Flask verifies each request permission.
+
+The request client uses `issue_request_token()` for request permissions; the centre client uses `issue_booking_token()` for booking permissions. Each requires read access to its resource and returns a local 403 before any outbound call when that access is missing. `issue_api_token()` supplies combined permissions for consumers such as the reporting API, which requires both `requests:read` and `bookings:read`.
 
 ### 5. Fictional cooling centres
 
@@ -153,18 +155,20 @@ This backend behaviour follows the currently agreed rules; the tutor's separate 
 
 Use the project virtual environment and installed pinned dependencies. The project has **two separate test suites**; pytest alone is not the complete suite.
 
-- **`tests/`:** pytest exercises Flask APIs, SQLite constraints and migrations, validation, permissions, audit privacy and rollback, request/booking consistency, cancellation, closure, manual reassignment and concurrency. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
-- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. Request-interface integration tests exercise Flask routes with an in-process test client, while other transport tests use mocked responses. They are not browser tests or live HTTP tests between deployed servers.
+- **`tests/`:** pytest exercises Flask APIs, SQLite constraints/migrations, validation, permissions, audit privacy/rollback, request/booking consistency, closure, reassignment, request versions, duplicate-review history, aggregate reports and concurrent operations. It also covers Django token/client and request-interface behaviour. Tests use temporary databases and fictional data; no live API is needed.
+- **`frontend/`:** Django's test runner discovers the current `config.tests` and `config.tests_integration` suites and future test modules under this directory. It uses real test users, groups, sessions and templates with isolated databases. Request-interface integration tests exercise real Flask routes through an in-process transport, while other transport tests use mocked responses. These are not browser or deployed live HTTP tests. Restricting pytest to `tests/` keeps the two runners separate.
 
 Configure local environment variables first so Django settings can load. Tests use test-only API secrets where authentication is exercised. Running these suites does not require a live Flask server or seeding the development database.
 
-Run the focused ID regressions, both suites and the checks:
+The US11/US15 backend suites cover the implemented duplicate-review and reporting APIs. Flask migration tests exercise application startup through version 2 (immutable duplicate reviews), preserving version 1 audit history. See [the API contract](docs/api.md) for the current schema and deferred frontend integration.
+
+Run both suites and the checks from the repository root:
 
 ```powershell
-python -m pytest tests/test_booking_id_validation.py -q
-python -m pytest -q
-python frontend/manage.py test config.tests config.tests_integration -v 1
+python -m pytest tests -q
+python frontend/manage.py test frontend -v 1
 python frontend/manage.py check
+python -m pip check
 git diff --check
 ```
 
@@ -175,6 +179,12 @@ python -m pytest tests/test_health.py -q
 ```
 
 Record actual results. `git diff --check` checks tracked diffs; inspect new untracked files separately for whitespace and unintended content. A passing mocked integration test does not establish that two deployed servers can communicate.
+
+### Automated test workflow — US14
+
+`.github/workflows/tests.yml` runs on pull requests targeting `main`, pushes to `main`, and manual dispatch. It uses official checkout/setup-python actions, Python 3.12, a fresh `requirements.txt` installation and fictional test-only environment settings. Separate steps run dependency checks, `pytest tests`, Django directory discovery and Django system checks; a failed command fails the job.
+
+The workflow has been prepared and checked locally. A successful PR-triggered GitHub run and an observable failing run remain acceptance gates after authorised publication; local tests do not establish those results. No real signing keys or repository secrets are needed. API contracts and deferred frontend ownership are documented in `docs/api.md`.
 
 ### Record test-first and refactoring evidence
 
