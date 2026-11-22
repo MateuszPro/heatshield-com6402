@@ -5,9 +5,11 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
 
 from .api import APIError, APIUnavailable, RequestNotFound
-from .api import fetch_request, fetch_requests, update_request_status
-from .api_tokens import REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP
+from .api import create_booking, fetch_active_booking_request_ids, fetch_request
+from .api import fetch_requests, update_request_status
+from .api_tokens import EDITORS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP
 from .flask_client import FlaskAPIError, get_cooling_centres
+from .forms import BookingForm
 
 
 CATEGORIES = (
@@ -42,16 +44,82 @@ def home(request):
 
 @staff_member_required(login_url="login")
 def cooling_centres(request):
+    can_book = request.user.groups.filter(name=EDITORS_GROUP).exists()
+    can_view_requests = request.user.groups.filter(
+        name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
+    ).exists()
+    if request.method == "POST" and not can_book:
+        raise PermissionDenied("Booking editor access has not been granted.")
+
+    booking_error = None
+    status = 200
+    if request.method == "POST":
+        submitted = BookingForm(request.POST, centres=[])
+        if submitted.is_valid():
+            try:
+                create_booking(request.user, **submitted.cleaned_data)
+            except APIError as error:
+                booking_error = {
+                    "centre_full": "No places are available at this centre.",
+                    "centre_closed": "This cooling centre is closed.",
+                    "duplicate_active_booking": "This request already has an active booking.",
+                    "request_not_cooling_space": "This request is not for cooling-space assistance.",
+                    "request_not_bookable": "Only open or in-progress support requests can be booked.",
+                    "request_not_found": "Support request does not exist.",
+                    "centre_not_found": "Cooling centre does not exist.",
+                    "invalid_request": "Choose valid request and centre IDs.",
+                    "forbidden": "Your staff account is not authorised to make bookings.",
+                    "unauthenticated": "Booking authentication failed. Please sign in again.",
+                }.get(error.code, "The booking could not be confirmed. Check before trying again.")
+                status = _status_for_api_error(error)
+            else:
+                messages.success(request, "Booking confirmed. Centre availability has been updated.")
+                return redirect("centres")
+        else:
+            status = 400
+
     try:
         centres = get_cooling_centres(request.user)
     except FlaskAPIError:
         return render(
             request,
             "centres.html",
-            {"centres": [], "error": "The cooling centre API is unavailable."},
+            {"centres": [], "error": "The cooling centre API is unavailable.",
+             "booking_error": booking_error},
             status=503,
         )
-    return render(request, "centres.html", {"centres": centres})
+
+    available = [
+        centre for centre in centres
+        if centre["is_open"] and centre["available_places"] > 0
+    ] if can_book else []
+    requests = None
+    if can_book and can_view_requests:
+        try:
+            booked_ids = fetch_active_booking_request_ids(request.user)
+            requests = [
+                record for record in fetch_requests(request.user, {"category": "cooling_space"})
+                if record["status"] in ("open", "in_progress") and record["id"] not in booked_ids
+            ]
+        except APIError as error:
+            return render(
+                request, "centres.html",
+                {"centres": centres, "booking_error": booking_error,
+                 "load_error": "Eligible requests could not be loaded."},
+                status=_status_for_api_error(error),
+            )
+    form = BookingForm(
+        request.POST if request.method == "POST" else None,
+        centres=available,
+        requests=requests,
+    ) if can_book else None
+    return render(
+        request, "centres.html",
+        {"centres": centres, "form": form, "booking_error": booking_error,
+         "can_view_requests": can_view_requests, "available_centres": available,
+         "eligible_requests": requests},
+        status=status,
+    )
 
 
 def _filters_from_form(form):

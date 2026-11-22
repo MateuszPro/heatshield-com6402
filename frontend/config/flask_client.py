@@ -104,7 +104,17 @@ def get_cooling_centres(user):
             "Cooling centre information is currently unavailable."
         ) from None
 
-    if not isinstance(centres, list):
+    if not isinstance(centres, list) or any(
+        not isinstance(centre, dict)
+        or type(centre.get("id")) is not int
+        or not isinstance(centre.get("name"), str)
+        or type(centre.get("capacity")) is not int
+        or type(centre.get("available_places")) is not int
+        or type(centre.get("is_open")) is not bool
+        or centre["capacity"] < 0
+        or centre["available_places"] < 0
+        for centre in centres
+    ):
         raise FlaskAPIError("Unexpected response from the Flask API.")
 
     return centres

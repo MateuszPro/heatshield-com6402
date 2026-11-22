@@ -9,7 +9,7 @@ dashboard. Django's `config.api` service uses Python's standard-library
 `http://127.0.0.1:5000`). The shared URL validation requires HTTPS for remote
 servers, bypasses proxies for loopback HTTP and rejects redirects.
 
-The frontend uses only:
+The support-request interface uses:
 
 - `GET /api/requests` to list and filter requests.
 - `PATCH /api/requests/<id>` to change a request's status.
@@ -61,5 +61,105 @@ Bootstrap 5.3.3 CSS and JavaScript are loaded from jsDelivr with Subresource
 Integrity attributes. Internet access is needed for those assets; the custom
 stylesheet provides only small branding and layout adjustments.
 
+## Cooling-space bookings
+
+The `/centres/` page displays current Flask centre capacity and availability.
+Booking editors can submit a request and an open centre with available places.
+With request-viewer or request-editor access, staff can select from cooling-space
+requests that are open or in progress and do not already have an active booking.
+Booking-only editors instead enter a request ID; they are not given access to
+request details. Booking viewers can see centres but cannot submit bookings.
+
+Django sends the two IDs to `POST /api/bookings` using a booking-scoped staff
+token and redirects back to refreshed availability after success. These
+selections are only a convenience: Flask validates permissions, eligibility,
+duplicates and availability atomically at submission time. If a connection
+fails during submission, the page warns that the outcome is unknown; check
+the booking before retrying. Booking cancellation and reassignment interfaces
+remain out of scope.
+
 For local setup, group provisioning and run commands, see the
 [README local setup](../README.md#local-development-setup).
+
+### Isolated booking demonstration (PowerShell)
+
+This creates separate fictional-data databases and leaves existing databases
+and `.env` untouched. Open PowerShell in the repository root and first ensure
+ports 15000 and 18000 are free; if either is occupied, do not stop an
+unrelated process:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+Get-NetTCPConnection -State Listen -LocalPort 15000,18000 -ErrorAction SilentlyContinue
+```
+
+If the port check shows no listeners, run the following in the same terminal.
+It refuses to reuse an existing demonstration directory. Keep the existing
+`.env` file: Django and Flask load it automatically.
+
+```powershell
+$demo = Join-Path (Get-Location) 'instance\us07c-review'
+if (Test-Path $demo) { throw "Demo directory exists; choose a new path rather than overwrite it." }
+New-Item -ItemType Directory -Path $demo | Out-Null
+$env:DJANGO_DATABASE_PATH = Join-Path $demo 'django.sqlite3'
+$env:US07C_FLASK_DATABASE = Join-Path $demo 'flask.sqlite3'
+$env:HEATSHIELD_FLASK_API_URL = 'http://127.0.0.1:15000'
+$env:DJANGO_DEBUG = 'true'
+python frontend\manage.py migrate
+if ($LASTEXITCODE -ne 0) { throw "Django migration failed." }
+python frontend\manage.py createsuperuser --username us07c-review
+if ($LASTEXITCODE -ne 0) { throw "Staff account creation failed." }
+
+@'
+import os
+import sys
+sys.path.insert(0, "frontend")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+import django
+django.setup()
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from config.api_tokens import issue_request_token
+from backend.heatshield_api import create_app
+from backend.heatshield_api.db import get_db
+from backend.heatshield_api.seed import seed_cooling_centres
+
+staff = get_user_model().objects.get(username="us07c-review")
+for name in ("HeatShield Booking Editors", "HeatShield Request Editors"):
+    staff.groups.add(Group.objects.get_or_create(name=name)[0])
+app = create_app({"DATABASE": os.environ["US07C_FLASK_DATABASE"]})
+with app.app_context():
+    seed_cooling_centres(get_db())
+response = app.test_client().post(
+    "/api/requests",
+    headers={"Authorization": "Bearer " + issue_request_token(staff)},
+    json={"resident_name": "Fictional Resident", "phone_number": "07700 900123",
+          "town_city": "Bolton", "area": "Town Centre",
+          "category": "cooling_space", "priority": "high"},
+)
+if response.status_code != 201:
+    raise RuntimeError(f"Creating the fictional request failed: HTTP {response.status_code}")
+print("Fictional request and centres are ready.")
+'@ | python -
+if ($LASTEXITCODE -ne 0) { throw "Demo data setup failed." }
+python -c "import os; from backend.heatshield_api import create_app; create_app({'DATABASE': os.environ['US07C_FLASK_DATABASE']}).run(host='127.0.0.1', port=15000)"
+```
+
+Leave Flask running and start Django in a **second** PowerShell terminal opened
+in the repository root:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+$env:DJANGO_DATABASE_PATH = Join-Path (Get-Location) 'instance\us07c-review\django.sqlite3'
+$env:HEATSHIELD_FLASK_API_URL = 'http://127.0.0.1:15000'
+$env:DJANGO_DEBUG = 'true'
+python frontend\manage.py runserver 127.0.0.1:18000
+```
+
+Open `http://127.0.0.1:18000/centres/`, sign in as `us07c-review`
+using the password chosen above, and note the available places at Cooling
+Centre A. Select the fictional request and centre, then confirm the booking.
+The confirmation appears and available places decrease by one. The request
+will no longer appear in the selector. To repeat the demonstration, add another
+fictional cooling-space request through the API. Stop each server with
+Ctrl+C when finished; the separate demo databases remain in the named directory.

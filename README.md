@@ -6,7 +6,7 @@ HeatShield is a group project for the COM6402 Agile Programming module at the Un
 
 The project helps staff coordinate support during heatwaves. It covers support requests, cooling-space bookings and planned AI-assisted suggestions that require human review and approval.
 
-The current implementation provides a booking API, booking validation, staff login, group-based API permissions, support-request pages and a Django page showing cooling-centre availability. The support-request API supplies the requests used by bookings and uses the shared staff permission checks. AI approval, audit logging, centre closure and reassignment, duplicate detection and reports are planned for later development. The Django interface does not yet provide booking creation or cancellation forms.
+The current implementation provides a booking API, booking validation, staff login, group-based API permissions, support-request pages and a Django page showing cooling-centre availability and creating bookings. The support-request API supplies the requests used by bookings and uses the shared staff permission checks. AI approval, audit logging, centre closure and reassignment, duplicate detection and reports are planned for later development. The Django interface does not yet provide a booking cancellation form.
 
 ## Team Members
 
@@ -126,6 +126,12 @@ python frontend/manage.py runserver 8000
 
 Log in with an active staff account in a booking group to view centres. Logout uses the existing CSRF-protected POST form. Flask protects the request, centre and booking APIs with a Bearer token; opening those API URLs directly in a browser without a token returns HTTP 401. Request listing, search and filtering require `requests:read`; creating or updating a request requires `requests:write`. A valid token without the endpoint's permission returns HTTP 403. The health check remains public.
 
+Booking editors can create bookings on `/centres/`. Staff who also have request
+access can select an eligible, unbooked cooling-space request; booking-only
+editors can enter a request ID without seeing request details. Flask checks the
+request, centre and capacity again when the form is submitted. See the
+[frontend integration notes](docs/frontend.md#cooling-space-bookings) for details.
+
 Request viewers can search locations and view details; request editors can
 also update statuses. Search fields accept known town/city or area values,
 not resident names or phone numbers. Flask performs the filtering. The
@@ -145,7 +151,7 @@ While a request has an active booking, cancel that booking before changing the r
 Use the project virtual environment and installed pinned dependencies. The project has **two separate test suites**; pytest alone is not the complete suite.
 
 - **`tests/`:** pytest exercises Flask APIs, SQLite constraints, validation, request and booking permissions, cancellation, competing bookings and request/booking consistency in both concurrent operation orders. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
-- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. The integration tests **mock Flask responses**; they are not browser tests or live HTTP tests between running servers.
+- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. Integration tests include real Flask routes backed by a temporary database through mocked HTTP transport; they are not live HTTP or browser tests.
 
 Configure local environment variables first so Django settings can load. Tests use test-only API secrets where authentication is exercised. Running these suites does not require a live Flask server or seeding the development database.
 
