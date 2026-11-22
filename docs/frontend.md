@@ -29,11 +29,11 @@ the returned results. The interface search form itself uses POST, keeping
 search input out of the browser URL. The search box suggests known town/city
 and area values; before forwarding `q`, Django checks the unfiltered records
 and forwards only a canonical known location (an exact match or a unique
-partial match). It rejects terms matching a resident name or containing
-digits. Area filters are selected from known areas. Arbitrary search text is
-not forwarded to Flask, so resident names and telephone numbers are not
-included in API query strings. Area filters remain supported as required by
-US05.
+partial match), even when that location contains digits or also appears in a
+resident's name. Area filters are selected from known areas. Arbitrary search
+text that does not resolve to a known location is not forwarded to Flask.
+Flask searches location fields, not resident names or telephone numbers. Area
+filters remain supported as required by US05.
 Filter choices are drawn from the unfiltered request list even after another
 filter is applied, so areas and location suggestions remain available when a
 filtered search returns no results. The detail page's "Back to all requests"

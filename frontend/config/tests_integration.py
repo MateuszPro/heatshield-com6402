@@ -16,7 +16,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.response import addinfourl
 
 import jwt
@@ -151,6 +151,26 @@ class RequestInterfaceIntegrationTests(TestCase):
             "/api/requests", headers={"Authorization": f"Bearer {token}"}
         ).get_json()["results"][0]
         self.assertEqual(current["status"], "open")
+
+    def test_viewer_searches_known_location_with_name_and_digits(self):
+        token = issue_request_token(self.editor)
+        updated = self.flask.test_client().patch(
+            f"/api/requests/{self.record['id']}",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"resident_name": "John Bolton", "area": "Ward 2"},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            for query, canonical in (("bOlToN", "Bolton"), ("wArD 2", "Ward 2")):
+                with self.subTest(query=query):
+                    self.requests.clear()
+                    response = self.client.post("/requests/", {"q": query})
+                    self.assertContains(response, "John Bolton")
+                    self.assertEqual(
+                        parse_qs(urlsplit(self.requests[-1].full_url).query),
+                        {"q": [canonical]},
+                    )
 
     def test_editor_updates_status_through_authenticated_flask(self):
         self.client.force_login(self.editor)

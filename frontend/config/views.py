@@ -85,16 +85,6 @@ def _filters_from_form(form):
     return filters, errors
 
 
-def _contains_personal_search(query, records):
-    folded_query = query.casefold()
-    if any(character.isdigit() for character in query):
-        return True
-    return any(
-        folded_query in record["resident_name"].casefold()
-        for record in records
-    )
-
-
 def _known_locations(records, field_names):
     return list(
         dict.fromkeys(
@@ -166,9 +156,7 @@ def request_list(request):
                 areas = _known_locations(records, ("area",))
                 if filters.get("q"):
                     location = _search_location(filters["q"], locations)
-                    if location is None or _contains_personal_search(
-                        location or filters["q"], records
-                    ):
+                    if location is None:
                         errors.append(
                             "Choose a known town/city or area from the suggestions. "
                             "Names, phone numbers, and custom text are not searchable."

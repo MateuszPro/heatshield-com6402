@@ -311,7 +311,12 @@ def test_search_posts_town_query_and_combined_filters_to_api(
 
 @pytest.mark.parametrize(
     "query, forwarded_query",
-    [("Bolton", "Bolton"), ("Town Centre", "Town Centre"), ("Bol", "Bolton")],
+    [
+        ("Bolton", "Bolton"),
+        ("bOlToN", "Bolton"),
+        ("Town Centre", "Town Centre"),
+        ("Bol", "Bolton"),
+    ],
 )
 def test_search_supports_town_and_area_terms(
     client, fictional_request, query, forwarded_query
@@ -324,6 +329,27 @@ def test_search_supports_town_and_area_terms(
 
     assert response.status_code == 200
     assert fetch.call_args_list[1].args[1] == {"q": forwarded_query}
+
+
+@pytest.mark.parametrize(
+    "resident_name, area, query, expected",
+    [
+        ("John Bolton", "Town Centre", "Bolton", "Bolton"),
+        ("Casey Example", "Ward 2", "wArD 2", "Ward 2"),
+        ("John Bolton", "Ward 2", "ward", "Ward 2"),
+    ],
+)
+def test_known_location_is_accepted_despite_name_or_digits(
+    client, fictional_request, resident_name, area, query, expected
+):
+    record = {**fictional_request, "resident_name": resident_name, "area": area}
+    with patch(
+        "config.views.fetch_requests", side_effect=[[record], [record]]
+    ) as fetch:
+        response = client.post("/requests/", {"q": query})
+
+    assert response.status_code == 200
+    assert fetch.call_args_list[1].args[1] == {"q": expected}
 
 
 @pytest.mark.parametrize(
@@ -384,7 +410,9 @@ def test_area_filter_uses_a_known_area(client, fictional_request):
     assert fetch.call_args_list[1].args[1] == {"area": "Town Centre"}
 
 
-@pytest.mark.parametrize("query", ["Casey", "Example", "07700", "900123"])
+@pytest.mark.parametrize(
+    "query", ["Casey", "Example", "Casey Example", "07700", "900123", "07700 900123"]
+)
 def test_personal_search_terms_never_reach_flask(client, fictional_request, query):
     with patch(
         "config.views.fetch_requests", return_value=[fictional_request]
@@ -394,6 +422,17 @@ def test_personal_search_terms_never_reach_flask(client, fictional_request, quer
     assert response.status_code == 400
     assert b"Names, phone numbers, and custom text are not searchable" in response.content
     assert query.encode() not in response.content
+    fetch.assert_called_once_with(ANY)
+
+
+def test_ambiguous_partial_location_is_not_forwarded(client, fictional_request):
+    other = {**fictional_request, "id": 18, "area": "Town Hall"}
+    with patch(
+        "config.views.fetch_requests", return_value=[fictional_request, other]
+    ) as fetch:
+        response = client.post("/requests/", {"q": "Town"})
+
+    assert response.status_code == 400
     fetch.assert_called_once_with(ANY)
 
 
