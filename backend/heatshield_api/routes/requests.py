@@ -11,6 +11,7 @@ from ..auth import require_permission
 from ..db import get_db
 from ..services.audit_service import PRIVATE_REQUEST_FIELDS
 from ..services.request_audit_service import record_request_changes
+from .validation import parse_path_id
 
 requests_bp = Blueprint("requests", __name__)
 
@@ -37,12 +38,23 @@ def utc_now():
 
 
 def newer_than(previous):
-    """Return a timestamp strictly later than `previous`, even if the clock has not moved."""
-    now = utc_now()
-    if now > previous:
-        return now
-    bumped = datetime.fromisoformat(previous.replace("Z", "+00:00")) + timedelta(milliseconds=1)
-    return bumped.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    """Advance the real UTC version, including legacy ISO representations."""
+    now = datetime.fromisoformat(utc_now().replace("Z", "+00:00"))
+    stored = datetime.fromisoformat(previous.replace("Z", "+00:00"))
+    # Historical naive values represent UTC under the existing request contract.
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    if stored.tzinfo is None:
+        stored = stored.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    stored = stored.astimezone(timezone.utc)
+    now = now.replace(microsecond=now.microsecond // 1000 * 1000)
+    if now <= stored:
+        # Advance to the next representable millisecond, even after a clock rollback.
+        now = stored.replace(
+            microsecond=stored.microsecond // 1000 * 1000
+        ) + timedelta(milliseconds=1)
+    return now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def is_valid_phone(value):
@@ -113,11 +125,12 @@ def validate(data, allowed_fields, require_all):
 
 
 def find_request(db, request_id):
-    """Return the row for a URL id, or None (also for ids that are not numbers)."""
-    if not (request_id.isascii() and request_id.isdigit()) or len(request_id) > 18:
+    """Return the row for a valid SQLite URL ID, or None if invalid or missing."""
+    parsed_id = parse_path_id(request_id)
+    if parsed_id is None:
         return None
     return db.execute(
-        "SELECT * FROM support_requests WHERE id = ?", (int(request_id),)
+        "SELECT * FROM support_requests WHERE id = ?", (parsed_id,)
     ).fetchone()
 
 

@@ -58,6 +58,15 @@ REASSIGNMENT_REQUIRED = {
 }
 
 
+DUPLICATE_REVIEWED = {
+    "action": "duplicate.reviewed",
+    "entity_type": "duplicate_review",
+    "entity_id": 1,
+    "before": None,
+    "after": {"request_id_low": 2, "request_id_high": 3, "decision": "accepted"},
+}
+
+
 @pytest.fixture
 def as_staff(app, auth_headers):
     """Run a function through the real JWT permission decorator."""
@@ -136,6 +145,7 @@ def viewer_headers(app):
         pytest.param(CREATED, id="booking-created"),
         pytest.param(CANCELLED, id="booking-cancelled"),
         pytest.param(REASSIGNMENT_REQUIRED, id="booking-reassignment-required"),
+        pytest.param(DUPLICATE_REVIEWED, id="duplicate-reviewed"),
         pytest.param(
             {
                 "action": "booking.reassigned",
@@ -234,6 +244,41 @@ def test_staff_id_comes_from_jwt_not_request_json(as_staff, db_path):
     )
 
     assert audit_rows(db_path)[0]["staff_user_id"] == "test-staff-1"
+
+
+def test_duplicate_rejection_is_an_audited_review_decision(as_staff, db_path):
+    """An immutable rejected decision is still a successful review operation."""
+    event = {**DUPLICATE_REVIEWED, "after": {
+        **DUPLICATE_REVIEWED["after"], "decision": "rejected"
+    }}
+    save_event(as_staff, **event)
+    assert json.loads(audit_rows(db_path)[0]["after_json"]) == event["after"]
+
+
+@pytest.mark.parametrize("after", [
+    {"request_id_low": 2, "request_id_high": 3, "decision": "invalid"},
+    {"request_id_low": 2, "request_id_high": 2, "decision": "accepted"},
+    {"request_id_low": 3, "request_id_high": 2, "decision": "accepted"},
+    {"request_id_low": True, "request_id_high": 3, "decision": "accepted"},
+    {"request_id_low": 2, "request_id_high": 3, "decision": True},
+    {"request_id_low": 2, "decision": "accepted"},
+    {**DUPLICATE_REVIEWED["after"], "resident_name": "Private Resident"},
+    {**DUPLICATE_REVIEWED["after"], "version_low": "submitted opaque value"},
+])
+def test_duplicate_audit_only_accepts_canonical_ids_and_decision(as_staff, db_path, after):
+    """Reject private values, versions and inconsistent identifiers."""
+    with pytest.raises(ValueError):
+        save_event(as_staff, **{**DUPLICATE_REVIEWED, "after": after})
+    assert audit_rows(db_path) == []
+
+
+def test_duplicate_review_creation_audit_has_no_before_state(as_staff, db_path):
+    with pytest.raises(ValueError):
+        save_event(as_staff, **{
+            **DUPLICATE_REVIEWED,
+            "before": {"request_id_low": 2, "request_id_high": 3, "decision": "rejected"},
+        })
+    assert audit_rows(db_path) == []
 
 
 @pytest.mark.parametrize(
