@@ -1,3 +1,7 @@
+# This file validates, creates, updates and searches support requests.
+# It enforces staff permissions and active-booking restrictions.
+# Request edits and their privacy-safe audit events share one transaction.
+
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -5,6 +9,8 @@ from flask import Blueprint, jsonify, request
 
 from ..auth import require_permission
 from ..db import get_db
+from ..services.audit_service import PRIVATE_REQUEST_FIELDS
+from ..services.request_audit_service import record_request_changes
 
 requests_bp = Blueprint("requests", __name__)
 
@@ -201,6 +207,15 @@ def update_request(request_id):
                         code="active_booking_conflict",
                     )
             if changes:
+                # Retain the locked row and project only approved audit values.
+                # Private values and the server timestamp never reach the audit writer.
+                previous_row = row
+                audit_before = {
+                    field: previous_row[field]
+                    for field in ("status", "category", "priority") if field in changes
+                }
+                audit_after = {field: changes[field] for field in audit_before}
+                private_fields = sorted(PRIVATE_REQUEST_FIELDS.intersection(changes))
                 changes["updated_at"] = newer_than(row["updated_at"])
                 # Column names come from the fixed field lists above, never from the client.
                 assignments = ", ".join(f"{column} = ?" for column in changes)
@@ -209,6 +224,13 @@ def update_request(request_id):
                     (*changes.values(), row["id"]),
                 )
                 row = find_request(db, request_id)
+                record_request_changes(
+                    db,
+                    previous_row["id"],
+                    before=audit_before,
+                    after=audit_after,
+                    changed_private_fields=private_fields,
+                )
 
             return jsonify(dict(row))
     except Exception:

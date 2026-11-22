@@ -6,7 +6,7 @@ HeatShield is a group project for the COM6402 Agile Programming module at the Un
 
 The project helps staff coordinate support during heatwaves. It covers support requests, cooling-space bookings and planned AI-assisted suggestions that require human review and approval.
 
-The current implementation provides a booking API, booking validation, staff login, group-based API permissions, support-request pages and a Django page showing cooling-centre availability. The support-request API supplies the requests used by bookings and uses the shared staff permission checks. AI approval, audit logging, centre closure and reassignment, duplicate detection and reports are planned for later development. The Django interface does not yet provide booking creation or cancellation forms.
+The current implementation provides request and booking Flask APIs, staff login, group-based API permissions and Django pages for support-request listing, search, details, status updates and cooling-centre availability. The backend also provides audited request updates, centre closure and manual booking reassignment. The Django booking, centre-closure and reassignment forms remain separate frontend work. AI approval, duplicate detection and reporting are not yet integrated.
 
 ## Team Members
 
@@ -69,7 +69,7 @@ python frontend/manage.py migrate
 python frontend/manage.py createsuperuser
 ```
 
-Flask owns a separate business database, normally `instance/heatshield.sqlite3`, containing support requests, centres and bookings. Django's authentication migrations do **not** migrate the Flask database. Flask currently creates missing tables with `CREATE TABLE IF NOT EXISTS`; this does not migrate an existing table to a changed schema. See the follow-up requirements in the [API contract](docs/api.md).
+Flask owns a separate business database, normally `instance/heatshield.sqlite3`, containing support requests, centres, bookings and append-only audit records. Django's authentication migrations do **not** migrate the Flask database. Flask creates missing base tables, then applies its versioned SQLite migration v1 for audit logging. Startup rejects a newer database version before creating base tables; migrations recheck the version within their write transaction. Existing records are preserved, and repeated startup is safe. Future business-table changes still need explicit migrations. See the [API contract](docs/api.md).
 
 ### 4. Request and booking groups and staff accounts
 
@@ -131,8 +131,7 @@ also update statuses. Search fields accept known town/city or area values,
 not resident names or phone numbers. Flask performs the filtering. The
 interface uses responsive cards on small screens and a table on larger screens.
 Bootstrap is loaded from jsDelivr and needs an internet connection.
-Use fictional local records only; staff-attributed audit logging remains
-outstanding. See the [frontend integration notes](docs/frontend.md).
+Use fictional local records only. Authenticated Flask request updates now create staff-attributed audit events. See the [frontend integration notes](docs/frontend.md).
 
 ## Request and booking workflow
 
@@ -140,12 +139,22 @@ A new booking requires a `cooling_space` request with status `open` or `in_progr
 
 While a request has an active booking, cancel that booking before changing the request category away from `cooling_space` or setting its status to `resolved` or `cancelled`. Otherwise the request update returns HTTP 409 `active_booking_conflict` and changes nothing. Cancelled booking history does not block these updates. Cancelling a booking releases its place once and leaves the request status unchanged; update the request separately when needed. See the [API contract](docs/api.md) for the transaction and error details.
 
+## Centre closure, reassignment and auditing
+
+Staff with `bookings:write` can close a centre using `POST /api/centres/{id}/close`, with no body or `{}`. Closure returns the centre with zero available places and flags its active bookings for reassignment. Cancelled history is unchanged. Repeating closure returns 200 without further events or timestamp changes.
+
+Retrieve affected bookings with `GET /api/bookings?centre_id={id}&needs_reassignment=true` using `bookings:read`. Move one with `POST /api/bookings/{id}/reassign` and exactly `{"new_centre_id": 2}` using `bookings:write`. The booking must be active and flagged, its request must still be eligible, and the different destination must be open with capacity. A successful move returns the same booking ID, clears the flag and advances its timestamp. A repeated move returns 409 `invalid_reassignment`.
+
+Booking creation/cancellation, request updates, closure and reassignment save their audit events in the same transaction as the business change. Audit failure rolls back the complete operation. Events use verified staff identity; private request edits record only changed field names, never resident details or tokens. No-op and rejected operations create no success events; request creation has no audit event.
+
+This backend behaviour follows the currently agreed rules; the tutor's separate detailed centre-closure change request still needs to be checked when available. Automatic reassignment and centre reopening are outside this feature. The Django closure and reassignment controls are separate interface work.
+
 ## Testing
 
 Use the project virtual environment and installed pinned dependencies. The project has **two separate test suites**; pytest alone is not the complete suite.
 
-- **`tests/`:** pytest exercises Flask APIs, SQLite constraints, validation, request and booking permissions, cancellation, competing bookings and request/booking consistency in both concurrent operation orders. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
-- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. The integration tests **mock Flask responses**; they are not browser tests or live HTTP tests between running servers.
+- **`tests/`:** pytest exercises Flask APIs, SQLite constraints and migrations, validation, permissions, audit privacy and rollback, request/booking consistency, cancellation, closure, manual reassignment and concurrency. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
+- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. Request-interface integration tests exercise Flask routes with an in-process test client, while other transport tests use mocked responses. They are not browser tests or live HTTP tests between deployed servers.
 
 Configure local environment variables first so Django settings can load. Tests use test-only API secrets where authentication is exercised. Running these suites does not require a live Flask server or seeding the development database.
 
