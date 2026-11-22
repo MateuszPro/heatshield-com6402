@@ -7,7 +7,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
-from .api_tokens import issue_request_token
+from .api_tokens import issue_booking_token, issue_request_token
 from .flask_client import _api_endpoint, _NoRedirects
 
 
@@ -52,7 +52,7 @@ def _decode_json(body):
         ) from error
 
 
-def request_json(user, path, method="GET", params=None, payload=None):
+def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None):
     try:
         url, direct_http = _api_endpoint(settings.HEATSHIELD_FLASK_API_URL, path)
     except ValueError as error:
@@ -62,7 +62,7 @@ def request_json(user, path, method="GET", params=None, payload=None):
 
     data = None
     try:
-        token = issue_request_token(user)
+        token = (token_issuer or issue_request_token)(user)
     except ImproperlyConfigured as error:
         raise APIUnavailable("Flask API authentication is not configured.") from error
     headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
@@ -141,3 +141,40 @@ def update_request_status(user, request_id, status):
         payload={"status": status},
     )
     return _validated_request(payload)
+
+
+def create_booking(user, request_id, centre_id):
+    payload = request_json(
+        user,
+        "/api/bookings",
+        method="POST",
+        payload={"request_id": request_id, "centre_id": centre_id},
+        token_issuer=issue_booking_token,
+    )
+    if (
+        not isinstance(payload, dict)
+        or type(payload.get("id")) is not int
+        or payload.get("request_id") != request_id
+        or payload.get("centre_id") != centre_id
+        or payload.get("status") != "active"
+    ):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return payload
+
+
+def fetch_active_booking_request_ids(user):
+    bookings = request_json(user, "/api/bookings", token_issuer=issue_booking_token)
+    if not isinstance(bookings, list) or any(
+        not isinstance(booking, dict)
+        or type(booking.get("request_id")) is not int
+        or booking.get("status") not in ("active", "cancelled")
+        for booking in bookings
+    ):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return {
+        booking["request_id"] for booking in bookings if booking["status"] == "active"
+    }

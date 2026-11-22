@@ -6,7 +6,7 @@ HeatShield is a group project for the COM6402 Agile Programming module at the Un
 
 The project helps staff coordinate support during heatwaves. It covers support requests, cooling-space bookings and planned AI-assisted suggestions that require human review and approval.
 
-The current implementation provides request and booking Flask APIs, staff login, group-based API permissions and Django pages for support-request listing, search, details, status updates and cooling-centre availability. The backend also provides audited request updates, centre closure, manual booking reassignment, exact duplicate reviews (US11) and aggregate JSON/CSV reports (US15). Django controls for booking, closure, reassignment, duplicate reviews and reports remain separate frontend work; AI approval is not yet implemented.
+The current implementation provides request and booking Flask APIs, staff login, group-based permissions and Django pages for support-request listing, search, details, status updates, cooling-centre availability and booking creation. The Flask backend also provides audited request and booking operations, centre closure and manual reassignment, exact duplicate reviews (US11), and aggregate JSON/CSV reporting (US15). Django cancellation, centre-closure, reassignment, duplicate-review and report-export controls remain separate frontend work; AI approval is not yet implemented.
 
 ## Team Members
 
@@ -135,6 +135,12 @@ interface uses responsive cards on small screens and a table on larger screens.
 Bootstrap is loaded from jsDelivr and needs an internet connection.
 Use fictional local records only. Authenticated Flask request updates now create staff-attributed audit events. See the [frontend integration notes](docs/frontend.md).
 
+Booking editors can create bookings on `/centres/`. Staff who also have request
+access can select an eligible, unbooked cooling-space request; booking-only
+editors can enter a request ID without seeing request details. Flask checks the
+request, centre and capacity again when the form is submitted. See the
+[frontend integration notes](docs/frontend.md#cooling-space-bookings) for details.
+
 ## Request and booking workflow
 
 A new booking requires a `cooling_space` request with status `open` or `in_progress`. Other request statuses return HTTP 409 `request_not_bookable`.
@@ -156,7 +162,7 @@ This backend behaviour follows the currently agreed rules; the tutor's separate 
 Use the project virtual environment and installed pinned dependencies. The project has **two separate test suites**; pytest alone is not the complete suite.
 
 - **`tests/`:** pytest exercises Flask APIs, SQLite constraints/migrations, validation, permissions, audit privacy/rollback, request/booking consistency, closure, reassignment, request versions, duplicate-review history, aggregate reports and concurrent operations. It also covers Django token/client and request-interface behaviour. Tests use temporary databases and fictional data; no live API is needed.
-- **`frontend/`:** Django's test runner discovers the current `config.tests` and `config.tests_integration` suites and future test modules under this directory. It uses real test users, groups, sessions and templates with isolated databases. Request-interface integration tests exercise real Flask routes through an in-process transport, while other transport tests use mocked responses. These are not browser or deployed live HTTP tests. Restricting pytest to `tests/` keeps the two runners separate.
+- **`frontend/`:** Django's test runner discovers the current `config.tests` and `config.tests_integration` suites and future test modules under this directory. It uses real test users, groups, sessions and templates with isolated databases. Request and booking interface integration tests exercise real Flask routes through an in-process transport, while other transport tests use mocked responses. These are not browser or deployed live HTTP tests. Restricting pytest to `tests/` keeps the two runners separate.
 
 Configure local environment variables first so Django settings can load. Tests use test-only API secrets where authentication is exercised. Running these suites does not require a live Flask server or seeding the development database.
 
@@ -184,7 +190,7 @@ Record actual results. `git diff --check` checks tracked diffs; inspect new untr
 
 `.github/workflows/tests.yml` runs on pull requests targeting `main`, pushes to `main`, and manual dispatch. It uses official checkout/setup-python actions, Python 3.12, a fresh `requirements.txt` installation and fictional test-only environment settings. Separate steps run dependency checks, `pytest tests`, Django directory discovery and Django system checks; a failed command fails the job.
 
-The workflow has been prepared and checked locally. A successful PR-triggered GitHub run and an observable failing run remain acceptance gates after authorised publication; local tests do not establish those results. No real signing keys or repository secrets are needed. API contracts and deferred frontend ownership are documented in `docs/api.md`.
+The workflow has been prepared and checked locally. A PR-triggered workflow run using Python 3.12 passed for commit `9c232a5` before the latest frontend integration. The newly integrated revision still needs its own successful workflow run, and an observed failing job remains an acceptance check. No real signing keys or repository secrets are needed. API contracts and deferred frontend ownership are documented in `docs/api.md`.
 
 ### Record test-first and refactoring evidence
 
