@@ -6,7 +6,7 @@ HeatShield is a group project for the COM6402 Agile Programming module at the Un
 
 The project helps staff coordinate support during heatwaves. It covers support requests, cooling-space bookings and planned AI-assisted suggestions that require human review and approval.
 
-The current implementation provides request and booking Flask APIs, staff login, group-based API permissions and Django pages for support-request listing, search, details, status updates and cooling-centre availability. The backend also provides audited request updates, centre closure and manual booking reassignment. The Django booking, centre-closure and reassignment forms remain separate frontend work. AI approval, duplicate detection and reporting are not yet integrated.
+The current implementation provides request and booking Flask APIs, staff login, group-based API permissions and Django pages for support-request listing, search, details, status updates, cooling-centre availability and booking creation. The backend also provides audited request updates and booking operations, centre closure and manual booking reassignment. Django cancellation, centre-closure and reassignment forms remain separate frontend work. AI approval, duplicate detection and reporting are not yet integrated.
 
 ## Team Members
 
@@ -126,6 +126,12 @@ python frontend/manage.py runserver 8000
 
 Log in with an active staff account in a booking group to view centres. Logout uses the existing CSRF-protected POST form. Flask protects the request, centre and booking APIs with a Bearer token; opening those API URLs directly in a browser without a token returns HTTP 401. Request listing, search and filtering require `requests:read`; creating or updating a request requires `requests:write`. A valid token without the endpoint's permission returns HTTP 403. The health check remains public.
 
+Booking editors can create bookings on `/centres/`. Staff who also have request
+access can select an eligible, unbooked cooling-space request; booking-only
+editors can enter a request ID without seeing request details. Flask checks the
+request, centre and capacity again when the form is submitted. See the
+[frontend integration notes](docs/frontend.md#cooling-space-bookings) for details.
+
 Request viewers can search locations and view details; request editors can
 also update statuses. Search fields accept known town/city or area values,
 not resident names or phone numbers. Flask performs the filtering. The
@@ -154,7 +160,7 @@ This backend behaviour follows the currently agreed rules; the tutor's separate 
 Use the project virtual environment and installed pinned dependencies. The project has **two separate test suites**; pytest alone is not the complete suite.
 
 - **`tests/`:** pytest exercises Flask APIs, SQLite constraints and migrations, validation, permissions, audit privacy and rollback, request/booking consistency, cancellation, closure, manual reassignment and concurrency. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
-- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. Request-interface integration tests exercise Flask routes with an in-process test client, while other transport tests use mocked responses. They are not browser tests or live HTTP tests between deployed servers.
+- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. Request and booking integration tests exercise Flask routes with an in-process test client and temporary database, while other transport tests use mocked responses. They are not browser tests or live HTTP tests between deployed servers.
 
 Configure local environment variables first so Django settings can load. Tests use test-only API secrets where authentication is exercised. Running these suites does not require a live Flask server or seeding the development database.
 

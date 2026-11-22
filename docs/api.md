@@ -8,10 +8,10 @@
 
 ## 1. Architecture and ownership
 
-- **Django:** The current Django interface provides staff login, logout, a home page and cooling-centre availability. Jude owns frontend customisation and support-request interface work; booking forms and the wider dashboard remain later interface work.
+- **Django:** The current Django interface provides staff login, logout, support-request pages, cooling-centre availability and a booking form. Cancellation forms and the wider dashboard remain later interface work.
 - **Flask API (shared codebase):** Jude implements support-request creation, updates, search and filtering. Mateusz implements booking and related access control, and Andre owns the planned AI suggestion/approval operations.
 - **SQLite:** One Flask-owned business database contains `support_requests`, `cooling_centres`, `bookings` and append-only `audit_logs`. Django keeps authentication, groups and sessions in its separate database.
-- **Integration:** Django calls Flask with HTTP and JSON and must not write booking records directly. `config.flask_client.get_cooling_centres()` currently supplies the server-side centre request.
+- **Integration:** Django calls Flask with HTTP and JSON and must not write booking records directly. `config.flask_client.get_cooling_centres()` supplies centre availability; the booking form uses the shared authenticated request client for booking reads and creation.
 - **Authentication:** The current implementation provides Django staff authentication and short-lived signed API tokens with the claims and permissions in Section 8.
 
 **Local API base URL:** `http://127.0.0.1:5000/api`. Django's optional `HEATSHIELD_FLASK_API_URL` stores only the server address, defaulting to `http://127.0.0.1:5000`; the client adds `/api/centres`.
@@ -531,7 +531,7 @@ Every failed move, including audit failure, preserves the original booking, time
 
 Closure, creation, cancellation and reassignment all acquire the SQLite write lock before checking and writing. A creation/move that commits before closure may then be flagged by that closure; if closure commits first, creation/movement into that destination is rejected. Competing moves cannot exceed capacity or move an already-unflagged booking twice.
 
-**Scope:** this implements the approved backend baseline. Francis's separate detailed change request has not been supplied; reconcile it when available without claiming its contents have been checked. Automatic reassignment, centre reopening, Jude's Django forms/screens and Andre's AI workflows remain separate.
+**Scope:** this implements the approved backend baseline. Francis's separate detailed change request has not been supplied; reconcile it when available without claiming its contents have been checked. Automatic reassignment, centre reopening, Django closure/reassignment screens and Andre's AI workflows remain separate.
 
 ## 11. Duplicate detection (D10, planned)
 
