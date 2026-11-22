@@ -6,7 +6,7 @@ HeatShield is a group project for the COM6402 Agile Programming module at the Un
 
 The project helps staff coordinate support during heatwaves. It covers support requests, cooling-space bookings and planned AI-assisted suggestions that require human review and approval.
 
-The current implementation provides a booking API, booking validation, staff login, group-based API permissions and a Django page showing cooling-centre availability. Jude's support-request creation, update and search API supplies the requests used by bookings and now uses the shared staff permission checks. AI approval, audit logging, centre closure and reassignment, duplicate detection and reports are planned for later development. The Django interface does not yet provide booking creation or cancellation forms.
+The current implementation provides a booking API, booking validation, staff login, group-based API permissions, support-request pages and a Django page showing cooling-centre availability. The support-request API supplies the requests used by bookings and uses the shared staff permission checks. AI approval, audit logging, centre closure and reassignment, duplicate detection and reports are planned for later development. The Django interface does not yet provide booking creation or cancellation forms.
 
 ## Team Members
 
@@ -54,6 +54,7 @@ For a new setup, copy `.env.example` to `.env`. Keep an existing `.env` rather t
 | `DJANGO_DEBUG` | Local development setting; the example uses `true`. |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated Django host names; the local example uses `127.0.0.1,localhost`. |
 | `HEATSHIELD_FLASK_API_URL` | Optional Flask base URL, without `/api`; defaults to `http://127.0.0.1:5000`. Remote destinations require HTTPS. |
+| `DJANGO_DATABASE_PATH` | Optional separate Django user/session database, such as `instance/heatshield-django-demo.sqlite3`. |
 
 Both applications load the repository-root `.env`. If they run in separate environments, set the **same** `HEATSHIELD_API_JWT_SECRET` in both. Keep it separate from `DJANGO_SECRET_KEY` and do not send it to the browser. Never commit or share the real `.env`, include it in review archives, or copy its contents into documentation. `.env.example` contains placeholders and non-secret local defaults only.
 
@@ -61,7 +62,7 @@ The Flask URL must be an absolute HTTP or HTTPS URL with a valid hostname and po
 
 ### 3. Django database and administrator
 
-Django keeps users, groups and sessions in `frontend/db.sqlite3`. Initialise it and create a local administrator:
+Django keeps users, groups and sessions in `frontend/db.sqlite3` by default, or in the configured `DJANGO_DATABASE_PATH`. Initialise the selected database and create a local administrator:
 
 ```powershell
 python frontend/manage.py migrate
@@ -85,7 +86,7 @@ Once Django is running, sign in at `http://127.0.0.1:8000/admin/` with the admin
 
 The mapping uses these exact group names, not Django's model-permission checkboxes. These groups do not themselves grant permission to administer Django users. A **superuser also needs the relevant request or booking group**; superuser status does not bypass API permissions. Booking membership alone does not grant request access, and request membership alone does not grant centre or booking access. Active staff with none of these groups can log in, but token generation is refused with HTTP 403.
 
-No public registration or separate user-management system is required. Request permissions protect the existing Flask endpoints; no new Django request interface is provided by this change.
+No public registration or separate user-management system is required. The request interface uses the same staff groups and Flask verifies each request permission.
 
 ### 5. Fictional cooling centres
 
@@ -119,9 +120,19 @@ python frontend/manage.py runserver 8000
 | `http://127.0.0.1:8000/login/` | Staff login. |
 | `http://127.0.0.1:8000/admin/` | Administrator account and group setup. |
 | `http://127.0.0.1:8000/` | Staff home page. |
+| `http://127.0.0.1:8000/requests/` | Staff support-request list, search and filters. |
+| `http://127.0.0.1:8000/requests/<id>/` | Request details and status update for authorised editors. |
 | `http://127.0.0.1:8000/centres/` | Staff cooling-centre availability, retrieved from Flask on the server. |
 
 Log in with an active staff account in a booking group to view centres. Logout uses the existing CSRF-protected POST form. Flask protects the request, centre and booking APIs with a Bearer token; opening those API URLs directly in a browser without a token returns HTTP 401. Request listing, search and filtering require `requests:read`; creating or updating a request requires `requests:write`. A valid token without the endpoint's permission returns HTTP 403. The health check remains public.
+
+Request viewers can search locations and view details; request editors can
+also update statuses. Search fields accept known town/city or area values,
+not resident names or phone numbers. Flask performs the filtering. The
+interface uses responsive cards on small screens and a table on larger screens.
+Bootstrap is loaded from jsDelivr and needs an internet connection.
+Use fictional local records only; staff-attributed audit logging remains
+outstanding. See the [frontend integration notes](docs/frontend.md).
 
 ## Request and booking workflow
 

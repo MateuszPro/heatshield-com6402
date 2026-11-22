@@ -37,6 +37,18 @@ def issue_booking_token(user):
     return _sign_token(user, booking_permissions)
 
 
+def issue_request_token(user):
+    """Require request-read access and issue only request permissions."""
+    permissions = _staff_permissions(user)
+    if "requests:read" not in permissions:
+        raise PermissionDenied("Support request access has not been granted.")
+    return _sign_token(
+        user,
+        [permission for permission in permissions
+         if permission in ("requests:read", "requests:write")],
+    )
+
+
 def _staff_permissions(user):
     """Validate staff identity and map explicit Django group membership."""
 
