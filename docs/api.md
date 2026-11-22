@@ -45,6 +45,27 @@ Jude's request endpoints are described in Sections 3.1 to 3.3. They use the exis
 
 Duplicate-review and report contracts are in Sections 11 and 12. AI workflows and future frontend integration remain separate. The closure/reassignment baseline is in Section 10; Francis's separate detailed change request has not been supplied and still needs reconciliation when available.
 
+### OpenAPI contract and local documentation
+
+[openapi.json](openapi.json) is the OpenAPI 3.0.3 specification for the 16 implemented method/path operations above. It documents request/response schemas, fictional examples, permissions and error statuses. Planned AI endpoints are excluded. The [architecture overview](architecture.md) describes the actual application and database boundaries.
+
+Swagger UI is available at `/api/docs/`, with the specification at `/api/openapi.json`, only when `HEATSHIELD_API_DOCS=1` and Flask is in debug or testing mode. Both documentation routes return 404 otherwise, including when the flag is set without debug/testing. To opt in locally from the repository root:
+
+```powershell
+$env:HEATSHIELD_API_DOCS = "1"
+python -m flask --app backend.heatshield_api:create_app run --debug --host 127.0.0.1 --port 5000
+```
+
+Open `http://127.0.0.1:5000/api/docs/`. This is read-only documentation: request execution and credential entry are disabled, no tokens or secrets are embedded, and no external validation service receives the specification. Existing API authentication still applies to direct API calls. Pinned Swagger UI assets are loaded from a CDN, so rendering the UI needs internet access; the JSON specification remains available locally. The documentation routes are tooling, separate from the 16 business/health operations in the contract.
+
+The documentation routes do not read or change business records. Starting Flask still runs its existing database initialization and migrations; use the normal fictional local development setup. Do not enable Flask debug mode for a deployed service. Unset `HEATSHIELD_API_DOCS` to turn off the documentation opt-in.
+
+The existing `requirements.txt` includes the pinned OpenAPI validator as a test/quality tool; serving documentation does not import it. After installing the project requirements, validate the contract locally with:
+
+```powershell
+python -m openapi_spec_validator docs/openapi.json
+```
+
 ## 3. Support request fields required from Jude
 
 A booking references an existing support request through its integer **request_id**. The support request has an integer primary key **id**.
@@ -190,7 +211,7 @@ Partially updates one existing request. Send only the fields to change. Examples
 
 **Behaviour:**
 
-- The request must exist, otherwise **404** `request_not_found`. A non-numeric id also returns this 404.
+- The request must exist, otherwise **404** `request_not_found`. PATCH uses the shared positive SQLite ID parser: ASCII decimal IDs from 1 to 9223372036854775807, including leading zeroes, are accepted. Invalid or out-of-range PATCH IDs retain this same 404 response; the detail/duplicate endpoints use 400 `invalid_request` for invalid IDs as described in Section 11.
 - All submitted fields are validated together. If any value is invalid, **nothing is changed**.
 - If an active booking exists, changing `category` away from `cooling_space` or changing `status` to `resolved` or `cancelled` returns **409** `active_booking_conflict`, with a message instructing staff to cancel the booking first. The entire update is rejected: no other submitted fields, request timestamps, booking records or capacity change. Cancelled booking history does not block these changes.
 - Only genuine changes are saved. `id` and `created_at` never change; `updated_at` changes only when at least one value actually changed, and then it is always strictly later than the previous value (even for an edit made in the same instant as creation). Repeating an identical update returns 200 and leaves the record, including `updated_at`, untouched.
@@ -405,7 +426,7 @@ Clients should inspect `error.code` as well as HTTP status. Validation and busin
 | 400 | `invalid_request` | Missing, malformed, unsupported or out-of-range fields/filters |
 | 401 | `unauthenticated` | Missing, invalid or expired credentials, or malformed identity/permission claims |
 | 403 | `forbidden` | Valid token lacks the required permission |
-| 404 | `request_not_found` | Support request does not exist |
+| 404 | `request_not_found` | Support request does not exist, or PATCH received an invalid request path ID |
 | 404 | `centre_not_found` | Centre does not exist |
 | 404 | `booking_not_found` | Booking does not exist |
 | 409 | `centre_full` | No bookable capacity |
@@ -424,7 +445,7 @@ The 503 check occurs after a syntactically valid Bearer header is supplied; a mi
 
 **Later error contracts retained:** `suggestion_not_found` (404) and `suggestion_not_pending` (409) belong to the later AI endpoints. Those features must use the same envelope. Unmatched/malformed paths keep existing routing responses.
 
-The request, centre and booking APIs require the permissions in Section 2. Health remains public. The same verifier protects all three support-request endpoints, closure and reassignment. Invalid operations leave records, timestamps, availability and audit history unchanged. Audit insert failures propagate after transaction rollback; they are not returned as success or disguised as validation errors.
+The request, centre, booking, duplicate-review and reporting APIs require the permissions in Section 2. Health remains public. All protected endpoints use the same verifier; reports require both read permissions. Invalid operations leave records, timestamps, availability and audit history unchanged. Audit insert failures propagate after transaction rollback; they are not returned as success or disguised as validation errors.
 
 ## 8. Authentication integration (D06 / US06a)
 
@@ -436,7 +457,7 @@ The request, centre and booking APIs require the permissions in Section 2. Healt
 
 3. `config.flask_client.get_cooling_centres()` continues to call `issue_booking_token(user)`. Staff without booking-read permission receive Django HTTP 403 before any outbound HTTP request, including staff who belong only to a request group. For authorised booking staff, the client sends a server-side `Authorization: Bearer <token>` request to Flask `/api/centres`, using a five-second HTTP timeout. Tokens and signing secrets are not rendered in browser HTML.
 
-4. `config.api` uses `issue_request_token(user)` for request listing/filtering and status updates. Request viewers can read; editors also receive `requests:write`. Status forms use CSRF protection, and Flask enforces write permission even for manually submitted forms.
+4. `config.api` uses `issue_request_token(user)` for request listing/filtering and status updates. Its booking list/create helpers use `issue_booking_token(user)`. Request viewers can read; editors also receive `requests:write`. Staff forms use CSRF protection, and Flask enforces the endpoint's write permission even for manually submitted forms.
 
 5. Flask's `require_permission()` verifies the token and required permission, then places the verified subject in `g.staff_user_id` for that request. The shared audit helper uses that identity, never a client-supplied `staff_id`.
 
@@ -643,6 +664,7 @@ Andre owns implementation of these endpoints and their detailed payloads. The te
 - Audit and centre-operation tests cover audit validation/privacy, locked before-values, no-ops/rejections, closure, reassignment and rollback on late audit failures. Ten deterministic concurrency cases cover closure versus creation, destination closure versus movement, competing moves and cancellation versus reassignment on separate SQLite connections.
 - US11 tests cover exact matching and its limits, private-data exclusion, canonical ID/version pairs, immutable history, replay/conflict/stale handling, audit rollback and request/review races. Version tests cover legacy ISO values, backwards clocks and unchanged versions after no-op, rejected or rolled-back updates. Migration tests use application startup for fresh/version-1 databases, repeated startup, failed migrations and unsupported future versions.
 - US15 tests cover both required permissions separately, empty and unknown buckets, JSON/CSV parity and privacy, count invariants and a writer committing between report queries without changing that report's snapshot.
+- OpenAPI/documentation checks validate the specification, compare documented operations with Flask routes and verify the opt-in/read-only documentation boundary. Keep the contract and examples aligned with actual response schemas when changing an endpoint; existing behaviour tests remain the authority for business rules.
 
 **Automated workflow (US14):** `.github/workflows/tests.yml` runs on pull requests targeting `main`, pushes to `main` and manual dispatch. Official checkout/setup-python actions use Python 3.12 and fictional test-only settings. Separate steps install `requirements.txt`, run `pip check`, `pytest tests -q`, Django directory discovery and Django system checks, in that order. Command failures fail the job; no private API credentials are required. Local checks do not prove GitHub execution: a successful PR-triggered run has been observed on commit `9c232a5` with Python 3.12; the newly integrated commit requires another successful run, and an intentionally failing test must still be shown to fail the job.
 

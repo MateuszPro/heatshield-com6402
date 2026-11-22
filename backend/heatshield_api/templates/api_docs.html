@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HeatShield API reference</title>
+  <link rel="stylesheet" href="{{ asset_base }}swagger-ui.css"
+        integrity="sha384-4c3vsE5f+trhFyHrFrLM1fFGUn531NIaC7dcqEWIJdoRQJ5CkJbSuSCwXLpaS1KF"
+        crossorigin="anonymous">
+</head>
+<body>
+  <main>
+    <h1>HeatShield API reference</h1>
+    <p>Local, read-only documentation with fictional examples. No staff tokens are collected.</p>
+    <p><a href="{{ config.url }}">OpenAPI JSON</a> is also available without Swagger UI.</p>
+    <p id="docs-status">Loading Swagger UI assets from jsDelivr…</p>
+    <noscript>JavaScript is needed for Swagger UI. Use the OpenAPI JSON link instead.</noscript>
+    <div id="swagger-ui"></div>
+  </main>
+  <script id="swagger-config" type="application/json">{{ config | tojson }}</script>
+  <script src="{{ asset_base }}swagger-ui-bundle.js"
+          integrity="sha384-XFYN47VzPiDY6qPtxYKg0nqUeW/upo20xf1j2SUE7gT/i35FJB4cuS/71Iegzk8Z"
+          crossorigin="anonymous"></script>
+  <script nonce="{{ nonce }}">
+    const config = JSON.parse(document.getElementById("swagger-config").textContent);
+    if (typeof SwaggerUIBundle !== "function") {
+      document.getElementById("docs-status").textContent =
+        "Swagger UI assets could not load. The OpenAPI JSON remains available above.";
+    } else {
+      window.ui = SwaggerUIBundle({
+        ...config,
+        plugins: [() => ({components: {
+          authorizeBtn: () => null,
+          authorizeOperationBtn: () => null,
+          authorizationPopup: () => null
+        }})],
+        // Only the same-origin static contract may be fetched through Swagger.
+        requestInterceptor: request => {
+          const target = new URL(request.url, window.location.href);
+          const contract = new URL(config.url, window.location.href);
+          if (target.href !== contract.href) {
+            throw new Error("This API reference is read-only.");
+          }
+          // Swagger's initial contract request may omit its default GET method.
+          request.method = "GET";
+          request.credentials = "omit";
+          request.headers = {Accept: "application/json"};
+          return request;
+        },
+        onComplete: () => {
+          document.getElementById("docs-status").textContent =
+            "Read-only API reference. Request execution is disabled.";
+        }
+      });
+    }
+  </script>
+</body>
+</html>
