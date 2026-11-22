@@ -34,6 +34,10 @@ AUDIT_ACTIONS = {
         "booking",
         {"centre_id", "needs_reassignment"},
     ),
+    "booking.reassignment_required": (
+        "booking",
+        {"centre_id", "needs_reassignment"},
+    ),
     "centre.closed": (
         "cooling_centre",
         {"is_open"},
@@ -265,6 +269,19 @@ def _validate_action_result(action, before, after):
         ):
             raise ValueError(
                 "Invalid booking reassignment audit."
+            )
+
+    # Closure flags a booking without moving it to another centre.
+    elif action == "booking.reassignment_required":
+        if (
+            "centre_id" not in before
+            or "centre_id" not in after
+            or before["centre_id"] != after["centre_id"]
+            or before.get("needs_reassignment") is not False
+            or after.get("needs_reassignment") is not True
+        ):
+            raise ValueError(
+                "Invalid booking reassignment-required audit."
             )
 
     # Closing a centre must change it from open to closed.

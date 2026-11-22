@@ -1,5 +1,5 @@
 # This file contains the main booking business logic for HeatShield.
-# It creates, retrieves, filters and cancels cooling-space bookings.
+# It creates, retrieves, filters, cancels and reassigns cooling-space bookings.
 # It checks support requests, centre status and available capacity.
 # It uses SQLite transactions to prevent invalid booking changes.
 # It records successful booking changes using the shared AuditService.
@@ -54,6 +54,59 @@ class BookingService:
 
         return booking
 
+    @staticmethod
+    def _require_eligible_request(db, request_id):
+        """Recheck request eligibility inside the caller's write transaction."""
+        support_request = db.execute(
+            "SELECT id, category, status FROM support_requests WHERE id = ?",
+            (request_id,),
+        ).fetchone()
+        if support_request is None:
+            raise BookingError(
+                "request_not_found", "Support request does not exist.", 404
+            )
+        if support_request["category"] != "cooling_space":
+            raise BookingError(
+                "request_not_cooling_space",
+                "This request is not for cooling-space assistance.",
+                409,
+            )
+        if support_request["status"] not in ("open", "in_progress"):
+            raise BookingError(
+                "request_not_bookable",
+                "Only open or in-progress support requests can be booked.",
+                409,
+            )
+
+    @staticmethod
+    def _require_open_centre(db, centre_id):
+        """Read the destination centre while the write lock is held."""
+        centre = db.execute(
+            "SELECT id, capacity, is_open FROM cooling_centres WHERE id = ?",
+            (centre_id,),
+        ).fetchone()
+        if centre is None:
+            raise BookingError(
+                "centre_not_found", "Cooling centre does not exist.", 404
+            )
+        if not centre["is_open"]:
+            raise BookingError(
+                "centre_closed", "This cooling centre is closed.", 409
+            )
+        return centre
+
+    @staticmethod
+    def _require_capacity(db, centre):
+        """Derive free places from active bookings without an occupancy counter."""
+        active_bookings = db.execute(
+            "SELECT COUNT(*) FROM bookings WHERE centre_id = ? AND status = 'active'",
+            (centre["id"],),
+        ).fetchone()[0]
+        if active_bookings >= centre["capacity"]:
+            raise BookingError(
+                "centre_full", "No places are available at this centre.", 409
+            )
+
     def create_booking(self, request_id, centre_id):
         """Validate, create and audit a cooling-space booking."""
 
@@ -64,55 +117,8 @@ class BookingService:
             # This protects the capacity check and the write.
             db.execute("BEGIN IMMEDIATE")
 
-            # Check that the support request exists.
-            support_request = db.execute(
-                """
-                SELECT id, category
-                FROM support_requests
-                WHERE id = ?
-                """,
-                (request_id,),
-            ).fetchone()
-
-            if support_request is None:
-                raise BookingError(
-                    "request_not_found",
-                    "Support request does not exist.",
-                    404,
-                )
-
-            # Only cooling-space requests can have bookings.
-            if support_request["category"] != "cooling_space":
-                raise BookingError(
-                    "request_not_cooling_space",
-                    "This request is not for cooling-space assistance.",
-                    409,
-                )
-
-            # Check that the selected centre exists.
-            centre = db.execute(
-                """
-                SELECT id, capacity, is_open
-                FROM cooling_centres
-                WHERE id = ?
-                """,
-                (centre_id,),
-            ).fetchone()
-
-            if centre is None:
-                raise BookingError(
-                    "centre_not_found",
-                    "Cooling centre does not exist.",
-                    404,
-                )
-
-            # A closed centre cannot accept new bookings.
-            if not centre["is_open"]:
-                raise BookingError(
-                    "centre_closed",
-                    "This cooling centre is closed.",
-                    409,
-                )
+            self._require_eligible_request(db, request_id)
+            centre = self._require_open_centre(db, centre_id)
 
             # Prevent a request from having two active bookings.
             existing = db.execute(
@@ -132,24 +138,7 @@ class BookingService:
                     409,
                 )
 
-            # Count existing active bookings at this centre.
-            active_bookings = db.execute(
-                """
-                SELECT COUNT(*)
-                FROM bookings
-                WHERE centre_id = ?
-                  AND status = 'active'
-                """,
-                (centre_id,),
-            ).fetchone()[0]
-
-            # Do not allow more bookings than available places.
-            if active_bookings >= centre["capacity"]:
-                raise BookingError(
-                    "centre_full",
-                    "No places are available at this centre.",
-                    409,
-                )
+            self._require_capacity(db, centre)
 
             # Generate the booking timestamp on the server.
             now = _booking_timestamp()
@@ -256,6 +245,61 @@ class BookingService:
             self._booking_from_row(row)
             for row in rows
         ]
+
+    def reassign_booking(self, booking_id, new_centre_id):
+        """Move one flagged booking and its audit event in the same transaction."""
+        db = get_db()
+        try:
+            # Share the same lock used by closure, creation and cancellation.
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM bookings WHERE id = ?", (booking_id,)
+            ).fetchone()
+            if row is None:
+                raise BookingError(
+                    "booking_not_found", "Booking does not exist.", 404
+                )
+            if row["status"] != "active" or not row["needs_reassignment"]:
+                raise BookingError(
+                    "invalid_reassignment",
+                    "Only an active booking flagged for reassignment can be moved.",
+                    409,
+                )
+
+            self._require_eligible_request(db, row["request_id"])
+            if row["centre_id"] == new_centre_id:
+                raise BookingError(
+                    "invalid_reassignment", "Choose a different cooling centre.", 409
+                )
+            centre = self._require_open_centre(db, new_centre_id)
+            self._require_capacity(db, centre)
+
+            before = {
+                "centre_id": row["centre_id"],
+                "needs_reassignment": bool(row["needs_reassignment"]),
+            }
+            # Change the existing row so its identity and creation history survive.
+            db.execute(
+                "UPDATE bookings SET centre_id = ?, needs_reassignment = 0, "
+                "updated_at = ? WHERE id = ?",
+                (new_centre_id, _booking_timestamp(row["updated_at"]), booking_id),
+            )
+            updated = self._booking_from_row(db.execute(
+                "SELECT * FROM bookings WHERE id = ?", (booking_id,)
+            ).fetchone())
+            record_audit_event(
+                db,
+                action="booking.reassigned",
+                entity_type="booking",
+                entity_id=booking_id,
+                before=before,
+                after={"centre_id": new_centre_id, "needs_reassignment": False},
+            )
+            db.commit()
+            return updated
+        except Exception:
+            db.rollback()
+            raise
 
     def get_booking(self, booking_id):
         """Return an existing booking or raise a not-found error."""

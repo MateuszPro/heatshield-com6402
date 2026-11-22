@@ -15,6 +15,11 @@ from backend.heatshield_api.db import get_db
 from backend.heatshield_api.seed import seed_cooling_centres
 
 
+@pytest.fixture(autouse=True)
+def authenticated_booking_operations(authorised_client):
+    """Use authorised staff when preparing booking integrity tests."""
+
+
 def test_database_rejects_duplicate_active_booking(
     app, client, valid_payload
 ):

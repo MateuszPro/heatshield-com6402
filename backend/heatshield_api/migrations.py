@@ -1,4 +1,7 @@
 
+# This file applies versioned changes to the shared SQLite database.
+# It rejects newer database versions and rolls back failed migrations.
+
 """Apply versioned migrations to the Flask SQLite database."""
 
 import sqlite3
@@ -57,6 +60,17 @@ AUDIT_MIGRATION_V1 = (
 )
 
 
+def validate_database_version(connection: sqlite3.Connection) -> int:
+    """Return the supported version without changing the database."""
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if version > LATEST_VERSION:
+        raise RuntimeError(
+            f"Database version {version} is newer than "
+            f"this application (version {LATEST_VERSION})."
+        )
+    return version
+
+
 def apply_migrations(connection: sqlite3.Connection) -> None:
     """Apply pending migrations in one transaction."""
 
@@ -68,17 +82,8 @@ def apply_migrations(connection: sqlite3.Connection) -> None:
     connection.execute("BEGIN IMMEDIATE")
 
     try:
-        # Read the current database version.
-        version = connection.execute(
-            "PRAGMA user_version"
-        ).fetchone()[0]
-
-        # Avoid modifying a database from a newer application.
-        if version > LATEST_VERSION:
-            raise RuntimeError(
-                f"Database version {version} is newer than "
-                f"this application (version {LATEST_VERSION})."
-            )
+        # Recheck the version while holding the migration write lock.
+        version = validate_database_version(connection)
 
         # Apply only migrations that have not run before.
         if version < 1:

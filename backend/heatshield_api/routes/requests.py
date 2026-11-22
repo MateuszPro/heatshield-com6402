@@ -1,15 +1,22 @@
+# This file validates, creates, updates and searches support requests.
+# It enforces staff permissions and active-booking restrictions.
+# Request edits and their privacy-safe audit events share one transaction.
+
 import re
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 
+from ..auth import require_permission
 from ..db import get_db
+from ..services.audit_service import PRIVATE_REQUEST_FIELDS
+from ..services.request_audit_service import record_request_changes
 
 requests_bp = Blueprint("requests", __name__)
 
 CATEGORIES = ("cooling_space", "welfare_visit", "practical_assistance")
 PRIORITIES = ("low", "medium", "high", "urgent")
-# Provisional status list, pending team agreement (see docs/api.md).
+# Support request lifecycle values used by the booking eligibility rules.
 STATUSES = ("open", "in_progress", "resolved", "cancelled")
 REQUIRED_FIELDS = ("resident_name", "phone_number", "town_city", "area", "category")
 CREATE_FIELDS = REQUIRED_FIELDS + ("priority",)
@@ -115,6 +122,7 @@ def find_request(db, request_id):
 
 
 @requests_bp.post("/api/requests")
+@require_permission("requests:write")
 def create_request():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -153,6 +161,7 @@ def create_request():
 
 
 @requests_bp.patch("/api/requests/<request_id>")
+@require_permission("requests:write")
 def update_request(request_id):
     db = get_db()
     row = find_request(db, request_id)
@@ -180,7 +189,33 @@ def update_request(request_id):
             changes = {
                 field: value for field, value in clean.items() if row[field] != value
             }
+            incompatible_change = (
+                ("category" in changes and changes["category"] != "cooling_space")
+                or changes.get("status") in ("resolved", "cancelled")
+            )
+            if incompatible_change:
+                # Check while holding the same write lock as booking creation.
+                active_booking = db.execute(
+                    "SELECT 1 FROM bookings WHERE request_id = ? AND status = 'active'",
+                    (row["id"],),
+                ).fetchone()
+                if active_booking:
+                    return error_response(
+                        "Cancel the active booking before changing its request "
+                        "category or closing the request.",
+                        status=409,
+                        code="active_booking_conflict",
+                    )
             if changes:
+                # Retain the locked row and project only approved audit values.
+                # Private values and the server timestamp never reach the audit writer.
+                previous_row = row
+                audit_before = {
+                    field: previous_row[field]
+                    for field in ("status", "category", "priority") if field in changes
+                }
+                audit_after = {field: changes[field] for field in audit_before}
+                private_fields = sorted(PRIVATE_REQUEST_FIELDS.intersection(changes))
                 changes["updated_at"] = newer_than(row["updated_at"])
                 # Column names come from the fixed field lists above, never from the client.
                 assignments = ", ".join(f"{column} = ?" for column in changes)
@@ -189,6 +224,13 @@ def update_request(request_id):
                     (*changes.values(), row["id"]),
                 )
                 row = find_request(db, request_id)
+                record_request_changes(
+                    db,
+                    previous_row["id"],
+                    before=audit_before,
+                    after=audit_after,
+                    changed_private_fields=private_fields,
+                )
 
             return jsonify(dict(row))
     except Exception:
@@ -198,6 +240,7 @@ def update_request(request_id):
 
 
 @requests_bp.get("/api/requests")
+@require_permission("requests:read")
 def list_requests():
     problems = {}
     conditions = []

@@ -416,6 +416,31 @@ def test_migration_refuses_newer_database_version(db_path):
         assert connection.in_transaction is False
 
 
+def test_startup_rejects_future_version_without_creating_application_tables(db_path):
+    """Reject a newer database before startup changes its schema or records."""
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.executescript(
+            "CREATE TABLE future_records (id INTEGER PRIMARY KEY, value TEXT);"
+            "INSERT INTO future_records VALUES (1, 'fictional sentinel');"
+            "CREATE INDEX future_value ON future_records(value);"
+            "PRAGMA user_version = 999;"
+        )
+        before_schema = connection.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
+        ).fetchall()
+        before_records = connection.execute("SELECT * FROM future_records").fetchall()
+
+    with pytest.raises(RuntimeError, match="newer than"):
+        create_app({"TESTING": True, "DATABASE": str(db_path)})
+
+    with closing(sqlite3.connect(db_path)) as connection:
+        assert connection.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
+        ).fetchall() == before_schema
+        assert connection.execute("SELECT * FROM future_records").fetchall() == before_records
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 999
+
+
 def test_migration_refuses_an_existing_transaction(db_path):
     """Prevent a migration from interfering with other transactions."""
 

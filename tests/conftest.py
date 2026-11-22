@@ -1,6 +1,6 @@
 # This file provides shared fixtures for automated tests.
 # Each test uses a temporary SQLite database.
-# Booking tests can use a fictional authenticated staff member.
+# Behaviour tests can use a fictional authenticated staff member.
 # Security tests can still use the normal unauthenticated client.
 
 from datetime import datetime, timedelta, timezone
@@ -88,7 +88,7 @@ def auth_headers(app):
 
     now = datetime.now(timezone.utc)
 
-    # Create a short-lived token with booking permissions.
+    # Create a short-lived token with request and booking permissions.
     token = jwt.encode(
         {
             "sub": "test-staff-1",
@@ -99,6 +99,8 @@ def auth_headers(app):
             "permissions": [
                 "bookings:read",
                 "bookings:write",
+                "requests:read",
+                "requests:write",
             ],
         },
         app.config["API_JWT_SECRET"],

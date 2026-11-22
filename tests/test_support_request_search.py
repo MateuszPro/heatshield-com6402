@@ -3,6 +3,11 @@ import pytest
 URL = "/api/requests"
 
 
+@pytest.fixture(autouse=True)
+def authenticated_request_operations(authorised_client):
+    """Use authorised staff for request behaviour tests."""
+
+
 def assert_invalid_request(response, field=None):
     assert response.status_code == 400
     error = response.get_json()["error"]

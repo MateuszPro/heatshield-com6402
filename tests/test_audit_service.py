@@ -49,6 +49,15 @@ CLOSED = {
 }
 
 
+REASSIGNMENT_REQUIRED = {
+    "action": "booking.reassignment_required",
+    "entity_type": "booking",
+    "entity_id": 1,
+    "before": {"centre_id": 2, "needs_reassignment": False},
+    "after": {"centre_id": 2, "needs_reassignment": True},
+}
+
+
 @pytest.fixture
 def as_staff(app, auth_headers):
     """Run a function through the real JWT permission decorator."""
@@ -126,6 +135,7 @@ def viewer_headers(app):
     [
         pytest.param(CREATED, id="booking-created"),
         pytest.param(CANCELLED, id="booking-cancelled"),
+        pytest.param(REASSIGNMENT_REQUIRED, id="booking-reassignment-required"),
         pytest.param(
             {
                 "action": "booking.reassigned",
@@ -224,6 +234,35 @@ def test_staff_id_comes_from_jwt_not_request_json(as_staff, db_path):
     )
 
     assert audit_rows(db_path)[0]["staff_user_id"] == "test-staff-1"
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ({"centre_id": 2, "needs_reassignment": False},
+         {"centre_id": 3, "needs_reassignment": True}),
+        ({"needs_reassignment": False}, {"needs_reassignment": True}),
+        ({"needs_reassignment": False}, {"centre_id": 2, "needs_reassignment": True}),
+        ({"centre_id": 2, "needs_reassignment": False}, {"needs_reassignment": True}),
+        ({"centre_id": 2}, {"centre_id": 2, "needs_reassignment": True}),
+        ({"centre_id": 2, "needs_reassignment": False}, {"centre_id": 2}),
+        ({"centre_id": 2, "needs_reassignment": True},
+         {"centre_id": 2, "needs_reassignment": False}),
+        ({"centre_id": 2, "needs_reassignment": True},
+         {"centre_id": 2, "needs_reassignment": True}),
+        ({"centre_id": 2, "needs_reassignment": 0},
+         {"centre_id": 2, "needs_reassignment": True}),
+        ({"centre_id": 2, "needs_reassignment": False},
+         {"centre_id": 2, "needs_reassignment": 1}),
+    ],
+)
+def test_reassignment_required_event_needs_a_real_flag_change(
+    as_staff, db_path, before, after
+):
+    """Only audit a false-to-true flag change at the same centre."""
+    with pytest.raises(ValueError):
+        save_event(as_staff, **{**REASSIGNMENT_REQUIRED, "before": before, "after": after})
+    assert audit_rows(db_path) == []
 
 
 @pytest.mark.parametrize(

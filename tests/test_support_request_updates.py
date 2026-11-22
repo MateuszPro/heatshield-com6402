@@ -9,6 +9,11 @@ from backend.heatshield_api.routes import requests as request_routes
 STATUSES = ["open", "in_progress", "resolved", "cancelled"]
 
 
+@pytest.fixture(autouse=True)
+def authenticated_request_operations(authorised_client):
+    """Use authorised staff for request behaviour tests."""
+
+
 def url(request_id):
     return f"/api/requests/{request_id}"
 
@@ -112,12 +117,22 @@ def test_update_is_saved_in_sqlite(client, make_request, saved_requests):
     assert row["area"] == "Harwood"
 
 
-def test_update_persists_for_a_new_app_instance(client, db_path, make_request):
+def test_update_persists_for_a_new_app_instance(
+    app, client, db_path, make_request, auth_headers
+):
     created = make_request()
     client.patch(url(created["id"]), json={"status": "resolved"})
 
-    restarted = create_app({"TESTING": True, "DATABASE": str(db_path)})
-    results = restarted.test_client().get("/api/requests").get_json()["results"]
+    restarted = create_app({
+        "TESTING": True,
+        "DATABASE": str(db_path),
+        "API_JWT_SECRET": app.config["API_JWT_SECRET"],
+        "API_JWT_ISSUER": app.config["API_JWT_ISSUER"],
+        "API_JWT_AUDIENCE": app.config["API_JWT_AUDIENCE"],
+    })
+    response = restarted.test_client().get("/api/requests", headers=auth_headers)
+    assert response.status_code == 200
+    results = response.get_json()["results"]
 
     assert results[0]["status"] == "resolved"
 
@@ -168,7 +183,7 @@ def test_each_genuine_update_gets_a_strictly_newer_updated_at(
 
 
 def test_concurrent_updates_use_the_latest_record_and_timestamp(
-    app, make_request, fixed_clock, monkeypatch, saved_requests
+    app, make_request, fixed_clock, monkeypatch, saved_requests, auth_headers
 ):
     created = make_request()
     fixed_clock["now"] = "2026-11-20T10:00:00.001Z"
@@ -192,7 +207,9 @@ def test_concurrent_updates_use_the_latest_record_and_timestamp(
 
     def update(payload):
         with app.test_client() as update_client:
-            response = update_client.patch(url(created["id"]), json=payload)
+            response = update_client.patch(
+                url(created["id"]), json=payload, headers=auth_headers
+            )
             return response.status_code, response.get_json()
 
     with ThreadPoolExecutor(max_workers=2) as executor:

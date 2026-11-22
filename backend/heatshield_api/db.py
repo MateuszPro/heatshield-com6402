@@ -12,7 +12,7 @@ from pathlib import Path
 
 from flask import current_app, g
 
-from .migrations import apply_migrations
+from .migrations import apply_migrations, validate_database_version
 
 
 # Define the existing application tables and database rules.
@@ -125,6 +125,10 @@ def init_db(app):
 
     # Open a connection and close it automatically afterwards.
     with closing(sqlite3.connect(database_path)) as connection:
+
+        # Check before executescript: it can commit an existing transaction.
+        # A newer database must be rejected before any base tables are created.
+        validate_database_version(connection)
 
         # Create missing application tables.
         # Existing tables and their records are preserved.

@@ -1,14 +1,17 @@
 
 # This file provides the cooling centre API.
 # It allows authorised staff to view cooling centres.
+# It validates staff closure requests before calling the centre service.
 # Centre information is retrieved from SQLite.
 # Available places are calculated using active bookings.
 # Closed centres always show zero available places.
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 
 from ..auth import require_permission
-from ..db import get_db
+from ..services.booking_service import BookingError
+from ..services.centre_service import CentreService
+from .validation import is_valid_id
 
 
 centres_bp = Blueprint("centres", __name__)
@@ -19,35 +22,29 @@ centres_bp = Blueprint("centres", __name__)
 def list_centres():
     """Return cooling centres with their current availability."""
 
-    rows = get_db().execute(
-        """
-        SELECT
-            c.id,
-            c.name,
-            c.capacity,
-            c.is_open,
-            CASE
-                WHEN c.is_open = 0 THEN 0
-                ELSE MAX(0, c.capacity - COUNT(b.id))
-            END AS available_places
-        FROM cooling_centres AS c
-        LEFT JOIN bookings AS b
-            ON b.centre_id = c.id
-            AND b.status = 'active'
-        GROUP BY c.id, c.name, c.capacity, c.is_open
-        ORDER BY c.id
-        """
-    ).fetchall()
+    return jsonify(CentreService().list_centres()), 200
 
-    centres = [
-        {
-            "id": row["id"],
-            "name": row["name"],
-            "capacity": row["capacity"],
-            "is_open": bool(row["is_open"]),
-            "available_places": row["available_places"],
-        }
-        for row in rows
-    ]
 
-    return jsonify(centres), 200
+@centres_bp.post("/api/centres/<int:centre_id>/close")
+@require_permission("bookings:write")
+def close_centre(centre_id):
+    """Close one centre after validating its ID and optional empty JSON body."""
+    # Distinguish an absent body from malformed or non-object supplied JSON.
+    if not is_valid_id(centre_id) or (
+        request.get_data() and request.get_json(silent=True) != {}
+    ):
+        return jsonify({
+            "error": {
+                "code": "invalid_request",
+                "message": "A closure accepts only an empty JSON object or no body.",
+            }
+        }), 400
+
+    try:
+        centre = CentreService().close_centre(centre_id)
+    except BookingError as error:
+        return jsonify({
+            "error": {"code": error.code, "message": str(error)}
+        }), error.http_status
+
+    return jsonify(centre), 200
