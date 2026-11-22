@@ -6,7 +6,7 @@ HeatShield is a group project for the COM6402 Agile Programming module at the Un
 
 The project helps staff coordinate support during heatwaves. It covers support requests, cooling-space bookings and planned AI-assisted suggestions that require human review and approval.
 
-The current implementation provides request and booking APIs, staff login, group-based API permissions and a Django page showing cooling-centre availability. Jude's support-request creation, update and search API supplies the requests used by bookings. C02 adds shared audit logging, audited request updates, centre closure and manual booking reassignment. AI approval, duplicate detection and reports remain later work. The Django forms/screens for these backend operations remain separate.
+The current implementation provides request and booking Flask APIs, staff login, group-based API permissions and Django pages for support-request listing, search, details, status updates and cooling-centre availability. The backend also provides audited request updates, centre closure and manual booking reassignment. The Django booking, centre-closure and reassignment forms remain separate frontend work. AI approval, duplicate detection and reporting are not yet integrated.
 
 ## Team Members
 
@@ -54,6 +54,7 @@ For a new setup, copy `.env.example` to `.env`. Keep an existing `.env` rather t
 | `DJANGO_DEBUG` | Local development setting; the example uses `true`. |
 | `DJANGO_ALLOWED_HOSTS` | Comma-separated Django host names; the local example uses `127.0.0.1,localhost`. |
 | `HEATSHIELD_FLASK_API_URL` | Optional Flask base URL, without `/api`; defaults to `http://127.0.0.1:5000`. Remote destinations require HTTPS. |
+| `DJANGO_DATABASE_PATH` | Optional separate Django user/session database, such as `instance/heatshield-django-demo.sqlite3`. |
 
 Both applications load the repository-root `.env`. If they run in separate environments, set the **same** `HEATSHIELD_API_JWT_SECRET` in both. Keep it separate from `DJANGO_SECRET_KEY` and do not send it to the browser. Never commit or share the real `.env`, include it in review archives, or copy its contents into documentation. `.env.example` contains placeholders and non-secret local defaults only.
 
@@ -61,7 +62,7 @@ The Flask URL must be an absolute HTTP or HTTPS URL with a valid hostname and po
 
 ### 3. Django database and administrator
 
-Django keeps users, groups and sessions in `frontend/db.sqlite3`. Initialise it and create a local administrator:
+Django keeps users, groups and sessions in `frontend/db.sqlite3` by default, or in the configured `DJANGO_DATABASE_PATH`. Initialise the selected database and create a local administrator:
 
 ```powershell
 python frontend/manage.py migrate
@@ -85,7 +86,7 @@ Once Django is running, sign in at `http://127.0.0.1:8000/admin/` with the admin
 
 The mapping uses these exact group names, not Django's model-permission checkboxes. These groups do not themselves grant permission to administer Django users. A **superuser also needs the relevant request or booking group**; superuser status does not bypass API permissions. Booking membership alone does not grant request access, and request membership alone does not grant centre or booking access. Active staff with none of these groups can log in, but token generation is refused with HTTP 403.
 
-No public registration or separate user-management system is required. Request permissions protect the existing Flask endpoints; no new Django request interface is provided by this change.
+No public registration or separate user-management system is required. The request interface uses the same staff groups and Flask verifies each request permission.
 
 ### 5. Fictional cooling centres
 
@@ -119,9 +120,18 @@ python frontend/manage.py runserver 8000
 | `http://127.0.0.1:8000/login/` | Staff login. |
 | `http://127.0.0.1:8000/admin/` | Administrator account and group setup. |
 | `http://127.0.0.1:8000/` | Staff home page. |
+| `http://127.0.0.1:8000/requests/` | Staff support-request list, search and filters. |
+| `http://127.0.0.1:8000/requests/<id>/` | Request details and status update for authorised editors. |
 | `http://127.0.0.1:8000/centres/` | Staff cooling-centre availability, retrieved from Flask on the server. |
 
 Log in with an active staff account in a booking group to view centres. Logout uses the existing CSRF-protected POST form. Flask protects the request, centre and booking APIs with a Bearer token; opening those API URLs directly in a browser without a token returns HTTP 401. Request listing, search and filtering require `requests:read`; creating or updating a request requires `requests:write`. A valid token without the endpoint's permission returns HTTP 403. The health check remains public.
+
+Request viewers can search locations and view details; request editors can
+also update statuses. Search fields accept known town/city or area values,
+not resident names or phone numbers. Flask performs the filtering. The
+interface uses responsive cards on small screens and a table on larger screens.
+Bootstrap is loaded from jsDelivr and needs an internet connection.
+Use fictional local records only. Authenticated Flask request updates now create staff-attributed audit events. See the [frontend integration notes](docs/frontend.md).
 
 ## Request and booking workflow
 
@@ -137,14 +147,14 @@ Retrieve affected bookings with `GET /api/bookings?centre_id={id}&needs_reassign
 
 Booking creation/cancellation, request updates, closure and reassignment save their audit events in the same transaction as the business change. Audit failure rolls back the complete operation. Events use verified staff identity; private request edits record only changed field names, never resident details or tokens. No-op and rejected operations create no success events; request creation has no audit event.
 
-The approved backend baseline is implemented. Francis's separate detailed change request has not been supplied and still needs reconciliation when available. Automatic reassignment, centre reopening, Jude's Django screens and Andre's AI workflows are outside this implementation.
+This backend behaviour follows the currently agreed rules; the tutor's separate detailed centre-closure change request still needs to be checked when available. Automatic reassignment and centre reopening are outside this feature. The Django closure and reassignment controls are separate interface work.
 
 ## Testing
 
 Use the project virtual environment and installed pinned dependencies. The project has **two separate test suites**; pytest alone is not the complete suite.
 
-- **`tests/`:** pytest exercises Flask APIs, SQLite constraints/migrations, validation, permissions, audit privacy and rollback, cancellation, closure, manual reassignment and concurrent operations on separate connections. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
-- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. The integration tests **mock Flask responses**; they are not browser tests or live HTTP tests between running servers.
+- **`tests/`:** pytest exercises Flask APIs, SQLite constraints and migrations, validation, permissions, audit privacy and rollback, request/booking consistency, cancellation, closure, manual reassignment and concurrency. Flask fixtures use temporary SQLite databases and fictional data. Token tests also check a Django-issued token against Flask using fictional user/group objects.
+- **`config.tests` and `config.tests_integration`:** Django's test runner exercises real Django test users, groups, sessions, login and templates with an isolated test database. Request-interface integration tests exercise Flask routes with an in-process test client, while other transport tests use mocked responses. They are not browser tests or live HTTP tests between deployed servers.
 
 Configure local environment variables first so Django settings can load. Tests use test-only API secrets where authentication is exercised. Running these suites does not require a live Flask server or seeding the development database.
 

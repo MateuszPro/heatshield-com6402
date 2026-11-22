@@ -67,6 +67,24 @@ def decode_token(token, secret=TEST_SECRET):
     )
 
 
+@pytest.mark.parametrize(
+    "groups, expected",
+    [
+        (("HeatShield Request Viewers",), ["requests:read"]),
+        (("HeatShield Request Editors",), ["requests:read", "requests:write"]),
+        (("HeatShield Request Viewers", "HeatShield Booking Editors"), ["requests:read"]),
+    ],
+)
+def test_request_token_is_scoped_to_request_permissions(groups, expected):
+    claims = decode_token(api_tokens.issue_request_token(FakeUser(groups=groups)))
+    assert claims["permissions"] == expected
+
+
+def test_booking_only_staff_cannot_issue_request_token():
+    with pytest.raises(PermissionDenied):
+        api_tokens.issue_request_token(FakeUser())
+
+
 @pytest.fixture(params=["issue_booking_token", "issue_api_token"])
 def issue_token(request):
     """Run shared authentication guarantees against both public issuers."""

@@ -26,7 +26,7 @@ class _NoRedirects(HTTPRedirectHandler):
         return None
 
 
-def _centres_endpoint(base_url):
+def _api_endpoint(base_url, path):
     """Validate the base URL and identify direct loopback HTTP requests."""
     if (
         not isinstance(base_url, str)
@@ -70,7 +70,11 @@ def _centres_endpoint(base_url):
     if parts.scheme == "http" and not loopback:
         raise ValueError("HTTPS is required for remote API servers.")
 
-    return base_url.rstrip("/") + "/api/centres", parts.scheme == "http" and loopback
+    return base_url.rstrip("/") + path, parts.scheme == "http" and loopback
+
+
+def _centres_endpoint(base_url):
+    return _api_endpoint(base_url, "/api/centres")
 
 
 def get_cooling_centres(user):

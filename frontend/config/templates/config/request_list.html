@@ -1,0 +1,173 @@
+{% extends "config/base.html" %}
+
+{% block title %}Support requests · HeatShield{% endblock %}
+
+{% block content %}
+  <div class="workspace-heading d-flex flex-column flex-md-row justify-content-between align-items-md-end gap-3 mb-4">
+    <div>
+      <h1 class="h2 mb-1">Support requests</h1>
+      <p class="text-secondary mb-0">Review requests and find the right follow-up.</p>
+    </div>
+    {% if not errors %}
+      <span class="results-count align-self-start align-self-md-auto">
+        {{ requests|length }} result{{ requests|length|pluralize }}{% if has_filters %} found{% endif %}
+      </span>
+    {% endif %}
+  </div>
+
+  {% for error in errors %}
+    <div class="alert alert-danger" role="alert">{{ error }}</div>
+  {% endfor %}
+  {% if field_errors %}
+    <div class="alert alert-danger" role="alert">
+      <ul class="mb-0">
+        {% for field, message in field_errors.items %}
+          <li><strong>{{ field|title }}:</strong> {{ message }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <section class="card filter-card mb-4" aria-labelledby="filters-heading">
+    <div class="card-body">
+      <h2 class="h5 mb-1" id="filters-heading">Find requests</h2>
+      <p class="text-secondary small mb-3">Combine filters to narrow the results. Apply changes to update the list.</p>
+      <form method="post" action="{% url 'request-list' %}">
+        {% csrf_token %}
+        <div class="row g-3">
+          <div class="col-12 col-md-6 col-xl-4">
+            <label class="form-label" for="search-query">Town/city or area</label>
+            <input class="form-control" id="search-query" name="q" type="search"
+                   value="{{ filters.q|default:'' }}" maxlength="100"
+                   list="known-locations" placeholder="Choose a town, city or area"
+                   aria-describedby="search-help">
+            <datalist id="known-locations">
+              {% for location in locations %}
+                <option value="{{ location }}"></option>
+              {% endfor %}
+            </datalist>
+            <div class="form-text" id="search-help">Choose a listed location. Names and phone numbers are not searchable.</div>
+          </div>
+          <div class="col-12 col-sm-6 col-xl-2">
+            <label class="form-label" for="category-filter">Category</label>
+            <select class="form-select" id="category-filter" name="category">
+              <option value="">All categories</option>
+              {% for value, label in categories %}
+                <option value="{{ value }}"{% if filters.category == value %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-sm-6 col-xl-2">
+            <label class="form-label" for="status-filter">Status</label>
+            <select class="form-select" id="status-filter" name="status">
+              <option value="">All statuses</option>
+              {% for value, label in statuses %}
+                <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-sm-6 col-xl-2">
+            <label class="form-label" for="priority-filter">Priority</label>
+            <select class="form-select" id="priority-filter" name="priority">
+              <option value="">All priorities</option>
+              {% for value, label in priorities %}
+                <option value="{{ value }}"{% if filters.priority == value %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-sm-6 col-xl-2">
+            <label class="form-label" for="area-filter">Area</label>
+            <select class="form-select" id="area-filter" name="area">
+              <option value="">All areas</option>
+              {% for area in areas %}
+                <option value="{{ area }}"{% if filters.area == area %} selected{% endif %}>{{ area }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 d-flex flex-wrap gap-2">
+            <button class="btn btn-primary" type="submit">Apply filters</button>
+            <a class="btn btn-outline-secondary" href="{% url 'request-list' %}">Clear filters</a>
+          </div>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  {% if requests %}
+    <div class="card request-card d-none d-lg-block">
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <caption class="visually-hidden">Support requests and their current status</caption>
+          <thead>
+            <tr>
+              <th scope="col">Resident</th>
+              <th scope="col">Category</th>
+              <th scope="col">Status</th>
+              <th scope="col">Priority</th>
+              <th scope="col">Area</th>
+              <th scope="col"><span class="visually-hidden">Details</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in requests %}
+              <tr>
+                <th scope="row">
+                  <span class="d-block fw-semibold">{{ item.resident_name }}</span>
+                  <span class="small text-secondary">{{ item.town_city }}</span>
+                </th>
+                <td>{{ item.category_label }}</td>
+                <td>
+                  {% include "config/request_badges.html" with item=item badge_type="status" only %}
+                </td>
+                <td>
+                  {% include "config/request_badges.html" with item=item badge_type="priority" only %}
+                </td>
+                <td>{{ item.area }}</td>
+                <td class="text-end">
+                  <a class="btn btn-sm btn-outline-primary"
+                     href="{% url 'request-detail' item.id %}"
+                     aria-label="View support request {{ item.id }}">View</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="request-mobile-list d-lg-none" aria-label="Support requests">
+      {% for item in requests %}
+        <article class="card request-card request-mobile-card">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+              <div>
+                <h2 class="h6 mb-1">{{ item.resident_name }}</h2>
+                <p class="text-secondary small mb-0">{{ item.town_city }}</p>
+              </div>
+              <span class="small text-secondary">#{{ item.id }}</span>
+            </div>
+            <dl class="request-mobile-details mb-3">
+              <div><dt>Category</dt><dd>{{ item.category_label }}</dd></div>
+              <div><dt>Status</dt><dd>{% include "config/request_badges.html" with item=item badge_type="status" only %}</dd></div>
+              <div><dt>Priority</dt><dd>{% include "config/request_badges.html" with item=item badge_type="priority" only %}</dd></div>
+              <div><dt>Area</dt><dd>{{ item.area }}</dd></div>
+            </dl>
+            <a class="btn btn-outline-primary" href="{% url 'request-detail' item.id %}"
+               aria-label="View support request {{ item.id }}">View request</a>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% elif not errors %}
+    <div class="empty-state text-center p-4 p-md-5">
+      <div class="empty-mark mb-3" aria-hidden="true">H</div>
+      {% if has_filters %}
+        <h2 class="h5">No support requests match these filters</h2>
+        <p class="text-secondary mb-3">Try changing or clearing your search and filters.</p>
+        <a class="btn btn-outline-primary" href="{% url 'request-list' %}">Show all requests</a>
+      {% else %}
+        <h2 class="h5">No support requests have been created yet</h2>
+        <p class="text-secondary mb-0">New requests will appear here when the Flask API receives them.</p>
+      {% endif %}
+    </div>
+  {% endif %}
+{% endblock %}

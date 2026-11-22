@@ -8,14 +8,20 @@
 import json
 import os
 import ssl
+import sys
+import tempfile
 from contextlib import contextmanager
 from email.message import Message
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 from urllib.response import addinfourl
 
 import jwt
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -24,6 +30,8 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from .flask_client import FlaskAPIError, get_cooling_centres
+from .api_tokens import issue_request_token
+from .api import APIError, APIUnavailable, request_json
 
 
 @contextmanager
@@ -48,6 +56,149 @@ def synthetic_transport(status=200, location=None):
               side_effect=do_open),
     ):
         yield calls
+
+
+@override_settings(
+    HEATSHIELD_API_JWT_SECRET="test-only-integration-secret-123456789",
+    HEATSHIELD_FLASK_API_URL="http://127.0.0.1:5000",
+)
+class RequestInterfaceIntegrationTests(TestCase):
+    """Exercise Django users and request permissions against real Flask routes."""
+
+    @classmethod
+    def setUpTestData(cls):
+        user_model = get_user_model()
+        viewers = Group.objects.create(name="HeatShield Request Viewers")
+        editors = Group.objects.create(name="HeatShield Request Editors")
+        booking = Group.objects.create(name="HeatShield Booking Editors")
+        cls.viewer = user_model.objects.create_user(username="request_viewer", is_staff=True)
+        cls.viewer.groups.add(viewers)
+        cls.editor = user_model.objects.create_user(username="request_editor", is_staff=True)
+        cls.editor.groups.add(editors)
+        cls.booking_staff = user_model.objects.create_user(username="booking_staff", is_staff=True)
+        cls.booking_staff.groups.add(booking)
+
+    def setUp(self):
+        from backend.heatshield_api import create_app
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.flask = create_app({
+            "TESTING": True,
+            "DATABASE": str(Path(self.directory.name) / "requests.sqlite3"),
+            "API_JWT_SECRET": settings.HEATSHIELD_API_JWT_SECRET,
+        })
+        self.requests = []
+        token = issue_request_token(self.editor)
+        response = self.flask.test_client().post(
+            "/api/requests",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "resident_name": "Casey Example",
+                "phone_number": "07700 900123",
+                "town_city": "Bolton",
+                "area": "Town Centre",
+                "category": "welfare_visit",
+                "priority": "high",
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        self.record = response.get_json()
+
+    def flask_transport(self, outgoing, timeout):
+        self.requests.append(outgoing)
+        parts = urlsplit(outgoing.full_url)
+        path = parts.path + ("?" + parts.query if parts.query else "")
+        response = self.flask.test_client().open(
+            path,
+            method=outgoing.method,
+            headers=dict(outgoing.header_items()),
+            data=outgoing.data,
+        )
+        if response.status_code >= 400:
+            raise HTTPError(
+                outgoing.full_url, response.status_code, "Flask error",
+                response.headers, BytesIO(response.data),
+            )
+        return BytesIO(response.data)
+
+    def test_anonymous_and_unauthorised_staff_cannot_view_requests(self):
+        response = self.client.get("/requests/")
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/login/"))
+        self.client.force_login(self.booking_staff)
+        response = self.client.get("/requests/")
+        self.assertEqual(response.status_code, 403)
+        response = self.client.post("/requests/", {"category": "invalid"})
+        self.assertEqual(response.status_code, 403)
+
+    def test_viewer_searches_but_flask_rejects_status_update(self):
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post("/requests/", {"q": "Bolton", "priority": "high"})
+            self.assertContains(response, "Casey Example")
+            self.assertTrue(any("q=Bolton" in req.full_url for req in self.requests))
+            detail = self.client.get(f"/requests/{self.record['id']}/")
+            self.assertContains(detail, "read-only access")
+            self.assertNotContains(detail, "Save status")
+            rejected = self.client.post(
+                f"/requests/{self.record['id']}/", {"status": "resolved"}
+            )
+        self.assertEqual(rejected.status_code, 403)
+        self.assertTrue(any(req.method == "PATCH" for req in self.requests))
+        token = issue_request_token(self.editor)
+        current = self.flask.test_client().get(
+            "/api/requests", headers={"Authorization": f"Bearer {token}"}
+        ).get_json()["results"][0]
+        self.assertEqual(current["status"], "open")
+
+    def test_viewer_searches_known_location_with_name_and_digits(self):
+        token = issue_request_token(self.editor)
+        updated = self.flask.test_client().patch(
+            f"/api/requests/{self.record['id']}",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"resident_name": "John Bolton", "area": "Ward 2"},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            for query, canonical in (("bOlToN", "Bolton"), ("wArD 2", "Ward 2")):
+                with self.subTest(query=query):
+                    self.requests.clear()
+                    response = self.client.post("/requests/", {"q": query})
+                    self.assertContains(response, "John Bolton")
+                    self.assertEqual(
+                        parse_qs(urlsplit(self.requests[-1].full_url).query),
+                        {"q": [canonical]},
+                    )
+
+    def test_editor_updates_status_through_authenticated_flask(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post(
+                f"/requests/{self.record['id']}/", {"status": "in_progress"}
+            )
+        self.assertEqual(response.status_code, 302)
+        sent = next(req for req in self.requests if req.method == "PATCH")
+        claims = jwt.decode(
+            sent.get_header("Authorization").removeprefix("Bearer "),
+            settings.HEATSHIELD_API_JWT_SECRET,
+            algorithms=["HS256"], issuer="heatshield-django", audience="heatshield-flask",
+        )
+        self.assertEqual(claims["sub"], str(self.editor.pk))
+        self.assertEqual(claims["permissions"], ["requests:read", "requests:write"])
+        current = self.flask.test_client().get(
+            "/api/requests", headers={"Authorization": sent.get_header("Authorization")}
+        ).get_json()["results"][0]
+        self.assertEqual(current["status"], "in_progress")
+
+    def test_flask_authentication_failure_is_reported(self):
+        self.flask.config["API_JWT_SECRET"] = "different-test-secret-at-least-32-bytes"
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.get("/requests/")
+        self.assertEqual(response.status_code, 401)
+        self.assertContains(response, "Invalid or expired", status_code=401)
 
 
 @override_settings(
@@ -535,3 +686,42 @@ class FlaskTransportPolicyTests(SimpleTestCase):
         transport.assert_not_called()
         self.assertNotIn("private configuration detail", str(failure.exception))
         self.assertNotIn(self.token, str(failure.exception))
+
+
+class RequestTransportPolicyTests(SimpleTestCase):
+    def setUp(self):
+        self.user = object()
+        token_patch = patch("config.api.issue_request_token", return_value="fictional-token")
+        self.issue_token = token_patch.start()
+        self.addCleanup(token_patch.stop)
+
+    @override_settings(HEATSHIELD_FLASK_API_URL="http://remote.example")
+    def test_unsafe_destination_is_rejected_before_token_is_issued(self):
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            with self.assertRaises(APIUnavailable):
+                request_json(self.user, "/api/requests")
+        self.issue_token.assert_not_called()
+        transport.assert_not_called()
+
+    @override_settings(HEATSHIELD_FLASK_API_URL="https://api.example")
+    def test_redirect_is_not_followed(self):
+        with (
+            patch("urllib.request.getproxies", return_value={}),
+            synthetic_transport(302, "https://other.example/elsewhere") as calls,
+        ):
+            with self.assertRaises(APIError):
+                request_json(self.user, "/api/requests")
+        self.assertEqual(len(calls), 1)
+
+    @override_settings(HEATSHIELD_FLASK_API_URL="http://127.0.0.1:5000")
+    def test_loopback_bypasses_environment_proxy(self):
+        with (
+            patch.dict(os.environ, {"http_proxy": "http://proxy.example:8080",
+                                    "no_proxy": ""}),
+            patch("urllib.request.proxy_bypass", return_value=False),
+            synthetic_transport() as calls,
+        ):
+            self.assertEqual(request_json(self.user, "/api/requests"), [])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0].host, "127.0.0.1:5000")
+        self.assertEqual(calls[0][0].selector, "/api/requests")

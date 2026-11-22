@@ -58,6 +58,7 @@ ALLOWED_HOSTS = [
 # Application definition
 
 INSTALLED_APPS = [
+    'config',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -99,10 +100,16 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
+DJANGO_DATABASE_PATH = Path(
+    os.getenv("DJANGO_DATABASE_PATH", BASE_DIR / "db.sqlite3")
+)
+if not DJANGO_DATABASE_PATH.is_absolute():
+    DJANGO_DATABASE_PATH = BASE_DIR.parent / DJANGO_DATABASE_PATH
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': DJANGO_DATABASE_PATH,
     }
 }
 
@@ -147,6 +154,8 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+
+HEATSHIELD_API_TIMEOUT = 5
 
 
 # Email
