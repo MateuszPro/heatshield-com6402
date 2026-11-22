@@ -85,7 +85,7 @@ def cooling_centres(request):
             request,
             "centres.html",
             {"centres": [], "error": "The cooling centre API is unavailable.",
-             "booking_error": booking_error},
+             "booking_error": booking_error, "can_view_requests": can_view_requests},
             status=503,
         )
 
@@ -105,7 +105,8 @@ def cooling_centres(request):
             return render(
                 request, "centres.html",
                 {"centres": centres, "booking_error": booking_error,
-                 "load_error": "Eligible requests could not be loaded."},
+                 "load_error": "Eligible requests could not be loaded.",
+                 "can_view_requests": can_view_requests},
                 status=_status_for_api_error(error),
             )
     form = BookingForm(

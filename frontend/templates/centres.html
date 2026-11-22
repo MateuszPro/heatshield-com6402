@@ -8,7 +8,9 @@
         <h1 class="h2 mb-1">Cooling centres</h1>
         <p class="text-secondary mb-0">Review availability and allocate cooling spaces.</p>
     </div>
-    <a class="btn btn-outline-primary align-self-start" href="{% url 'request-list' %}">Support requests</a>
+    {% if can_view_requests %}
+        <a class="btn btn-outline-primary align-self-start" href="{% url 'request-list' %}">Support requests</a>
+    {% endif %}
 </div>
 
 {% if booking_error %}

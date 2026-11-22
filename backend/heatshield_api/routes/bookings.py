@@ -6,15 +6,10 @@ from flask import Blueprint, jsonify, request
 
 from ..auth import require_permission
 from ..services.booking_service import BookingError, BookingService
+from .validation import MAX_RECORD_ID as MAX_BOOKING_ID, is_valid_id
 
 
 bookings_bp = Blueprint("bookings", __name__)
-MAX_BOOKING_ID = 9223372036854775807
-
-
-def is_valid_id(value):
-    """Check that an ID is an integer in the supported range."""
-    return type(value) is int and 1 <= value <= MAX_BOOKING_ID
 
 
 def parse_query_id(value):
@@ -184,6 +179,33 @@ def update_booking(booking_id):
                 "code": error.code,
                 "message": str(error),
             }
+        }), error.http_status
+
+    return jsonify(booking), 200
+
+
+@bookings_bp.post("/api/bookings/<int:booking_id>/reassign")
+@require_permission("bookings:write")
+def reassign_booking(booking_id):
+    """Move a flagged booking to the chosen destination centre."""
+    if not is_valid_id(booking_id):
+        return invalid_management_request()
+
+    data = request.get_json(silent=True)
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"new_centre_id"}
+        or not is_valid_id(data["new_centre_id"])
+    ):
+        return invalid_management_request()
+
+    try:
+        booking = BookingService().reassign_booking(
+            booking_id, data["new_centre_id"]
+        )
+    except BookingError as error:
+        return jsonify({
+            "error": {"code": error.code, "message": str(error)}
         }), error.http_status
 
     return jsonify(booking), 200

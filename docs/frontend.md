@@ -52,10 +52,9 @@ Resident information is displayed on both list and detail pages. Keep the
 applications bound to loopback for local development, use fictional data only,
 and do not treat these development settings as production-ready.
 
-Staff-attributed status-change audit logging is also outstanding under US06b.
-Although Flask receives the authenticated staff identity in the token, status
-changes do not yet have a persisted audit trail. The statuses `open`, `in_progress`,
-`resolved` and `cancelled` remain provisional until team agreement.
+Flask records actual status changes with the authenticated staff identity in
+its audit trail. The statuses `open`, `in_progress`, `resolved` and `cancelled`
+remain provisional until team agreement.
 
 Bootstrap 5.3.3 CSS and JavaScript are loaded from jsDelivr with Subresource
 Integrity attributes. Internet access is needed for those assets; the custom

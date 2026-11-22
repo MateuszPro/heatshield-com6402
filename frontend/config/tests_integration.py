@@ -30,7 +30,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from .flask_client import FlaskAPIError, get_cooling_centres
-from .api_tokens import issue_request_token
+from .api_tokens import issue_booking_token, issue_request_token
 from .api import APIError, APIUnavailable, create_booking, request_json
 
 
@@ -277,6 +277,8 @@ class BookingInterfaceIntegrationTests(TestCase):
         return BytesIO(response.data)
 
     def test_editor_books_and_availability_refreshes(self):
+        from backend.heatshield_api.db import get_db
+
         self.client.force_login(self.editor)
         with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
             page = self.client.get("/centres/")
@@ -301,6 +303,42 @@ class BookingInterfaceIntegrationTests(TestCase):
             algorithms=["HS256"], issuer="heatshield-django", audience="heatshield-flask",
         )
         self.assertEqual(claims["permissions"], ["bookings:read", "bookings:write"])
+        with self.flask.app_context():
+            event = get_db().execute(
+                "SELECT staff_user_id FROM audit_logs WHERE action = ? AND entity_id = ?",
+                ("booking.created", 1),
+            ).fetchone()
+        self.assertIsNotNone(event)
+        self.assertEqual(event["staff_user_id"], str(self.editor.pk))
+
+    def test_closed_and_reassigned_centres_refresh_in_booking_interface(self):
+        from backend.heatshield_api.db import get_db
+
+        with self.flask.app_context():
+            get_db().execute(
+                "INSERT INTO cooling_centres (id, name, capacity, is_open) VALUES (?, ?, ?, ?)",
+                (4, "Centre Destination", 2, 1),
+            )
+            get_db().commit()
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            booked = self.client.post(
+                "/centres/", {"request_id": self.records[0]["id"], "centre_id": 1}
+            )
+        self.assertEqual(booked.status_code, 302)
+        flask = self.flask.test_client()
+        headers = {"Authorization": f"Bearer {issue_booking_token(self.editor)}"}
+        self.assertEqual(flask.post("/api/centres/1/close", headers=headers).status_code, 200)
+        reassigned = flask.post(
+            "/api/bookings/1/reassign", headers=headers, json={"new_centre_id": 4}
+        )
+        self.assertEqual(reassigned.status_code, 200)
+        self.assertEqual(reassigned.get_json()["centre_id"], 4)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            page = self.client.get("/centres/")
+        self.assertContains(page, "Centre Destination - 1 places")
+        self.assertNotContains(page, "Centre A -")
+        self.assertNotContains(page, f"Request #{self.records[0]['id']}")
 
     def test_booking_only_editor_can_submit_id_without_request_access(self):
         self.client.force_login(self.booking_only)
@@ -315,6 +353,49 @@ class BookingInterfaceIntegrationTests(TestCase):
         self.assertContains(response, "Booking confirmed")
         self.assertFalse(any(urlsplit(item.full_url).path == "/api/requests"
                              for item in self.outgoing))
+
+    def test_request_navigation_requires_request_read_access(self):
+        request_editor = get_user_model().objects.create_user(
+            username="booking_viewer_request_editor", is_staff=True
+        )
+        request_editor.groups.add(
+            Group.objects.get(name="HeatShield Booking Viewers"),
+            Group.objects.get(name="HeatShield Request Editors"),
+        )
+        for user, link_count in (
+            (self.booking_only, 0),
+            (self.viewer, 0),
+            (self.editor, 2),
+            (request_editor, 2),
+        ):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+                    page = self.client.get("/centres/")
+                self.assertEqual(page.status_code, 200)
+                self.assertEqual(page.content.decode().count('href="/requests/"'), link_count)
+        self.client.force_login(self.booking_only)
+        self.assertEqual(self.client.get("/requests/").status_code, 403)
+
+    def test_request_navigation_permissions_on_api_errors(self):
+        for user, link_count in ((self.booking_only, 0), (self.editor, 2)):
+            with self.subTest(user=user.username, failure="centres"):
+                self.client.force_login(user)
+                with patch("urllib.request.OpenerDirector.open", side_effect=URLError("offline")):
+                    page = self.client.get("/centres/")
+                self.assertEqual(page.status_code, 503)
+                self.assertEqual(page.content.decode().count('href="/requests/"'), link_count)
+
+        def fail_bookings(outgoing, timeout):
+            if urlsplit(outgoing.full_url).path == "/api/bookings":
+                raise URLError("offline")
+            return self.flask_transport(outgoing, timeout)
+
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=fail_bookings):
+            page = self.client.get("/centres/")
+        self.assertEqual(page.status_code, 503)
+        self.assertEqual(page.content.decode().count('href="/requests/"'), 2)
 
     def test_viewer_cannot_submit_and_csrf_is_required(self):
         response = self.client.post(
