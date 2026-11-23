@@ -54,7 +54,8 @@ def cooling_centres(request):
 
     booking_error = None
     management_error = None
-    load_error = None
+    eligible_requests_error = None
+    affected_bookings_error = None
     status = 200
     action = request.POST.get("action", "create_booking") if request.method == "POST" else None
     if request.method == "POST":
@@ -111,7 +112,7 @@ def cooling_centres(request):
             fetch_reassignment_bookings(request.user), centres
         )
     except APIError as error:
-        load_error = "Affected bookings could not be loaded."
+        affected_bookings_error = "Affected bookings could not be loaded."
         status = _status_for_api_error(error)
 
     if request.method == "POST" and action == "close_centre":
@@ -123,6 +124,14 @@ def cooling_centres(request):
                     submitted.cleaned_data["centre_id"],
                 )
             except APIError as error:
+                if error.status >= 500:
+                    messages.warning(
+                        request,
+                        "The centre closure outcome could not be confirmed. "
+                        "The page is refreshing centre and booking information; "
+                        "verify the centre status and affected bookings before retrying.",
+                    )
+                    return redirect("centres")
                 management_error = _management_error_message(error)
                 status = _status_for_api_error(error)
             else:
@@ -132,7 +141,9 @@ def cooling_centres(request):
                 )
                 return redirect("centres")
         else:
-            management_error = "Choose a valid centre to close."
+            management_error = (
+                submitted.errors.get("confirm_closure", ["Choose a valid centre to close."])[0]
+            )
             status = 400
 
     if request.method == "POST" and action == "reassign_booking":
@@ -141,7 +152,7 @@ def cooling_centres(request):
             bookings=affected_bookings or [],
             centres=available,
         )
-        if load_error:
+        if affected_bookings_error:
             management_error = "Affected bookings could not be loaded. Refresh and try again."
             status = 503
         elif submitted.is_valid():
@@ -152,6 +163,14 @@ def cooling_centres(request):
                     int(submitted.cleaned_data["new_centre_id"]),
                 )
             except APIError as error:
+                if error.status >= 500:
+                    messages.warning(
+                        request,
+                        "The reassignment outcome could not be confirmed. "
+                        "The page is refreshing centre and booking information; "
+                        "verify the booking's centre before retrying.",
+                    )
+                    return redirect("centres")
                 management_error = _management_error_message(error)
                 status = _status_for_api_error(error)
                 try:
@@ -160,12 +179,27 @@ def cooling_centres(request):
                         centre for centre in centres
                         if centre["is_open"] and centre["available_places"] > 0
                     ]
-                    affected_bookings = _annotate_reassignment_bookings(
-                        fetch_reassignment_bookings(request.user), centres
-                    )
-                except (APIError, FlaskAPIError):
-                    load_error = "The latest centre and booking information could not be loaded."
+                except FlaskAPIError:
+                    available = []
                     affected_bookings = None
+                    affected_bookings_error = (
+                        "Affected bookings could not be refreshed because the "
+                        "latest centre availability is unavailable."
+                    )
+                    management_error += (
+                        " The latest centre availability could not be loaded; "
+                        "refresh to verify the result."
+                    )
+                else:
+                    try:
+                        affected_bookings = _annotate_reassignment_bookings(
+                            fetch_reassignment_bookings(request.user), centres
+                        )
+                    except APIError:
+                        affected_bookings_error = (
+                            "Affected bookings could not be loaded after the failed reassignment."
+                        )
+                        affected_bookings = None
             else:
                 messages.success(
                     request,
@@ -189,7 +223,7 @@ def cooling_centres(request):
                 if record["status"] in ("open", "in_progress") and record["id"] not in booked_ids
             ]
         except APIError as error:
-            load_error = "Eligible requests could not be loaded."
+            eligible_requests_error = "Eligible cooling-space requests could not be loaded."
             requests_unavailable = True
             status = _status_for_api_error(error)
     form = BookingForm(
@@ -205,7 +239,9 @@ def cooling_centres(request):
     return render(
         request, "centres.html",
         {"centres": centres, "form": form, "booking_error": booking_error,
-         "management_error": management_error, "load_error": load_error,
+         "management_error": management_error,
+         "eligible_requests_error": eligible_requests_error,
+         "affected_bookings_error": affected_bookings_error,
          "can_view_requests": can_view_requests, "can_manage_bookings": can_book,
          "available_centres": available, "eligible_requests": requests,
          "affected_bookings": affected_bookings,

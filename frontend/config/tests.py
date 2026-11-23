@@ -8,7 +8,24 @@ from django.contrib.auth import get_user_model
 from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 
-from .forms import ReassignmentForm
+from .forms import CloseCentreForm, ReassignmentForm
+
+
+class CloseCentreFormTests(SimpleTestCase):
+    def test_form_requires_explicit_confirmation(self):
+        form = CloseCentreForm({"centre_id": "4"})
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["confirm_closure"],
+            ["Confirm the centre closure before continuing."],
+        )
+
+    def test_form_accepts_confirmed_closure(self):
+        form = CloseCentreForm({"centre_id": "4", "confirm_closure": "on"})
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertTrue(form.cleaned_data["confirm_closure"])
 
 
 class ReassignmentFormTests(SimpleTestCase):

@@ -35,6 +35,10 @@ class CloseCentreForm(forms.Form):
         min_value=1,
         widget=forms.HiddenInput(),
     )
+    confirm_closure = forms.BooleanField(
+        required=True,
+        error_messages={"required": "Confirm the centre closure before continuing."},
+    )
 
 
 class ReassignmentForm(forms.Form):

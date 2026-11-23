@@ -290,11 +290,16 @@ class BookingInterfaceIntegrationTests(TestCase):
             booked = self.client.post(
                 "/centres/",
                 {"request_id": self.records[0]["id"], "centre_id": 1},
+                follow=True,
             )
-            self.assertEqual(booked.status_code, 302)
+            self.assertContains(booked, "Booking confirmed")
             closed = self.client.post(
                 "/centres/",
-                {"action": "close_centre", "centre_id": 1},
+                {
+                    "action": "close_centre",
+                    "centre_id": 1,
+                    "confirm_closure": "on",
+                },
                 follow=True,
             )
         return closed
@@ -505,6 +510,11 @@ class BookingInterfaceIntegrationTests(TestCase):
             page = self.client.get("/centres/")
             self.assertContains(page, "Open")
             self.assertContains(page, "Close centre")
+            self.assertContains(page, 'name="confirm_closure"')
+            self.assertContains(
+                page,
+                "I understand closing Centre A flags active bookings for reassignment.",
+            )
             booked = self.client.post(
                 "/centres/",
                 {"request_id": self.records[0]["id"], "centre_id": 1},
@@ -512,7 +522,11 @@ class BookingInterfaceIntegrationTests(TestCase):
             self.assertEqual(booked.status_code, 302)
             closed = self.client.post(
                 "/centres/",
-                {"action": "close_centre", "centre_id": 1},
+                {
+                    "action": "close_centre",
+                    "centre_id": 1,
+                    "confirm_closure": "on",
+                },
                 follow=True,
             )
 
@@ -542,6 +556,75 @@ class BookingInterfaceIntegrationTests(TestCase):
         )
         self.assertEqual(claims["permissions"], ["bookings:read", "bookings:write"])
 
+    def test_centre_closure_requires_explicit_confirmation(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post(
+                "/centres/",
+                {"action": "close_centre", "centre_id": 1},
+            )
+
+        self.assertContains(
+            response,
+            "Confirm the centre closure before continuing.",
+            status_code=400,
+        )
+        self.assertFalse(any(
+            urlsplit(item.full_url).path == "/api/centres/1/close"
+            for item in self.outgoing
+        ))
+
+    def test_lost_close_response_refreshes_state_without_success_notice(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            booked = self.client.post(
+                "/centres/",
+                {"request_id": self.records[0]["id"], "centre_id": 1},
+                follow=True,
+            )
+        self.assertContains(booked, "Booking confirmed")
+
+        def close_then_lose_response(outgoing, timeout):
+            response = self.flask_transport(outgoing, timeout)
+            if urlsplit(outgoing.full_url).path == "/api/centres/1/close":
+                raise URLError("response lost after the closure was applied")
+            return response
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=close_then_lose_response,
+        ):
+            response = self.client.post(
+                "/centres/",
+                {
+                    "action": "close_centre",
+                    "centre_id": 1,
+                    "confirm_closure": "on",
+                },
+                follow=True,
+            )
+
+        self.assertContains(response, "closure outcome could not be confirmed")
+        self.assertContains(response, "alert alert-warning alert-dismissible")
+        self.assertNotContains(response, "alert alert-success alert-dismissible")
+        self.assertNotContains(
+            response,
+            "Centre closed. Affected active bookings are ready for reassignment.",
+        )
+        self.assertContains(response, "Closed")
+        self.assertContains(response, "Booking #1")
+
+        headers = {"Authorization": f"Bearer {issue_booking_token(self.editor)}"}
+        centre = self.flask.test_client().get("/api/centres/1", headers=headers)
+        self.assertEqual(centre.status_code, 200)
+        self.assertFalse(centre.get_json()["is_open"])
+        bookings = self.flask.test_client().get(
+            "/api/bookings?needs_reassignment=true",
+            headers=headers,
+        )
+        self.assertEqual(bookings.status_code, 200)
+        self.assertEqual([booking["id"] for booking in bookings.get_json()], [1])
+
     def test_staff_can_reassign_affected_booking_and_refresh_availability(self):
         self.add_destination_centre()
         closed = self.book_and_close_source_centre()
@@ -562,13 +645,135 @@ class BookingInterfaceIntegrationTests(TestCase):
         self.assertContains(response, "Booking #1 reassigned")
         self.assertContains(response, "Centre Destination")
         self.assertContains(response, "Available places: 1")
-        self.assertNotContains(response, "Booking #1 needs reassignment")
+        self.assertContains(response, "No active bookings currently need reassignment.")
         reassign_request = next(
             item for item in self.outgoing
             if urlsplit(item.full_url).path == "/api/bookings/1/reassign"
         )
         self.assertEqual(reassign_request.get_method(), "POST")
         self.assertEqual(json.loads(reassign_request.data), {"new_centre_id": 4})
+
+        headers = {"Authorization": f"Bearer {issue_booking_token(self.editor)}"}
+        booking = self.flask.test_client().get("/api/bookings/1", headers=headers)
+        self.assertEqual(booking.status_code, 200)
+        self.assertEqual(booking.get_json()["centre_id"], 4)
+        self.assertFalse(booking.get_json()["needs_reassignment"])
+        affected = self.flask.test_client().get(
+            "/api/bookings?needs_reassignment=true",
+            headers=headers,
+        )
+        self.assertEqual(affected.status_code, 200)
+        self.assertEqual(affected.get_json(), [])
+        destination = self.flask.test_client().get("/api/centres/4", headers=headers)
+        self.assertEqual(destination.status_code, 200)
+        self.assertEqual(destination.get_json()["available_places"], 1)
+
+    def test_lost_reassignment_response_refreshes_state_without_success_notice(self):
+        self.add_destination_centre()
+        closed = self.book_and_close_source_centre()
+        self.assertContains(closed, "Booking #1")
+
+        def reassign_then_lose_response(outgoing, timeout):
+            response = self.flask_transport(outgoing, timeout)
+            if urlsplit(outgoing.full_url).path == "/api/bookings/1/reassign":
+                raise URLError("response lost after the reassignment was applied")
+            return response
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=reassign_then_lose_response,
+        ):
+            response = self.client.post(
+                "/centres/",
+                {
+                    "action": "reassign_booking",
+                    "booking_id": 1,
+                    "new_centre_id": 4,
+                },
+                follow=True,
+            )
+
+        self.assertContains(response, "reassignment outcome could not be confirmed")
+        self.assertContains(response, "alert alert-warning alert-dismissible")
+        self.assertNotContains(response, "alert alert-success alert-dismissible")
+        self.assertNotContains(
+            response,
+            "Booking #1 reassigned. Centre availability has been updated.",
+        )
+        self.assertContains(response, "Centre Destination - 1 places")
+        self.assertContains(response, "Available places: 1")
+        self.assertContains(response, "No active bookings currently need reassignment.")
+
+        headers = {"Authorization": f"Bearer {issue_booking_token(self.editor)}"}
+        booking = self.flask.test_client().get("/api/bookings/1", headers=headers)
+        self.assertEqual(booking.status_code, 200)
+        self.assertEqual(booking.get_json()["centre_id"], 4)
+        self.assertFalse(booking.get_json()["needs_reassignment"])
+        affected = self.flask.test_client().get(
+            "/api/bookings?needs_reassignment=true",
+            headers=headers,
+        )
+        self.assertEqual(affected.status_code, 200)
+        self.assertEqual(affected.get_json(), [])
+
+    def test_affected_booking_load_error_is_separate_from_eligible_requests(self):
+        self.client.force_login(self.editor)
+
+        def fail_affected_bookings(outgoing, timeout):
+            if urlsplit(outgoing.full_url).query == "needs_reassignment=true":
+                raise URLError("offline")
+            return self.flask_transport(outgoing, timeout)
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=fail_affected_bookings,
+        ):
+            response = self.client.get("/centres/")
+
+        self.assertContains(response, "Affected bookings could not be loaded.", status_code=503)
+        self.assertNotContains(
+            response,
+            "Eligible cooling-space requests could not be loaded.",
+            status_code=503,
+        )
+        self.assertContains(
+            response,
+            f"Request #{self.records[0]['id']}",
+            status_code=503,
+        )
+
+    def test_eligible_request_load_error_is_separate_from_affected_bookings(self):
+        self.client.force_login(self.editor)
+
+        def fail_eligible_requests(outgoing, timeout):
+            if (
+                urlsplit(outgoing.full_url).path == "/api/bookings"
+                and not urlsplit(outgoing.full_url).query
+            ):
+                raise URLError("offline")
+            return self.flask_transport(outgoing, timeout)
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=fail_eligible_requests,
+        ):
+            response = self.client.get("/centres/")
+
+        self.assertContains(
+            response,
+            "Eligible cooling-space requests could not be loaded.",
+            status_code=503,
+        )
+        self.assertNotContains(
+            response,
+            "Affected bookings could not be loaded.",
+            status_code=503,
+        )
+        self.assertContains(
+            response,
+            "No active bookings currently need reassignment.",
+            status_code=503,
+        )
 
     def test_reassignment_capacity_conflict_preserves_booking_and_shows_error(self):
         self.add_destination_centre(capacity=1)

@@ -19,9 +19,6 @@
 {% if management_error %}
     <div class="alert alert-danger" role="alert">{{ management_error }}</div>
 {% endif %}
-{% if load_error %}
-    <div class="alert alert-warning" role="alert">{{ load_error }}</div>
-{% endif %}
 {% if error %}
     <div class="alert alert-warning" role="alert">{{ error }}</div>
 {% else %}
@@ -44,6 +41,14 @@
                                         {% csrf_token %}
                                         <input type="hidden" name="action" value="close_centre">
                                         <input type="hidden" name="centre_id" value="{{ centre.id }}">
+                                        <div class="form-check text-start mb-3">
+                                            <input class="form-check-input" type="checkbox"
+                                                name="confirm_closure" value="on"
+                                                id="confirm-close-{{ centre.id }}" required>
+                                            <label class="form-check-label" for="confirm-close-{{ centre.id }}">
+                                                I understand closing {{ centre.name }} flags active bookings for reassignment.
+                                            </label>
+                                        </div>
                                         <button class="btn btn-outline-danger w-100" type="submit"
                                             aria-label="Close {{ centre.name }}">
                                             Close centre
@@ -58,18 +63,21 @@
                 {% endfor %}
             </div>
         </section>
-        {% if form %}
+        {% if form or eligible_requests_error %}
         <section class="col-12 col-lg-5" aria-labelledby="booking-heading">
             <div class="card filter-card">
                 <div class="card-body">
                     <h2 class="h4" id="booking-heading">Book a cooling space</h2>
                     <p class="text-secondary">Flask checks availability and request eligibility when you submit.</p>
-                    {% if can_view_requests and not eligible_requests %}
+                    {% if eligible_requests_error %}
+                        <div class="alert alert-warning" role="alert">{{ eligible_requests_error }}</div>
+                    {% elif can_view_requests and not eligible_requests %}
                         <p>No eligible unbooked cooling-space requests are available.</p>
                     {% endif %}
                     {% if not available_centres %}
                         <p>No open cooling centres currently have places available.</p>
                     {% endif %}
+                    {% if form %}
                     <form method="post" action="{% url 'centres' %}">
                         {% csrf_token %}
                         {% for field in form %}
@@ -92,6 +100,7 @@
                         </button>
                         <input type="hidden" name="action" value="create_booking">
                     </form>
+                    {% endif %}
                 </div>
             </div>
         </section>
@@ -106,6 +115,9 @@
                     <p class="text-secondary">
                         Active bookings at closed centres remain unchanged until an authorised staff member moves them.
                     </p>
+                    {% if affected_bookings_error %}
+                        <div class="alert alert-warning" role="alert">{{ affected_bookings_error }}</div>
+                    {% endif %}
                     {% if affected_bookings %}
                         <div class="row g-3">
                             {% for booking in affected_bookings %}
@@ -142,7 +154,7 @@
                                 <p class="mt-3 mb-0">No open cooling centres currently have places available.</p>
                             {% endif %}
                         {% endif %}
-                    {% elif load_error %}
+                    {% elif affected_bookings_error %}
                         <p class="mb-0">Reassignment information is unavailable until the Flask API responds.</p>
                     {% else %}
                         <p class="mb-0">No active bookings currently need reassignment.</p>
