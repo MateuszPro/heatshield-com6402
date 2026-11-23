@@ -17,6 +17,7 @@ from .routes.centres import centres_bp
 from .routes.bookings import bookings_bp
 from .routes.reports import reports_bp
 from .routes.duplicates import duplicates_bp
+from .routes.documentation import documentation_bp
 
 from .seed import seed_centres_command
 
@@ -36,6 +37,8 @@ def create_app(test_config=None):
 
     # Default database lives in the git-ignored instance/ folder.
     app.config["DATABASE"] = str(Path(app.instance_path) / "heatshield.sqlite3")
+    # Documentation also requires DEBUG or TESTING; production stays closed.
+    app.config["API_DOCS_ENABLED"] = os.getenv("HEATSHIELD_API_DOCS") == "1"
     if test_config:
         app.config.update(test_config)
 
@@ -52,5 +55,6 @@ def create_app(test_config=None):
     app.register_blueprint(bookings_bp)
     app.register_blueprint(reports_bp)
     app.register_blueprint(duplicates_bp)
+    app.register_blueprint(documentation_bp)
 
     return app
