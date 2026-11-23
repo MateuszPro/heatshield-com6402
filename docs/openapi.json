@@ -3,7 +3,7 @@
   "info": {
     "title": "HeatShield Flask API",
     "version": "0.4",
-    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. AI suggestion and approval operations are managed separately from this API contract."
+    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. The AI suggestion endpoint returns an unconfirmed suggestion only; AI approval, editing and rejection are managed separately from this API contract."
   },
   "servers": [
     {
@@ -34,6 +34,9 @@
     },
     {
       "name": "Reports"
+    },
+    {
+      "name": "AI suggestions"
     }
   ],
   "paths": {
@@ -2120,6 +2123,183 @@
           }
         }
       }
+    },
+    "/api/ai/suggestions": {
+      "post": {
+        "operationId": "createAiSuggestion",
+        "tags": [
+          "AI suggestions"
+        ],
+        "summary": "Create an unconfirmed AI suggestion for a support request",
+        "description": "Requires `requests:read`. Reads the stored description, category, area and town of one support request and returns a suggestion for staff review. The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. A suggestion is a recommendation only: it is not stored and never changes a request, booking or audit record. Every suggestion is labelled `recorded_ai_output` (a saved output of a real AI model) or `test_fixture` (text written by the team for testing). This version uses saved outputs and does not call a live AI service. Priority is for organising support, not a medical assessment. A deleted request is treated as missing. If the AI fails or returns an invalid response, the response is discarded and staff continue manually.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAiSuggestion"
+              },
+              "example": {
+                "request_id": 12
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Unconfirmed suggestion for staff review. Nothing was saved or changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSuggestionResponse"
+                },
+                "example": {
+                  "request_id": 12,
+                  "status": "proposed",
+                  "notice": "AI suggestion for staff review. It is a recommendation, not a decision, and it has not changed any request or booking. Priority is for organising support, not a medical assessment.",
+                  "suggestion": {
+                    "summary": "Resident feels unwell from the heat at home and asks for help.",
+                    "category": "cooling_space",
+                    "priority": "medium",
+                    "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+                    "support_option": "Staff to review the request and choose a cooling centre.",
+                    "missing_information": [
+                      "exact address"
+                    ],
+                    "source": "test_fixture"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Exactly one integer request_id is required; other fields are not accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some fields are missing or invalid.",
+                        "fields": {
+                          "request_id": "Must be a positive whole number."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The support request does not exist or has been deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request has no description for the AI to read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_description_missing": {
+                    "value": {
+                      "error": {
+                        "code": "request_description_missing",
+                        "message": "This support request has no description for the AI to read. Add a description or manage the request manually."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "502": {
+            "description": "The AI returned an invalid response. It was discarded and nothing was saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "ai_invalid_response": {
+                    "value": {
+                      "error": {
+                        "code": "ai_invalid_response",
+                        "message": "The AI response was not valid and has been discarded. Continue to manage this request manually.",
+                        "fields": {
+                          "priority": "Must be one of: low, medium, high, urgent."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Staff authentication is not configured, or the AI service is unavailable. Staff continue manually.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "auth_unavailable": {
+                    "value": {
+                      "error": {
+                        "code": "auth_unavailable",
+                        "message": "Authentication is not configured."
+                      }
+                    }
+                  },
+                  "ai_unavailable": {
+                    "value": {
+                      "error": {
+                        "code": "ai_unavailable",
+                        "message": "AI suggestions are unavailable. Continue to manage this request manually."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2846,6 +3026,147 @@
         "pattern": "^[^\\u0000]*$",
         "description": "Optional private support needs. Surrounding whitespace is stripped; at most 2000 characters after trimming, with no NUL or unpaired Unicode surrogates. Valid Unicode, including accented text, emoji and line breaks, is preserved. Missing on creation, null or blank text stores null. Omission on PATCH preserves the existing value. Wrong JSON types are rejected.",
         "example": "Fictional resident needs a quiet place to cool down."
+      },
+      "CreateAiSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id"
+        ],
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        },
+        "example": {
+          "request_id": 12
+        }
+      },
+      "AiSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "summary",
+          "category",
+          "priority",
+          "reason",
+          "support_option",
+          "missing_information",
+          "source"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Short summary of the request, written by the AI."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "cooling_space",
+              "welfare_visit",
+              "practical_assistance"
+            ],
+            "description": "Category suggested by the AI. It does not change the stored request."
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "urgent"
+            ],
+            "description": "Operational priority for organising support, not a medical assessment. It does not change the stored request."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Why the AI suggested this category and priority."
+          },
+          "support_option": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Support option for staff to consider. Staff decide; nothing is booked."
+          },
+          "missing_information": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "description": "Information the request does not contain. Empty when nothing is missing."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "recorded_ai_output",
+              "test_fixture"
+            ],
+            "description": "recorded_ai_output is a saved output of a real AI model; test_fixture is text written by the team for testing and is not AI output."
+          }
+        },
+        "example": {
+          "summary": "Resident feels unwell from the heat at home and asks for help.",
+          "category": "cooling_space",
+          "priority": "medium",
+          "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+          "support_option": "Staff to review the request and choose a cooling centre.",
+          "missing_information": [
+            "exact address"
+          ],
+          "source": "test_fixture"
+        }
+      },
+      "AiSuggestionResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "status",
+          "notice",
+          "suggestion"
+        ],
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "proposed"
+            ],
+            "description": "The suggestion is not stored and has not been approved. Staff approval is a separate operation."
+          },
+          "notice": {
+            "type": "string",
+            "description": "Reminder that the suggestion is for staff review only."
+          },
+          "suggestion": {
+            "$ref": "#/components/schemas/AiSuggestion"
+          }
+        },
+        "example": {
+          "request_id": 12,
+          "status": "proposed",
+          "notice": "AI suggestion for staff review. It is a recommendation, not a decision, and it has not changed any request or booking. Priority is for organising support, not a medical assessment.",
+          "suggestion": {
+            "summary": "Resident feels unwell from the heat at home and asks for help.",
+            "category": "cooling_space",
+            "priority": "medium",
+            "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+            "support_option": "Staff to review the request and choose a cooling centre.",
+            "missing_information": [
+              "exact address"
+            ],
+            "source": "test_fixture"
+          }
+        }
       }
     },
     "responses": {
