@@ -176,6 +176,7 @@ def test_real_success_responses_match_every_documented_operation(
     call("/api/requests")
     call("/api/requests/{request_id}", identifiers=identifiers)
     source = call("/api/requests/{request_id}", "patch", identifiers=identifiers, json={"priority": "high"})
+    call("/api/ai/suggestions", "post", json={"request_id": source["id"]})
     call("/api/requests/{request_id}/duplicate-candidates", identifiers=identifiers)
     decision = {
         "candidate_request_id": candidate["id"], "decision": "accepted",
