@@ -1,7 +1,8 @@
-"""Register a verified current SQLAlchemy database with Alembic v1.
+"""Register an existing HeatShield SQLAlchemy database with Alembic.
 
-Never stamps an unknown or partially upgraded schema. This command is a one-time
-adoption path for databases created by the already tested HeatShield ORM code.
+Checks SQLite integrity, foreign keys and the full schema before registering
+the baseline revision. It does not rebuild tables or delete business records.
+Unknown or incompatible databases are rejected without being stamped.
 """
 
 import argparse

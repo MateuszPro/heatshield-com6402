@@ -1,11 +1,11 @@
-"""Initial HeatShield business schema.
+"""Initial Alembic migration for the HeatShield business database.
+
+Creates five tables with relationships, constraints, indexes and triggers.
+The schema is frozen to keep this revision reproducible.
+Future column or table changes must use new migration revisions.
 
 Revision ID: hs_0001
 Revises:
-
-Frozen SQLite DDL for the five business tables, constraints, indexes and
-append-only history triggers. Do not import live models into this revision:
-later model changes must be recorded in new, sequential migrations.
 """
 
 from alembic import op

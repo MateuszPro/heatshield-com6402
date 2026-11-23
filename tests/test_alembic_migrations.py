@@ -1,4 +1,9 @@
-"""Versioned SQLAlchemy schema checks using temporary fictional databases."""
+"""Verify Alembic migrations with isolated fictional SQLite databases.
+
+Tests check initial schema creation, safe baseline registration and rejection
+of incompatible databases. A future-column test confirms existing records
+survive an upgrade. These tests never change the local development database.
+"""
 
 import shutil
 import sqlite3

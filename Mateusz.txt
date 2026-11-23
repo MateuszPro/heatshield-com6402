@@ -64,3 +64,11 @@ python -m pytest tests -q
 # Runs frontend tests covering Django functionality
 # and its integration with the Flask backend.
 python frontend/manage.py test frontend -v 1
+
+# TEST 6 - Alembic Migration and Data Preservation
+# Simulates adding a database column and checks that existing fictional
+# records remain unchanged. Uses a temporary test database.
+python -m pytest tests/test_alembic_migrations.py::test_future_nullable_column_upgrade_preserves_existing_data -v
+
+# List Alembic migration revisions without changing any database.
+python -m alembic history

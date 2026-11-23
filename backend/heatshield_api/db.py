@@ -6,6 +6,8 @@
 # helping prevent conflicting bookings and updates.
 # The current schema is checked when the application starts.
 # Sessions are closed when the Flask context finishes.
+# Alembic handles versioned schema upgrades separately from application startup.
+# The application checks schema compatibility but does not apply migrations.
 
 
 

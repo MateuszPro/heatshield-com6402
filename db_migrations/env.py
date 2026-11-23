@@ -1,4 +1,9 @@
-"""Versioned migrations for Flask business data, never Django authentication."""
+"""Configure Alembic migrations for the Flask business database.
+
+This connects Alembic to the SQLAlchemy models and the selected SQLite file.
+It uses a write transaction and protects unversioned databases from unsafe
+upgrades. Django authentication has its own separate migration system.
+"""
 
 import os
 from pathlib import Path
