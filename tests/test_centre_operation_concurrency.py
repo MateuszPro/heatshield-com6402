@@ -4,15 +4,15 @@
 # Persisted records, capacity and audit history must describe the same outcome.
 
 import json
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from threading import Event, Lock, local
 
 import pytest
+from sqlalchemy import event as sqlalchemy_event
 
-from backend.heatshield_api.db import get_db
-from backend.heatshield_api.services import booking_service
+from db_helpers import get_db
+from backend.heatshield_api.db import get_engine
 
 
 @pytest.fixture
@@ -114,7 +114,7 @@ def move_operation(booking_id, centre_id):
     return "POST", f"/api/bookings/{booking_id}/reassign", {"new_centre_id": centre_id}
 
 
-def ordered_requests(app, auth_headers, monkeypatch, first, second):
+def ordered_requests(app, auth_headers, first, second):
     """Run real requests while holding the first write lock until its rival arrives."""
     first_ready = Event()
     second_ready = Event()
@@ -124,42 +124,23 @@ def ordered_requests(app, auth_headers, monkeypatch, first, second):
     beginnings = set()
     guard = Lock()
 
-    class CoordinatedConnection:
-        """Delegate real SQLite operations, coordinating only BEGIN IMMEDIATE."""
-
-        def __init__(self, connection, position):
-            self.connection = connection
-            self.position = position
-
-        def __getattr__(self, name):
-            return getattr(self.connection, name)
-
-        def __enter__(self):
-            self.connection.__enter__()
-            return self
-
-        def __exit__(self, *args):
-            return self.connection.__exit__(*args)
-
-        def execute(self, sql, parameters=()):
-            if sql.strip().upper() == "BEGIN IMMEDIATE":
-                with guard:
-                    beginnings.add(self.position)
-                if self.position == 0:
-                    cursor = self.connection.execute(sql, parameters)
-                    first_locked.set()
-                    first_ready.set()
-                    assert second_ready.wait(timeout=10)
-                    return cursor
-                assert first_locked.wait(timeout=10)
-                second_ready.set()
-            return self.connection.execute(sql, parameters)
-
-    def coordinated_db():
-        connection = get_db()
+    def before_execute(connection, cursor, statement, parameters, context, many):
+        """Coordinate only lock acquisition; execute real ORM/SQLite operations."""
+        if statement.strip().upper() != "BEGIN IMMEDIATE":
+            return
+        position = thread_state.position
         with guard:
-            connection_ids.add(id(connection))
-        return CoordinatedConnection(connection, thread_state.position)
+            beginnings.add(position)
+            connection_ids.add(id(connection.connection.dbapi_connection))
+        if position == 1:
+            assert first_locked.wait(timeout=10)
+            second_ready.set()
+
+    def after_execute(connection, cursor, statement, parameters, context, many):
+        if statement.strip().upper() == "BEGIN IMMEDIATE" and thread_state.position == 0:
+            first_locked.set()
+            first_ready.set()
+            assert second_ready.wait(timeout=10)
 
     def perform(position, operation):
         thread_state.position = position
@@ -172,11 +153,11 @@ def ordered_requests(app, auth_headers, monkeypatch, first, second):
             # Missing pre-implementation endpoints must fail promptly, not hang.
             (first_ready if position == 0 else second_ready).set()
 
-    with monkeypatch.context() as patches:
-        patches.setattr(booking_service, "get_db", coordinated_db)
-        centre_service = sys.modules.get("backend.heatshield_api.services.centre_service")
-        if centre_service is not None:
-            patches.setattr(centre_service, "get_db", coordinated_db)
+    with app.app_context():
+        engine = get_engine()
+    sqlalchemy_event.listen(engine, "before_cursor_execute", before_execute)
+    sqlalchemy_event.listen(engine, "after_cursor_execute", after_execute)
+    try:
         with ThreadPoolExecutor(max_workers=2) as executor:
             first_result = executor.submit(perform, 0, first)
             assert first_ready.wait(timeout=10)
@@ -184,6 +165,9 @@ def ordered_requests(app, auth_headers, monkeypatch, first, second):
                 pytest.fail(f"First endpoint did not acquire its write lock: {first_result.result()}")
             second_result = executor.submit(perform, 1, second)
             results = first_result.result(timeout=15), second_result.result(timeout=15)
+    finally:
+        sqlalchemy_event.remove(engine, "before_cursor_execute", before_execute)
+        sqlalchemy_event.remove(engine, "after_cursor_execute", after_execute)
 
     assert beginnings == {0, 1}, results
     assert len(connection_ids) == 2
@@ -192,7 +176,7 @@ def ordered_requests(app, auth_headers, monkeypatch, first, second):
 
 @pytest.mark.parametrize("first", ["closure", "creation"])
 def test_closure_and_booking_creation_are_consistent(
-    app, authorised_client, auth_headers, valid_payload, race_centres, monkeypatch, first
+    app, authorised_client, auth_headers, valid_payload, race_centres, first
 ):
     """A booking wins before closure and is flagged, or loses to the closed centre."""
     created = authorised_client.post("/api/requests", json=valid_payload)
@@ -205,7 +189,7 @@ def test_closure_and_booking_creation_are_consistent(
     }
     second = "creation" if first == "closure" else "closure"
     results = dict(zip((first, second), ordered_requests(
-        app, auth_headers, monkeypatch, operations[first], operations[second]
+        app, auth_headers, operations[first], operations[second]
     )))
     after = snapshot(app, authorised_client)
 
@@ -241,7 +225,7 @@ def test_closure_and_booking_creation_are_consistent(
 
 @pytest.mark.parametrize("first", ["closure", "move"])
 def test_destination_closure_and_reassignment_are_consistent(
-    app, authorised_client, auth_headers, valid_payload, race_centres, monkeypatch, first
+    app, authorised_client, auth_headers, valid_payload, race_centres, first
 ):
     """A completed move can be flagged by closure; a later move must be rejected."""
     booking = make_booking(authorised_client, valid_payload)
@@ -250,7 +234,7 @@ def test_destination_closure_and_reassignment_are_consistent(
     operations = {"closure": close_operation(2), "move": move_operation(booking["id"], 2)}
     second = "move" if first == "closure" else "closure"
     results = dict(zip((first, second), ordered_requests(
-        app, auth_headers, monkeypatch, operations[first], operations[second]
+        app, auth_headers, operations[first], operations[second]
     )))
     after = snapshot(app, authorised_client)
 
@@ -286,7 +270,7 @@ def test_destination_closure_and_reassignment_are_consistent(
 
 @pytest.mark.parametrize("winner_index", [0, 1])
 def test_two_moves_cannot_take_the_same_final_place(
-    app, authorised_client, auth_headers, valid_payload, race_centres, monkeypatch, winner_index
+    app, authorised_client, auth_headers, valid_payload, race_centres, winner_index
 ):
     """Capacity is checked under the write lock and the losing booking stays intact."""
     bookings = [make_booking(authorised_client, valid_payload) for _ in range(2)]
@@ -294,7 +278,7 @@ def test_two_moves_cannot_take_the_same_final_place(
     before = snapshot(app, authorised_client)
     winner, loser = bookings[winner_index], bookings[1 - winner_index]
     won, lost = ordered_requests(
-        app, auth_headers, monkeypatch,
+        app, auth_headers,
         move_operation(winner["id"], 2), move_operation(loser["id"], 2),
     )
     after = snapshot(app, authorised_client)
@@ -321,7 +305,7 @@ def test_two_moves_cannot_take_the_same_final_place(
 
 @pytest.mark.parametrize("first_destination", [2, 3])
 def test_two_moves_of_one_booking_cannot_both_succeed(
-    app, authorised_client, auth_headers, valid_payload, race_centres, monkeypatch,
+    app, authorised_client, auth_headers, valid_payload, race_centres,
     first_destination,
 ):
     """The second move rechecks the cleared flag and cannot relocate the booking again."""
@@ -330,7 +314,7 @@ def test_two_moves_of_one_booking_cannot_both_succeed(
     before = snapshot(app, authorised_client)
     other_destination = 3 if first_destination == 2 else 2
     won, lost = ordered_requests(
-        app, auth_headers, monkeypatch, move_operation(booking["id"], first_destination),
+        app, auth_headers, move_operation(booking["id"], first_destination),
         move_operation(booking["id"], other_destination),
     )
     after = snapshot(app, authorised_client)
@@ -355,7 +339,7 @@ def test_two_moves_of_one_booking_cannot_both_succeed(
 
 @pytest.mark.parametrize("first", ["cancellation", "move"])
 def test_cancellation_and_reassignment_keep_booking_and_audit_consistent(
-    app, authorised_client, auth_headers, valid_payload, race_centres, monkeypatch, first
+    app, authorised_client, auth_headers, valid_payload, race_centres, first
 ):
     """Cancellation either prevents a move or cancels its newly saved destination."""
     booking = make_booking(authorised_client, valid_payload)
@@ -367,7 +351,7 @@ def test_cancellation_and_reassignment_keep_booking_and_audit_consistent(
     }
     second = "move" if first == "cancellation" else "cancellation"
     results = dict(zip((first, second), ordered_requests(
-        app, auth_headers, monkeypatch, operations[first], operations[second]
+        app, auth_headers, operations[first], operations[second]
     )))
     after = snapshot(app, authorised_client)
 

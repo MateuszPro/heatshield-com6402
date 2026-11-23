@@ -3,7 +3,7 @@
 # It uses real Django users, groups and login sessions.
 # It checks that Django sends the correct staff permissions to Flask.
 # It also tests unauthorised access and API failures.
-# Flask responses are simulated to keep these tests independent.
+# In-process Flask requests and simulated transport keep these tests independent.
 
 import json
 import os
@@ -32,6 +32,22 @@ from django.urls import reverse
 from .flask_client import FlaskAPIError, get_cooling_centres
 from .api_tokens import issue_booking_token, issue_request_token
 from .api import APIError, APIUnavailable, create_booking, request_json
+
+
+def flask_response(flask_app, outgoing):
+    """Dispatch an adapter request in-process, preserving urllib error handling."""
+    parts = urlsplit(outgoing.full_url)
+    path = parts.path + ("?" + parts.query if parts.query else "")
+    response = flask_app.test_client().open(
+        path, method=outgoing.get_method(), headers=dict(outgoing.header_items()),
+        data=outgoing.data,
+    )
+    if response.status_code >= 400:
+        raise HTTPError(
+            outgoing.full_url, response.status_code, "Flask error",
+            response.headers, BytesIO(response.data),
+        )
+    return BytesIO(response.data)
 
 
 @contextmanager
@@ -88,6 +104,8 @@ class RequestInterfaceIntegrationTests(TestCase):
             "DATABASE": str(Path(self.directory.name) / "requests.sqlite3"),
             "API_JWT_SECRET": settings.HEATSHIELD_API_JWT_SECRET,
         })
+        # Cleanups run last-in, first-out: release the engine before its directory.
+        self.addCleanup(self.flask.extensions["heatshield_engine"].dispose)
         self.requests = []
         token = issue_request_token(self.editor)
         response = self.flask.test_client().post(
@@ -107,20 +125,7 @@ class RequestInterfaceIntegrationTests(TestCase):
 
     def flask_transport(self, outgoing, timeout):
         self.requests.append(outgoing)
-        parts = urlsplit(outgoing.full_url)
-        path = parts.path + ("?" + parts.query if parts.query else "")
-        response = self.flask.test_client().open(
-            path,
-            method=outgoing.method,
-            headers=dict(outgoing.header_items()),
-            data=outgoing.data,
-        )
-        if response.status_code >= 400:
-            raise HTTPError(
-                outgoing.full_url, response.status_code, "Flask error",
-                response.headers, BytesIO(response.data),
-            )
-        return BytesIO(response.data)
+        return flask_response(self.flask, outgoing)
 
     def test_anonymous_and_unauthorised_staff_cannot_view_requests(self):
         response = self.client.get("/requests/")
@@ -226,7 +231,8 @@ class BookingInterfaceIntegrationTests(TestCase):
 
     def setUp(self):
         from backend.heatshield_api import create_app
-        from backend.heatshield_api.db import get_db
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import CoolingCentre
 
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -235,14 +241,15 @@ class BookingInterfaceIntegrationTests(TestCase):
             "DATABASE": str(Path(self.directory.name) / "bookings.sqlite3"),
             "API_JWT_SECRET": settings.HEATSHIELD_API_JWT_SECRET,
         })
+        self.addCleanup(self.flask.extensions["heatshield_engine"].dispose)
         with self.flask.app_context():
-            db = get_db()
-            db.executemany(
-                "INSERT INTO cooling_centres (id, name, capacity, is_open) VALUES (?, ?, ?, ?)",
-                [(1, "Centre A", 1, 1), (2, "Centre Full", 0, 1),
-                 (3, "Centre Closed", 4, 0)],
-            )
-            db.commit()
+            session = get_session()
+            with transaction(session):
+                session.add_all([
+                    CoolingCentre(id=1, name="Centre A", capacity=1, is_open=True),
+                    CoolingCentre(id=2, name="Centre Full", capacity=0, is_open=True),
+                    CoolingCentre(id=3, name="Centre Closed", capacity=4, is_open=False),
+                ])
         token = issue_request_token(self.request_creator)
         self.records = []
         for category in ("cooling_space", "cooling_space", "welfare_visit", "cooling_space"):
@@ -265,19 +272,12 @@ class BookingInterfaceIntegrationTests(TestCase):
 
     def flask_transport(self, outgoing, timeout):
         self.outgoing.append(outgoing)
-        parts = urlsplit(outgoing.full_url)
-        path = parts.path + ("?" + parts.query if parts.query else "")
-        response = self.flask.test_client().open(
-            path, method=outgoing.get_method(), headers=dict(outgoing.header_items()),
-            data=outgoing.data,
-        )
-        if response.status_code >= 400:
-            raise HTTPError(outgoing.full_url, response.status_code, "Flask error",
-                            response.headers, BytesIO(response.data))
-        return BytesIO(response.data)
+        return flask_response(self.flask, outgoing)
 
     def test_editor_books_and_availability_refreshes(self):
-        from backend.heatshield_api.db import get_db
+        from sqlalchemy import select
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import AuditLog
 
         self.client.force_login(self.editor)
         with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
@@ -304,22 +304,24 @@ class BookingInterfaceIntegrationTests(TestCase):
         )
         self.assertEqual(claims["permissions"], ["bookings:read", "bookings:write"])
         with self.flask.app_context():
-            event = get_db().execute(
-                "SELECT staff_user_id FROM audit_logs WHERE action = ? AND entity_id = ?",
-                ("booking.created", 1),
-            ).fetchone()
+            session = get_session()
+            with transaction(session, write=False):
+                event = session.scalar(select(AuditLog).where(
+                    AuditLog.action == "booking.created", AuditLog.entity_id == 1,
+                ))
         self.assertIsNotNone(event)
-        self.assertEqual(event["staff_user_id"], str(self.editor.pk))
+        self.assertEqual(event.staff_user_id, str(self.editor.pk))
 
     def test_closed_and_reassigned_centres_refresh_in_booking_interface(self):
-        from backend.heatshield_api.db import get_db
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import CoolingCentre
 
         with self.flask.app_context():
-            get_db().execute(
-                "INSERT INTO cooling_centres (id, name, capacity, is_open) VALUES (?, ?, ?, ?)",
-                (4, "Centre Destination", 2, 1),
-            )
-            get_db().commit()
+            session = get_session()
+            with transaction(session):
+                session.add(CoolingCentre(
+                    id=4, name="Centre Destination", capacity=2, is_open=True,
+                ))
         self.client.force_login(self.editor)
         with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
             booked = self.client.post(

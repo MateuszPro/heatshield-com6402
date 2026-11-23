@@ -3,7 +3,8 @@
 import jwt
 import pytest
 
-from backend.heatshield_api.db import get_db
+from db_helpers import get_db
+from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
 
@@ -15,7 +16,7 @@ def booking_setup(app, authorised_client, valid_payload):
     """Create two bookings and another eligible support request."""
     with app.app_context():
         db = get_db()
-        seed_cooling_centres(db)
+        seed_cooling_centres(get_session())
         centre_ids = [
             row["id"] for row in db.execute(
                 "SELECT id FROM cooling_centres WHERE is_open = 1 ORDER BY id"

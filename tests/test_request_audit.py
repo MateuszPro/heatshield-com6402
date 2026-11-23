@@ -6,15 +6,17 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from threading import Event, Lock
 
-import jwt
 import pytest
 from flask import g
+from sqlalchemy import event as sqlalchemy_event
+from sqlalchemy.exc import IntegrityError
 
-from backend.heatshield_api.db import get_db
-from backend.heatshield_api.routes import requests as request_routes
+from auth_helpers import staff_headers
+from db_helpers import database_state, get_db
+from backend.heatshield_api.db import get_engine, get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
 
@@ -24,16 +26,6 @@ def saved_request(client, auth_headers, valid_payload):
     response = client.post("/api/requests", json=valid_payload, headers=auth_headers)
     assert response.status_code == 201
     return response.get_json()
-
-
-def database_state(db_path):
-    """Read full records so failures cannot hide timestamp or history changes."""
-    with closing(sqlite3.connect(db_path)) as db:
-        db.row_factory = sqlite3.Row
-        return {
-            table: [dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY id")]
-            for table in ("support_requests", "bookings", "cooling_centres", "audit_logs")
-        }
 
 
 def event_states(events):
@@ -46,24 +38,6 @@ def event_states(events):
         )
         for event in events
     ]
-
-
-def staff_headers(app, subject, permissions):
-    """Sign a fictional staff identity using this test application's secret."""
-    now = datetime.now(timezone.utc)
-    token = jwt.encode(
-        {
-            "sub": subject,
-            "iss": app.config["API_JWT_ISSUER"],
-            "aud": app.config["API_JWT_AUDIENCE"],
-            "iat": now,
-            "exp": now + timedelta(minutes=5),
-            "permissions": permissions,
-        },
-        app.config["API_JWT_SECRET"],
-        algorithm="HS256",
-    )
-    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.mark.parametrize(
@@ -124,7 +98,8 @@ def test_request_update_records_only_actual_approved_changes(
 
     assert response.status_code == 200
     saved = database_state(db_path)
-    assert saved["support_requests"] == [response.get_json()]
+    assert "deleted_at" not in response.get_json()
+    assert saved["support_requests"] == [{**response.get_json(), "deleted_at": None}]
     assert response.get_json()["updated_at"] > saved_request["updated_at"]
     assert response.get_json()["created_at"] == saved_request["created_at"]
     assert event_states(saved["audit_logs"]) == expected
@@ -223,7 +198,7 @@ def test_active_booking_conflict_creates_no_request_audit(
     """Reject the entire conflicting update without adding any success events."""
     with app.app_context():
         db = get_db()
-        seed_cooling_centres(db)
+        seed_cooling_centres(get_session())
         centre_id = db.execute("SELECT id FROM cooling_centres WHERE is_open = 1 ORDER BY id").fetchone()[0]
     created = client.post(
         "/api/bookings", json={"request_id": saved_request["id"], "centre_id": centre_id},
@@ -259,7 +234,7 @@ def test_sqlite_audit_failure_rolls_back_request_and_all_events(
         )
     before = database_state(db_path)
 
-    with pytest.raises(sqlite3.IntegrityError, match="simulated request audit failure"):
+    with pytest.raises(IntegrityError, match="simulated request audit failure"):
         client.patch(
             f"/api/requests/{saved_request['id']}",
             json={"status": "in_progress", "priority": "urgent", "area": "Fictional District"},
@@ -270,48 +245,27 @@ def test_sqlite_audit_failure_rolls_back_request_and_all_events(
 
 
 def test_concurrent_request_audits_use_locked_current_values(
-    app, saved_request, db_path, monkeypatch
+    app, saved_request, db_path
 ):
     """Audit each serialised change from the row reread after acquiring its lock."""
     first_locked = Event()
     second_attempting = Event()
     connection_ids = set()
     connection_lock = Lock()
-    class CoordinatedConnection:
+    def before_execute(connection, cursor, statement, parameters, context, many):
         """Coordinate real SQLite transactions without replacing their writes."""
-
-        def __init__(self, connection, subject):
-            self.connection = connection
-            self.subject = subject
-
-        def __getattr__(self, name):
-            return getattr(self.connection, name)
-
-        def __enter__(self):
-            self.connection.__enter__()
-            return self
-
-        def __exit__(self, *args):
-            return self.connection.__exit__(*args)
-
-        def execute(self, sql, parameters=()):
-            if sql.strip().upper() == "BEGIN IMMEDIATE":
-                if self.subject == "first-editor":
-                    cursor = self.connection.execute(sql, parameters)
-                    first_locked.set()
-                    assert second_attempting.wait(timeout=10)
-                    return cursor
-                assert first_locked.wait(timeout=10)
-                second_attempting.set()
-            return self.connection.execute(sql, parameters)
-
-    def coordinated_db():
-        connection = get_db()
+        if statement.strip().upper() != "BEGIN IMMEDIATE":
+            return
         with connection_lock:
-            connection_ids.add(id(connection))
-        return CoordinatedConnection(connection, g.staff_user_id)
+            connection_ids.add(id(connection.connection.dbapi_connection))
+        if g.staff_user_id != "first-editor":
+            assert first_locked.wait(timeout=10)
+            second_attempting.set()
 
-    monkeypatch.setattr(request_routes, "get_db", coordinated_db)
+    def after_execute(connection, cursor, statement, parameters, context, many):
+        if statement.strip().upper() == "BEGIN IMMEDIATE" and g.staff_user_id == "first-editor":
+            first_locked.set()
+            assert second_attempting.wait(timeout=10)
 
     def update(subject, changes):
         with app.test_client() as worker:
@@ -321,17 +275,26 @@ def test_concurrent_request_audits_use_locked_current_values(
             )
             return response.status_code, response.get_json()
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(update, "first-editor", {"status": "in_progress", "priority": "high"})
-        assert first_locked.wait(timeout=10)
-        second = pool.submit(update, "second-editor", {"status": "resolved", "priority": "urgent"})
-        first_status, first_request = first.result(timeout=15)
-        second_status, second_request = second.result(timeout=15)
+    with app.app_context():
+        engine = get_engine()
+    sqlalchemy_event.listen(engine, "before_cursor_execute", before_execute)
+    sqlalchemy_event.listen(engine, "after_cursor_execute", after_execute)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(update, "first-editor", {"status": "in_progress", "priority": "high"})
+            assert first_locked.wait(timeout=10)
+            second = pool.submit(update, "second-editor", {"status": "resolved", "priority": "urgent"})
+            first_status, first_request = first.result(timeout=15)
+            second_status, second_request = second.result(timeout=15)
+    finally:
+        sqlalchemy_event.remove(engine, "before_cursor_execute", before_execute)
+        sqlalchemy_event.remove(engine, "after_cursor_execute", after_execute)
 
     assert (first_status, second_status) == (200, 200)
     assert len(connection_ids) == 2
     state = database_state(db_path)
-    assert state["support_requests"] == [second_request]
+    assert "deleted_at" not in second_request
+    assert state["support_requests"] == [{**second_request, "deleted_at": None}]
     assert second_request["updated_at"] > first_request["updated_at"] > saved_request["updated_at"]
     assert event_states(state["audit_logs"]) == [
         ("request.status_changed", {"status": "open"}, {"status": "in_progress"}),

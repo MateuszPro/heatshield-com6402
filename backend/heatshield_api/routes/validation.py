@@ -1,5 +1,10 @@
-# This file shares ID validation between booking, centre and request routes.
-# IDs must fit SQLite's positive signed 64-bit integer range.
+
+# Shared API Validation Utilities.
+# These functions validate record IDs used by Flask routes.
+# They reject invalid, negative or oversized identifiers.
+# IDs must fit the supported SQLite integer range.
+# Shared validation keeps behaviour consistent across APIs.
+
 
 MAX_RECORD_ID = 9223372036854775807
 

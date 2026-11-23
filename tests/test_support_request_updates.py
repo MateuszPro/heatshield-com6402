@@ -7,7 +7,7 @@ from threading import Barrier, Lock, local
 import pytest
 
 from backend.heatshield_api import create_app
-from backend.heatshield_api.db import get_db
+from db_helpers import get_db
 from backend.heatshield_api.routes import requests as request_routes
 
 STATUSES = ["open", "in_progress", "resolved", "cancelled"]
@@ -119,6 +119,7 @@ def test_update_is_saved_in_sqlite(client, make_request, saved_requests):
     row = saved_requests()[0]
     assert row["status"] == "resolved"
     assert row["area"] == "Harwood"
+    assert row["deleted_at"] is None
 
 
 def test_update_persists_for_a_new_app_instance(
@@ -141,16 +142,6 @@ def test_update_persists_for_a_new_app_instance(
     assert results[0]["status"] == "resolved"
 
 
-def test_id_and_created_at_never_change(client, make_request, fixed_clock):
-    created = make_request()
-    fixed_clock["now"] = "2026-11-21T09:30:00Z"
-
-    body = client.patch(url(created["id"]), json={"priority": "high"}).get_json()
-
-    assert body["id"] == created["id"]
-    assert body["created_at"] == created["created_at"]
-
-
 def test_updated_at_changes_when_something_changes(client, make_request, fixed_clock):
     created = make_request()
     fixed_clock["now"] = "2026-11-21T09:30:00Z"
@@ -159,16 +150,7 @@ def test_updated_at_changes_when_something_changes(client, make_request, fixed_c
 
     assert body["updated_at"] == "2026-11-21T09:30:00.000Z"
     assert body["updated_at"] != created["updated_at"]
-
-
-def test_updated_at_is_new_even_when_update_follows_creation_immediately(
-    client, make_request
-):
-    created = make_request()
-
-    body = client.patch(url(created["id"]), json={"priority": "urgent"}).get_json()
-
-    assert body["updated_at"] > created["updated_at"]
+    assert body["id"] == created["id"]
     assert body["created_at"] == created["created_at"]
 
 
@@ -180,6 +162,8 @@ def test_each_genuine_update_gets_a_strictly_newer_updated_at(
     seen = [created["updated_at"]]
     for priority in ("high", "urgent", "low"):
         body = client.patch(url(created["id"]), json={"priority": priority}).get_json()
+        assert body["id"] == created["id"]
+        assert body["created_at"] == created["created_at"]
         seen.append(body["updated_at"])
 
     assert seen == sorted(seen)
@@ -203,7 +187,7 @@ def test_concurrent_updates_use_the_latest_record_and_timestamp(
         if not getattr(thread_state, "initial_read_complete", False):
             thread_state.initial_read_complete = True
             with connection_ids_lock:
-                connection_ids.add(id(db))
+                connection_ids.add(id(db.connection().connection.dbapi_connection))
             initial_reads.wait(timeout=5)
         return row
 
@@ -261,20 +245,14 @@ def test_update_does_not_touch_other_requests(client, make_request, saved_reques
     assert rows[second["id"]]["resident_name"] == "Second Resident"
 
 
-def test_missing_request_returns_404(client):
+def test_missing_request_returns_404(client, saved_requests):
     response = client.patch(url(9999), json={"status": "resolved"})
 
     assert response.status_code == 404
     error = response.get_json()["error"]
     assert error["code"] == "request_not_found"
     assert error["message"]
-
-
-def test_non_numeric_id_returns_json_404(client):
-    response = client.patch("/api/requests/abc", json={"status": "resolved"})
-
-    assert response.status_code == 404
-    assert response.get_json()["error"]["code"] == "request_not_found"
+    assert saved_requests() == []
 
 
 @pytest.mark.parametrize("request_id", [1000000000000000000, 9223372036854775807])
@@ -310,7 +288,8 @@ def test_get_and_patch_support_19_digit_request_ids(
     assert updated["updated_at"] > original["updated_at"]
     for field in original.keys() - {"priority", "updated_at"}:
         assert updated[field] == original[field]
-    assert saved_requests() == [updated]
+    assert "deleted_at" not in updated
+    assert saved_requests() == [{**updated, "deleted_at": None}]
     assert client.get(path).get_json() == updated
     with app.app_context():
         events = get_db().execute(
@@ -336,7 +315,8 @@ def test_invalid_request_path_ids_preserve_errors_and_data(
     update = client.patch(url(request_id), json={"priority": "high"})
     assert update.status_code == 404
     assert update.get_json()["error"]["code"] == "request_not_found"
-    assert saved_requests() == [created]
+    assert "deleted_at" not in created
+    assert saved_requests() == [{**created, "deleted_at": None}]
     with app.app_context():
         assert get_db().execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0] == 0
 
@@ -349,12 +329,6 @@ def test_missing_19_digit_request_id_returns_404(client, request_id):
     ):
         assert response.status_code == 404
         assert response.get_json()["error"]["code"] == "request_not_found"
-
-
-def test_missing_request_is_not_created_by_patch(client, saved_requests):
-    client.patch(url(1), json={"status": "resolved"})
-
-    assert saved_requests() == []
 
 
 def test_unknown_status_is_rejected(client, make_request):

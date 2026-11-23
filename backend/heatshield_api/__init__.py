@@ -1,6 +1,17 @@
 
-# This file configures the Flask application and its shared database.
-# It registers authenticated request, booking and reporting API routes.
+# This file creates and configures the Flask application.
+# I used a layered architecture to separate API routes,
+# business logic and database operations.
+# It initialises SQLAlchemy and registers the API blueprints.
+# Each component has a clear responsibility, making the code
+# easier to maintain, test and extend.
+#
+# Start the Flask API from the project root.
+# python -m flask --app backend.heatshield_api:create_app run --no-reload --port 5000
+#
+# Check that Flask is responding.
+# python -m pytest tests/test_health.py -v
+
 
 from pathlib import Path
 

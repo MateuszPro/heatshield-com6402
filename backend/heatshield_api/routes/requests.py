@@ -1,4 +1,4 @@
-# This file validates, creates, updates and searches support requests.
+# This file validates, creates, updates, soft-deletes and searches support requests.
 # It enforces staff permissions and active-booking restrictions.
 # Request edits and their privacy-safe audit events share one transaction.
 
@@ -6,11 +6,13 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
+from sqlalchemy import func, or_, select
 
 from ..auth import require_permission
-from ..db import get_db
+from ..db import get_session, transaction
+from ..models import Booking, SupportRequest, optional_text
 from ..services.audit_service import PRIVATE_REQUEST_FIELDS
-from ..services.request_audit_service import record_request_changes
+from ..services.request_audit_service import record_request_changes, record_request_deletion
 from .validation import parse_path_id
 
 requests_bp = Blueprint("requests", __name__)
@@ -20,13 +22,14 @@ PRIORITIES = ("low", "medium", "high", "urgent")
 # Support request lifecycle values used by the booking eligibility rules.
 STATUSES = ("open", "in_progress", "resolved", "cancelled")
 REQUIRED_FIELDS = ("resident_name", "phone_number", "town_city", "area", "category")
-CREATE_FIELDS = REQUIRED_FIELDS + ("priority",)
+CREATE_FIELDS = REQUIRED_FIELDS + ("priority", "description")
 # Status can only be set by an update; every new request starts as "open".
 UPDATE_FIELDS = CREATE_FIELDS + ("status",)
 SEARCH_FIELDS = ("town_city", "area")
 FILTER_CHOICES = {"category": CATEGORIES, "status": STATUSES, "priority": PRIORITIES}
 LIST_PARAMETERS = ("q", "area") + tuple(FILTER_CHOICES)
 MAX_LENGTH = 100
+MAX_DESCRIPTION_LENGTH = 2000
 PHONE_FORMAT = re.compile(r"^\+?[0-9 ()-]+$")
 MIN_PHONE_DIGITS = 7
 MAX_PHONE_DIGITS = 15
@@ -101,6 +104,12 @@ def validate(data, allowed_fields, require_all):
     for field, value in values.items():
         if field in problems:
             continue
+        if field == "description":
+            try:
+                clean[field] = optional_text(value, field, MAX_DESCRIPTION_LENGTH)
+            except ValueError as error:
+                problems[field] = str(error)
+            continue
         if not isinstance(value, str):
             problems[field] = "Must be text."
             continue
@@ -124,14 +133,14 @@ def validate(data, allowed_fields, require_all):
     return clean, problems
 
 
-def find_request(db, request_id):
-    """Return the row for a valid SQLite URL ID, or None if invalid or missing."""
+def find_request(session, request_id):
+    """Return the model for a valid SQLite URL ID, or None if invalid or missing."""
     parsed_id = parse_path_id(request_id)
     if parsed_id is None:
         return None
-    return db.execute(
-        "SELECT * FROM support_requests WHERE id = ?", (parsed_id,)
-    ).fetchone()
+    return session.scalar(select(SupportRequest).where(
+        SupportRequest.id == parsed_id, SupportRequest.deleted_at.is_(None),
+    ).execution_options(populate_existing=True))
 
 
 @requests_bp.post("/api/requests")
@@ -147,39 +156,26 @@ def create_request():
 
     now = utc_now()
     clean.setdefault("priority", "medium")
-    db = get_db()
-    cursor = db.execute(
-        "INSERT INTO support_requests (resident_name, phone_number, town_city, area,"
-        " category, priority, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            clean["resident_name"],
-            clean["phone_number"],
-            clean["town_city"],
-            clean["area"],
-            clean["category"],
-            clean["priority"],
-            now,
-            now,
-        ),
-    )
-    db.commit()
-
-    row = db.execute(
-        "SELECT * FROM support_requests WHERE id = ?", (cursor.lastrowid,)
-    ).fetchone()
-    response = jsonify(dict(row))
+    session = get_session()
+    with transaction(session, write=True):
+        row = SupportRequest(**clean, created_at=now, updated_at=now)
+        session.add(row)
+        session.flush()
+        saved = row.as_dict()
+    response = jsonify(saved)
     response.status_code = 201
-    response.headers["Location"] = f"/api/requests/{row['id']}"
+    response.headers["Location"] = f"/api/requests/{saved['id']}"
     return response
 
 
 @requests_bp.patch("/api/requests/<request_id>")
 @require_permission("requests:write")
 def update_request(request_id):
-    db = get_db()
-    row = find_request(db, request_id)
-    if row is None:
-        return request_not_found()
+    session = get_session()
+    with transaction(session, write=False):
+        row = find_request(session, request_id)
+        if row is None:
+            return request_not_found()
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -191,73 +187,64 @@ def update_request(request_id):
     if problems:
         return error_response("Some fields are invalid.", problems)
 
-    db.execute("BEGIN IMMEDIATE")
-    try:
-        with db:
-            row = find_request(db, request_id)
-            if row is None:
-                return request_not_found()
+    # The initial existence check preserves error precedence. The locked read must
+    # refresh ORM state so another writer's committed values cannot remain cached.
+    session.expire_all()
+    with transaction(session, write=True):
+        row = find_request(session, request_id)
+        if row is None:
+            return request_not_found()
 
-            # Compare against the locked current row so concurrent updates serialize.
-            changes = {
-                field: value for field, value in clean.items() if row[field] != value
+        # Compare against the locked current row so concurrent updates serialize.
+        changes = {
+            field: value for field, value in clean.items() if getattr(row, field) != value
+        }
+        incompatible_change = (
+            ("category" in changes and changes["category"] != "cooling_space")
+            or changes.get("status") in ("resolved", "cancelled")
+        )
+        if incompatible_change:
+            # Check while holding the same write lock as booking creation.
+            active_booking = session.scalar(select(Booking.id).where(
+                Booking.request_id == row.id, Booking.status == "active"
+            ))
+            if active_booking is not None:
+                return error_response(
+                    "Cancel the active booking before changing its request "
+                    "category or closing the request.",
+                    status=409,
+                    code="active_booking_conflict",
+                )
+        if changes:
+            # Retain the locked row and project only approved audit values.
+            # Private values and the server timestamp never reach the audit writer.
+            audit_before = {
+                field: getattr(row, field)
+                for field in ("status", "category", "priority") if field in changes
             }
-            incompatible_change = (
-                ("category" in changes and changes["category"] != "cooling_space")
-                or changes.get("status") in ("resolved", "cancelled")
+            audit_after = {field: changes[field] for field in audit_before}
+            private_fields = sorted(PRIVATE_REQUEST_FIELDS.intersection(changes))
+            changes["updated_at"] = newer_than(row.updated_at)
+            # Column names come from the fixed field lists above, never from the client.
+            for field, value in changes.items():
+                setattr(row, field, value)
+            session.flush()
+            record_request_changes(
+                session,
+                row.id,
+                before=audit_before,
+                after=audit_after,
+                changed_private_fields=private_fields,
             )
-            if incompatible_change:
-                # Check while holding the same write lock as booking creation.
-                active_booking = db.execute(
-                    "SELECT 1 FROM bookings WHERE request_id = ? AND status = 'active'",
-                    (row["id"],),
-                ).fetchone()
-                if active_booking:
-                    return error_response(
-                        "Cancel the active booking before changing its request "
-                        "category or closing the request.",
-                        status=409,
-                        code="active_booking_conflict",
-                    )
-            if changes:
-                # Retain the locked row and project only approved audit values.
-                # Private values and the server timestamp never reach the audit writer.
-                previous_row = row
-                audit_before = {
-                    field: previous_row[field]
-                    for field in ("status", "category", "priority") if field in changes
-                }
-                audit_after = {field: changes[field] for field in audit_before}
-                private_fields = sorted(PRIVATE_REQUEST_FIELDS.intersection(changes))
-                changes["updated_at"] = newer_than(row["updated_at"])
-                # Column names come from the fixed field lists above, never from the client.
-                assignments = ", ".join(f"{column} = ?" for column in changes)
-                db.execute(
-                    f"UPDATE support_requests SET {assignments} WHERE id = ?",
-                    (*changes.values(), row["id"]),
-                )
-                row = find_request(db, request_id)
-                record_request_changes(
-                    db,
-                    previous_row["id"],
-                    before=audit_before,
-                    after=audit_after,
-                    changed_private_fields=private_fields,
-                )
 
-            return jsonify(dict(row))
-    except Exception:
-        if db.in_transaction:
-            db.rollback()
-        raise
+        return jsonify(row.as_dict())
 
 
 @requests_bp.get("/api/requests")
 @require_permission("requests:read")
 def list_requests():
     problems = {}
-    conditions = []
-    params = []
+    conditions = [SupportRequest.deleted_at.is_(None)]
 
     for name in request.args:
         if name not in LIST_PARAMETERS:
@@ -271,8 +258,7 @@ def list_requests():
             if value not in choices:
                 problems[name] = choices_message(choices)
             else:
-                conditions.append(f"{name} = ?")
-                params.append(value)
+                conditions.append(getattr(SupportRequest, name) == value)
 
     for name in ("area", "q"):
         if name not in request.args or name in problems:
@@ -285,25 +271,52 @@ def list_requests():
         elif len(value) > MAX_LENGTH:
             problems[name] = f"Must be at most {MAX_LENGTH} characters."
         elif name == "area":
-            conditions.append("heatshield_casefold(area) = heatshield_casefold(?)")
-            params.append(value)
-        else:
             conditions.append(
-                "("
-                + " OR ".join(
-                    f"INSTR(heatshield_casefold({field}), "
-                    "heatshield_casefold(?)) > 0"
-                    for field in SEARCH_FIELDS
-                )
-                + ")"
+                func.heatshield_casefold(SupportRequest.area) == func.heatshield_casefold(value)
             )
-            params.extend([value] * len(SEARCH_FIELDS))
+        else:
+            conditions.append(or_(
+                *(func.instr(
+                    func.heatshield_casefold(getattr(SupportRequest, field)),
+                    func.heatshield_casefold(value),
+                ) > 0 for field in SEARCH_FIELDS)
+            ))
 
     if problems:
         return error_response("Some search or filter parameters are invalid.", problems)
 
-    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
-    rows = get_db().execute(
-        f"SELECT * FROM support_requests{where} ORDER BY id", params
-    ).fetchall()
-    return jsonify({"count": len(rows), "results": [dict(row) for row in rows]})
+    session = get_session()
+    with transaction(session, write=False):
+        rows = session.scalars(select(SupportRequest).where(*conditions).order_by(SupportRequest.id))
+        results = [row.as_dict() for row in rows]
+    return jsonify({"count": len(results), "results": results})
+
+
+@requests_bp.delete("/api/requests/<request_id>")
+@require_permission("requests:write")
+def delete_request(request_id):
+    """Hide a request and audit the deletion without removing its history."""
+    parsed_id = parse_path_id(request_id)
+    if parsed_id is None:
+        return error_response("Request ID must be a positive integer in the supported range.")
+
+    session = get_session()
+    # Booking creation takes this same write lock before checking eligibility.
+    # Whichever operation commits first determines the other's valid outcome.
+    with transaction(session, write=True):
+        row = find_request(session, request_id)
+        if row is None:
+            return request_not_found()
+        active_booking = session.scalar(select(Booking.id).where(
+            Booking.request_id == parsed_id, Booking.status == "active",
+        ))
+        if active_booking is not None:
+            return error_response(
+                "Cancel the active booking before deleting its support request.",
+                status=409, code="active_booking_conflict",
+            )
+        row.deleted_at = utc_now()
+        row.updated_at = newer_than(row.updated_at)
+        session.flush()
+        record_request_deletion(session, row.id, deleted_at=row.deleted_at)
+    return "", 204

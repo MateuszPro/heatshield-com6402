@@ -13,9 +13,11 @@ from datetime import datetime, timedelta, timezone
 
 import jwt
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from backend.heatshield_api.auth import require_permission
-from backend.heatshield_api.db import get_db
+from backend.heatshield_api.db import get_session, transaction
+from backend.heatshield_api.models import CoolingCentre
 from backend.heatshield_api.services.audit_service import record_audit_event
 
 
@@ -67,6 +69,15 @@ DUPLICATE_REVIEWED = {
 }
 
 
+REQUEST_DELETED = {
+    "action": "request.deleted",
+    "entity_type": "support_request",
+    "entity_id": 1,
+    "before": {"deleted_at": None},
+    "after": {"deleted_at": "2026-11-23T12:00:00.123Z"},
+}
+
+
 @pytest.fixture
 def as_staff(app, auth_headers):
     """Run a function through the real JWT permission decorator."""
@@ -107,15 +118,9 @@ def save_event(as_staff, *, headers=None, body=None, **event):
     """Save an audit event inside a caller-owned transaction."""
 
     def operation():
-        db = get_db()
-        db.execute("BEGIN IMMEDIATE")
-        try:
-            event_id = record_audit_event(db, **event)
-            db.commit()
-            return event_id
-        except Exception:
-            db.rollback()
-            raise
+        db = get_session()
+        with transaction(db, write=True):
+            return record_audit_event(db, **event)
 
     return as_staff(operation, headers=headers, body=body)
 
@@ -146,6 +151,7 @@ def viewer_headers(app):
         pytest.param(CANCELLED, id="booking-cancelled"),
         pytest.param(REASSIGNMENT_REQUIRED, id="booking-reassignment-required"),
         pytest.param(DUPLICATE_REVIEWED, id="duplicate-reviewed"),
+        pytest.param(REQUEST_DELETED, id="request-deleted"),
         pytest.param(
             {
                 "action": "booking.reassigned",
@@ -281,6 +287,54 @@ def test_duplicate_review_creation_audit_has_no_before_state(as_staff, db_path):
     assert audit_rows(db_path) == []
 
 
+@pytest.mark.parametrize("timestamp", [
+    pytest.param("Fictional Resident", id="resident-name"),
+    pytest.param("07700 900123", id="telephone-number"),
+    pytest.param("Fictional private support details", id="description"),
+    pytest.param("2026-11-23T12:00:00.123+00:00", id="explicit-zero-offset"),
+    pytest.param("2026-11-23T13:00:00.123+01:00", id="nonzero-offset"),
+    pytest.param("2026-11-23T12:00:00.123", id="naive-time"),
+    pytest.param("2026-11-23 12:00:00.123Z", id="space-separator"),
+    pytest.param("2026-11-23T12:00:00Z", id="missing-milliseconds"),
+    pytest.param("2026-11-23T12:00:00.123456Z", id="microsecond-precision"),
+    pytest.param("2026-11-23T25:00:00.123Z", id="invalid-hour"),
+    pytest.param(True, id="boolean"),
+    pytest.param(123, id="number"),
+    pytest.param({"resident_name": "Fictional Resident"}, id="nested-private-value"),
+    pytest.param(None, id="null-deletion-time"),
+])
+def test_deletion_audit_rejects_private_or_noncanonical_timestamps(as_staff, db_path, timestamp):
+    """Only the canonical UTC millisecond timestamp may enter deletion history."""
+    with pytest.raises(ValueError):
+        save_event(as_staff, **{**REQUEST_DELETED, "after": {"deleted_at": timestamp}})
+    assert audit_rows(db_path) == []
+
+
+@pytest.mark.parametrize("changes", [
+    pytest.param({"before": None}, id="missing-before-state"),
+    pytest.param({"after": None}, id="missing-after-state"),
+    pytest.param({"before": {"deleted_at": "2026-11-23T11:00:00.000Z"}},
+                 id="already-deleted-before-state"),
+])
+def test_deletion_audit_requires_an_undeleted_to_deleted_transition(as_staff, db_path, changes):
+    with pytest.raises(ValueError):
+        save_event(as_staff, **{**REQUEST_DELETED, **changes})
+    assert audit_rows(db_path) == []
+
+
+@pytest.mark.parametrize("state", ["before", "after"])
+@pytest.mark.parametrize("field,value", [
+    ("resident_name", "Fictional Resident"),
+    ("phone_number", "07700 900123"),
+    ("description", "Fictional private support details"),
+])
+def test_deletion_audit_rejects_extra_private_fields(as_staff, db_path, state, field, value):
+    event = {**REQUEST_DELETED, state: {**REQUEST_DELETED[state], field: value}}
+    with pytest.raises(ValueError, match="unapproved field"):
+        save_event(as_staff, **event)
+    assert audit_rows(db_path) == []
+
+
 @pytest.mark.parametrize(
     "before, after",
     [
@@ -348,8 +402,8 @@ def test_service_rejects_calls_outside_a_request(app):
     """An application context alone is not proof of staff identity."""
 
     with app.app_context():
-        db = get_db()
-        db.execute("BEGIN IMMEDIATE")
+        db = get_session()
+        db.connection(execution_options={"heatshield_write": True})
         with pytest.raises(PermissionError):
             record_audit_event(db, **CREATED)
         db.rollback()
@@ -359,8 +413,8 @@ def test_service_rejects_unverified_staff(app, db_path):
     """Do not accept a request that bypasses authentication."""
 
     with app.test_request_context("/api/bookings"):
-        db = get_db()
-        db.execute("BEGIN IMMEDIATE")
+        db = get_session()
+        db.connection(execution_options={"heatshield_write": True})
         with pytest.raises(PermissionError):
             record_audit_event(db, **CREATED)
         db.rollback()
@@ -451,7 +505,7 @@ def test_audit_requires_a_caller_owned_transaction(as_staff, db_path):
     """The audit service must not start transactions itself."""
 
     def operation():
-        return record_audit_event(get_db(), **CREATED)
+        return record_audit_event(get_session(), **CREATED)
 
     with pytest.raises(RuntimeError, match="active database transaction"):
         as_staff(operation)
@@ -463,10 +517,10 @@ def test_audit_service_never_commits_a_transaction(as_staff, db_path):
     """Uncommitted events must not be visible to another connection."""
 
     def operation():
-        db = get_db()
-        db.execute("BEGIN IMMEDIATE")
+        db = get_session()
+        db.connection(execution_options={"heatshield_write": True})
         record_audit_event(db, **CREATED)
-        assert db.in_transaction is True
+        assert db.in_transaction() is True
         assert audit_rows(db_path) == []
         db.rollback()
 
@@ -484,10 +538,11 @@ def test_audit_and_centre_change_commit_together(as_staff, db_path):
         connection.commit()
 
     def operation():
-        db = get_db()
-        db.execute("BEGIN IMMEDIATE")
+        db = get_session()
+        db.connection(execution_options={"heatshield_write": True})
         try:
-            db.execute("UPDATE cooling_centres SET is_open = 0 WHERE id = 1")
+            db.get(CoolingCentre, 1).is_open = False
+            db.flush()
             record_audit_event(db, **CLOSED)
             db.commit()
         except Exception:
@@ -524,15 +579,18 @@ def test_failed_audit_can_roll_back_the_business_change(as_staff, db_path):
         connection.commit()
 
     def operation():
-        db = get_db()
-        db.execute("BEGIN IMMEDIATE")
-        db.execute("UPDATE cooling_centres SET is_open = 0 WHERE id = 1")
+        db = get_session()
+        db.connection(execution_options={"heatshield_write": True})
+        db.get(CoolingCentre, 1).is_open = False
+        db.flush()
 
-        with pytest.raises(sqlite3.IntegrityError, match="simulated audit failure"):
+        with pytest.raises(IntegrityError, match="simulated audit failure"):
             record_audit_event(db, **CLOSED)
 
-        # The audit function itself has neither committed nor rolled back.
-        assert db.in_transaction is True
+        # SQLAlchemy rolls back a failed flush and leaves the caller responsible
+        # for clearing the inactive session transaction. Nothing is committed.
+        assert db.in_transaction() is True
+        assert db.is_active is False
         db.rollback()
 
     as_staff(operation)

@@ -13,7 +13,7 @@ import pytest
 from openapi_schema_validator import OAS30Validator, oas30_format_checker
 from openapi_spec_validator import OpenAPIV30SpecValidator
 
-from backend.heatshield_api.db import get_db
+from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
 
@@ -67,6 +67,10 @@ def assert_response(specification, path, method, response, status):
     """Validate an observed body, media type and documented response headers."""
     assert response.status_code == status, response.get_data(as_text=True)
     documented = resolve(specification, specification["paths"][path][method]["responses"][str(status)])
+    if status == 204:
+        assert "content" not in documented
+        assert response.get_data() == b""
+        return None
     media = documented["content"][response.mimetype]
     body = response.get_json() if response.is_json else response.get_data(as_text=True)
     validate_value(specification, media["schema"], body)
@@ -152,7 +156,7 @@ def test_real_success_responses_match_every_documented_operation(
 ):
     """Exercise each representation once, including review replay and CSV output."""
     with app.app_context():
-        seed_cooling_centres(get_db())
+        seed_cooling_centres(get_session())
     covered = set()
 
     def call(path, method="get", *, identifiers=None, status=200, **options):
@@ -163,7 +167,10 @@ def test_real_success_responses_match_every_documented_operation(
         return body
 
     call("/api/health")
-    source = call("/api/requests", "post", json=valid_payload, status=201)
+    source = call("/api/requests", "post", json={
+        **valid_payload, "description": "Fictional resident needs a quiet seat."
+    }, status=201)
+    assert source["description"] == "Fictional resident needs a quiet seat."
     candidate = call("/api/requests", "post", json={**valid_payload, "area": "Fictional Ward"}, status=201)
     identifiers = {"request_id": source["id"]}
     call("/api/requests")
@@ -181,7 +188,10 @@ def test_real_success_responses_match_every_documented_operation(
     call(review_path, identifiers=identifiers)
 
     centres = call("/api/centres")
+    assert all({"area", "opening_hours"} <= centre.keys() for centre in centres)
     first, second = [centre for centre in centres if centre["is_open"]]
+    detail = call("/api/centres/{centre_id}", identifiers={"centre_id": first["id"]})
+    assert detail == first
     booking = call(
         "/api/bookings", "post", status=201,
         json={"request_id": source["id"], "centre_id": first["id"]},
@@ -199,6 +209,7 @@ def test_real_success_responses_match_every_documented_operation(
         "/api/bookings/{booking_id}", "patch",
         identifiers={"booking_id": booking["id"]}, json={"status": "cancelled"},
     )
+    call("/api/requests/{request_id}", "delete", identifiers=identifiers, status=204)
     expected = {
         (path, method) for path, item in specification["paths"].items()
         for method in item if method in METHODS
@@ -225,6 +236,11 @@ def test_observed_error_bodies_match_documented_statuses(
     detail = "/api/requests/{request_id}"
     assert_response(specification, detail, "get", authorised_client.get("/api/requests/999"), 404)
     assert_response(specification, detail, "get", authorised_client.get("/api/requests/not-an-id"), 400)
+    assert_response(specification, detail, "delete", authorised_client.delete("/api/requests/not-an-id"), 400)
+    assert_response(specification, detail, "delete", authorised_client.delete("/api/requests/999"), 404)
+    centre_detail = "/api/centres/{centre_id}"
+    assert_response(specification, centre_detail, "get", authorised_client.get("/api/centres/not-an-id"), 400)
+    assert_response(specification, centre_detail, "get", authorised_client.get("/api/centres/999"), 404)
     invalid_update = authorised_client.patch("/api/requests/not-an-id", json={"priority": "high"})
     assert_response(specification, detail, "patch", invalid_update, 404)
     unmatched_booking = app.test_client().get("/api/bookings/not-an-id")

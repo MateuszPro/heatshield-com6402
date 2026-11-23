@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "HeatShield Flask API",
-    "version": "0.2",
-    "description": "Implemented staff API only. All examples use fictional data. Existing Django JWT authentication remains mandatory for protected operations; no token-issuing HTTP endpoint exists here. API errors use the documented JSON envelope when a handler/authentication decorator handles them. Unmatched paths and unsupported methods retain Flask HTML 404/405 responses; unexpected failures have no stable JSON contract. Automatic HEAD/OPTIONS and development-only documentation resources (/api/docs/ and /api/openapi.json) are not business operations in this specification. Planned AI endpoints and deferred frontend controls are not included."
+    "version": "0.4",
+    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. AI suggestion and approval operations are managed separately from this API contract."
   },
   "servers": [
     {
@@ -71,7 +71,7 @@
           "Requests"
         ],
         "summary": "List, search and filter support requests",
-        "description": "Requires `requests:read`. Returns all matching requests ordered by ID; no pagination. Filters combine with AND. Unknown/repeated query keys, blank values, NUL characters and invalid choices return 400; free-text length limits apply after trimming.",
+        "description": "Requires `requests:read`. Returns all matching requests ordered by ID; no pagination. Filters combine with AND. Unknown/repeated query keys, blank values, NUL characters and invalid choices return 400; free-text length limits apply after trimming. All results and count exclude soft-deleted requests; there is no include-deleted parameter.",
         "x-required-permissions": [
           "requests:read"
         ],
@@ -96,7 +96,8 @@
                       "status": "open",
                       "priority": "medium",
                       "created_at": "2026-11-22T10:00:00.123Z",
-                      "updated_at": "2026-11-22T10:00:00.123Z"
+                      "updated_at": "2026-11-22T10:00:00.123Z",
+                      "description": null
                     }
                   ]
                 }
@@ -195,7 +196,7 @@
           "Requests"
         ],
         "summary": "Create a support request",
-        "description": "Requires `requests:write`. Creates an open request. Strings are trimmed before validation; default priority is medium. Creation is not audited by the current implementation.",
+        "description": "Requires `requests:write`. Creates an open request. Strings are trimmed before validation; default priority is medium. Creation is not audited by the current implementation. Optional description is private validated text; absent values are null. Internal deleted_at is server-managed, defaults to null and cannot be supplied or returned.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -217,7 +218,8 @@
                   "status": "open",
                   "priority": "medium",
                   "created_at": "2026-11-22T10:00:00.123Z",
-                  "updated_at": "2026-11-22T10:00:00.123Z"
+                  "updated_at": "2026-11-22T10:00:00.123Z",
+                  "description": null
                 }
               }
             },
@@ -293,7 +295,7 @@
           "Requests"
         ],
         "summary": "Retrieve one support request",
-        "description": "Requires `requests:read`. Returns the stored request representation without changing it. Private response uses Cache-Control: no-store.",
+        "description": "Requires `requests:read`. Returns the non-deleted request representation without changing it; a deleted request is treated as missing. Internal deleted_at is omitted. Private response uses Cache-Control: no-store.",
         "x-required-permissions": [
           "requests:read"
         ],
@@ -315,7 +317,8 @@
                   "status": "open",
                   "priority": "medium",
                   "created_at": "2026-11-22T10:00:00.123Z",
-                  "updated_at": "2026-11-22T10:00:00.123Z"
+                  "updated_at": "2026-11-22T10:00:00.123Z",
+                  "description": null
                 }
               }
             },
@@ -352,7 +355,7 @@
             }
           },
           "404": {
-            "description": "No request exists with that valid ID.",
+            "description": "No non-deleted request exists with that valid ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -389,7 +392,7 @@
             "name": "request_id",
             "in": "path",
             "required": true,
-            "description": "Positive SQLite ID as decimal text; leading zeroes are allowed. GET rejects invalid values with JSON 400; PATCH preserves JSON 404.",
+            "description": "Positive SQLite ID as ASCII decimal text; leading zeroes are allowed. GET and DELETE reject invalid values with JSON 400; PATCH preserves JSON 404.",
             "schema": {
               "$ref": "#/components/schemas/PathId"
             },
@@ -403,7 +406,7 @@
           "Requests"
         ],
         "summary": "Update allowed support-request fields",
-        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable.",
+        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable. Optional description can be updated or cleared; auditing records only its field name. Deleted requests return 404 and cannot be updated. Internal deleted_at cannot be supplied.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -425,7 +428,8 @@
                   "status": "open",
                   "priority": "high",
                   "created_at": "2026-11-22T10:00:00.123Z",
-                  "updated_at": "2026-11-22T10:01:00.000Z"
+                  "updated_at": "2026-11-22T10:01:00.000Z",
+                  "description": null
                 }
               }
             }
@@ -451,7 +455,7 @@
             }
           },
           "404": {
-            "description": "Missing request or invalid path ID, including malformed, zero or out-of-range values. PATCH intentionally retains its existing 404 contract.",
+            "description": "Missing or deleted request, or invalid path ID including malformed, zero or out-of-range values. PATCH intentionally retains its existing 404 contract.",
             "content": {
               "application/json": {
                 "schema": {
@@ -508,7 +512,7 @@
             "name": "request_id",
             "in": "path",
             "required": true,
-            "description": "Positive SQLite ID as decimal text; leading zeroes are allowed. GET rejects invalid values with JSON 400; PATCH preserves JSON 404.",
+            "description": "Positive SQLite ID as ASCII decimal text; leading zeroes are allowed. GET and DELETE reject invalid values with JSON 400; PATCH preserves JSON 404.",
             "schema": {
               "$ref": "#/components/schemas/PathId"
             },
@@ -528,6 +532,102 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteRequest",
+        "tags": [
+          "Requests"
+        ],
+        "summary": "Soft-delete a support request",
+        "description": "Requires `requests:write`. Under BEGIN IMMEDIATE, re-reads the request and rejects any active booking without cancelling it. Sets an internal server-generated deleted_at and records one staff-attributed request.deleted event in the same transaction. Audit details contain only the deletion timestamp; audit failure rolls back deletion. The original request and booking/review history remain stored. Deleted requests disappear from ordinary retrieval, lists, searches, updates, duplicate candidates and review-history responses, and cannot receive new bookings. Repeating deletion returns 404 without another successful audit event. Deletion is separate from cancelled status. Send no request body; success has no response body.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text; leading zeroes are allowed. GET and DELETE reject invalid values with JSON 400; PATCH preserves JSON 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Request soft-deleted successfully. No response body."
+          },
+          "400": {
+            "description": "Malformed, zero or out-of-range request ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No non-deleted request exists with that valid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request has an active booking; cancel it separately before deleting the request. No changes are saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "active_booking_conflict",
+                    "message": "Cancel the active booking before deleting its support request."
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
       }
     },
     "/api/requests/{request_id}/duplicate-candidates": {
@@ -537,7 +637,7 @@
           "Duplicate reviews"
         ],
         "summary": "List pending exact possible duplicates",
-        "description": "Requires `requests:read`. Both requests must be open/in_progress, have identical category, and nonblank matching normalised name/phone/town. Names/towns use NFC, casefold and collapsed whitespace; phones remove only ASCII spaces, parentheses and hyphens, preserving leading zeroes and international + prefixes. Area/bookings do not determine identity. No fuzzy or AI matching. One snapshot supplies source, candidates and review status. Candidates are ID-ordered and exclude pairs already reviewed at both current versions; a still-matching pair reappears only after a genuine edit.",
+        "description": "Requires `requests:read`. Both requests must be open/in_progress, have identical category, and nonblank matching normalised name/phone/town. Names/towns use NFC, casefold and collapsed whitespace; phones remove only ASCII spaces, parentheses and hyphens, preserving leading zeroes and international + prefixes. Area/bookings do not determine identity. No fuzzy or AI matching. One snapshot supplies source, candidates and review status. Candidates are ID-ordered and exclude pairs already reviewed at both current versions; a still-matching pair reappears only after a genuine edit. Deleted requests cannot be sources or candidates.",
         "x-required-permissions": [
           "requests:read"
         ],
@@ -594,7 +694,7 @@
             }
           },
           "404": {
-            "description": "No request exists with that valid ID.",
+            "description": "Source request is missing or deleted; review submissions also reject a missing or deleted candidate, including retries.",
             "content": {
               "application/json": {
                 "schema": {
@@ -647,7 +747,7 @@
           "Duplicate reviews"
         ],
         "summary": "Read immutable review history",
-        "description": "Requires `requests:read`. Returns decisions involving this request in either pair order, ordered by review ID. Both current versions are read in one snapshot to derive is_current.",
+        "description": "Requires `requests:read`. Returns decisions involving this request in either pair order, ordered by review ID. Both current versions are read in one snapshot to derive is_current. Deleted sources return 404. Pairs with any deleted member are omitted from this response while their immutable stored history is retained. No resident details are included.",
         "x-required-permissions": [
           "requests:read"
         ],
@@ -711,7 +811,7 @@
             }
           },
           "404": {
-            "description": "No request exists with that valid ID.",
+            "description": "Source request is missing or deleted; review submissions also reject a missing or deleted candidate, including retries.",
             "content": {
               "application/json": {
                 "schema": {
@@ -762,7 +862,7 @@
           "Duplicate reviews"
         ],
         "summary": "Accept or reject an exact possible duplicate",
-        "description": "Requires `requests:write`. Under BEGIN IMMEDIATE, both requests and existing reviews are re-read. IDs and versions are canonicalised together. Same-decision current/historical replay returns the original row without writes, before stale/eligibility checks. Opposite same-version decisions conflict. New decisions require both current versions and current matching eligibility. Review and one audit event commit together. Acceptance never changes requests/bookings. Decisions cannot be overwritten; future correction needs a separate append-only workflow. Responses are not cached.",
+        "description": "Requires `requests:write`. Under BEGIN IMMEDIATE, both requests and existing reviews are re-read. IDs and versions are canonicalised together. Missing or deleted members return 404 before replay. For two non-deleted members, same-decision current/historical replay returns the original row without writes, before stale/eligibility checks. Opposite same-version decisions conflict. New decisions require both current versions and current matching eligibility. Review and one audit event commit together. Acceptance never changes requests/bookings. Decisions cannot be overwritten; future correction needs a separate append-only workflow. Responses are not cached.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -799,7 +899,7 @@
             }
           },
           "200": {
-            "description": "Exact retry of an existing current or historical decision; original row returned unchanged.",
+            "description": "Exact retry of an existing current or historical decision while both requests are non-deleted; original row returned unchanged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -850,7 +950,7 @@
             }
           },
           "404": {
-            "description": "Either source or candidate request is missing.",
+            "description": "Source request is missing or deleted; review submissions also reject a missing or deleted candidate, including retries.",
             "content": {
               "application/json": {
                 "schema": {
@@ -955,7 +1055,7 @@
           "Centres"
         ],
         "summary": "List centres and current availability",
-        "description": "Requires `bookings:read`. Centres are ordered by ID. Availability counts active bookings only; closed centres report zero. Existing route ignores query parameters.",
+        "description": "Requires `bookings:read`. Centres are ordered by ID. Availability counts active bookings only; closed centres report zero. Existing route ignores query parameters. Includes optional area and informational opening_hours; null values preserve centres without these details. is_open remains the operational availability rule.",
         "x-required-permissions": [
           "bookings:read"
         ],
@@ -976,7 +1076,9 @@
                     "name": "Fictional Cooling Centre",
                     "capacity": 10,
                     "is_open": true,
-                    "available_places": 9
+                    "available_places": 9,
+                    "area": "Bolton",
+                    "opening_hours": "09:00-18:00"
                   }
                 ]
               }
@@ -1021,7 +1123,9 @@
                   "name": "Fictional Cooling Centre",
                   "capacity": 10,
                   "is_open": false,
-                  "available_places": 0
+                  "available_places": 0,
+                  "area": "Bolton",
+                  "opening_hours": "09:00-18:00"
                 }
               }
             }
@@ -1222,7 +1326,7 @@
           "Bookings"
         ],
         "summary": "Book a cooling-centre place",
-        "description": "Requires `bookings:write`. Requires an open/in_progress cooling_space request and an open centre with spare capacity. BEGIN IMMEDIATE serialises validation, creation and auditing. A request can have only one active booking. No request or centre is created implicitly.",
+        "description": "Requires `bookings:write`. Requires an open/in_progress cooling_space request and an open centre with spare capacity. BEGIN IMMEDIATE serialises validation, creation and auditing. A request can have only one active booking. No request or centre is created implicitly. A deleted request is treated as missing and returns 404 before other booking eligibility checks.",
         "x-required-permissions": [
           "bookings:write"
         ],
@@ -1609,7 +1713,7 @@
           "Bookings"
         ],
         "summary": "Move a flagged booking to another centre",
-        "description": "Requires `bookings:write`. Requires an active booking flagged for reassignment, a still-eligible request and a different open centre with spare capacity. Validation, movement and auditing share one write transaction. Keeps booking ID/created_at, clears the flag and advances updated_at. A retry after success returns 409 invalid_reassignment.",
+        "description": "Requires `bookings:write`. Requires an active booking flagged for reassignment, a still-eligible request and a different open centre with spare capacity. Validation, movement and auditing share one write transaction. Keeps booking ID/created_at, clears the flag and advances updated_at. A retry after success returns 409 invalid_reassignment. A deleted linked request is treated as missing.",
         "x-required-permissions": [
           "bookings:write"
         ],
@@ -1794,7 +1898,7 @@
           "Reports"
         ],
         "summary": "Read current request and booking totals as JSON or CSV",
-        "description": "Requires `requests:read` and `bookings:read`. Both read permissions are required in the same JWT. Aggregates are read from one explicit SQLite snapshot. Requests are counted directly, not multiplied through bookings. Fixed zero buckets are included; reassignment counts only active flagged bookings. Output has no resident details, identifiers, area-level data or free text. Separate reports may differ after writes. CSV uses allowlisted labels and integer counts only. All responses use no-store and nosniff.",
+        "description": "Requires `requests:read` and `bookings:read`. Both read permissions are required in the same JWT. Aggregates are read from one explicit SQLite snapshot. Request total and every request status/category bucket count only rows where deleted_at IS NULL, including non-deleted resolved/cancelled requests. Requests are counted directly, not multiplied through bookings. Booking totals/status buckets retain all historical bookings independently of request deletion; booking total can exceed request total. Fixed zero buckets are included; reassignment counts only active flagged bookings. Output has no resident details, identifiers, area-level data or free text. Separate reports may differ after writes. CSV uses allowlisted labels and integer counts only. All responses use no-store and nosniff.",
         "x-required-permissions": [
           "requests:read",
           "bookings:read"
@@ -1922,6 +2026,100 @@
           }
         ]
       }
+    },
+    "/api/centres/{centre_id}": {
+      "get": {
+        "operationId": "getCentre",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Retrieve one centre and its current availability",
+        "description": "Requires `bookings:read`. Returns exactly the same centre representation and availability calculation as GET /api/centres. Availability is capacity minus active bookings, clamped to zero; a closed centre always reports zero available places. opening_hours is informational and is_open is the operational status. This retrieval does not change records or write audit events.",
+        "x-required-permissions": [
+          "bookings:read"
+        ],
+        "parameters": [
+          {
+            "name": "centre_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text, within 1 to 9223372036854775807. Leading zeroes are allowed; malformed, zero and oversized values return JSON 400.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing centre and its current availability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Centre"
+                },
+                "example": {
+                  "id": 2,
+                  "name": "Fictional Cooling Centre",
+                  "capacity": 10,
+                  "is_open": true,
+                  "available_places": 9,
+                  "area": "Bolton",
+                  "opening_hours": "09:00-18:00"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed, zero or out-of-range centre ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No centre exists with that valid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "centre_not_found",
+                    "message": "Cooling centre does not exist."
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1949,7 +2147,7 @@
       "RequestVersion": {
         "type": "string",
         "minLength": 1,
-        "description": "Exact stored update version. Treat as opaque text and copy unchanged; historical ISO representations may differ from new UTC millisecond timestamps.",
+        "description": "Opaque exact updated_at value of a support request. Copy it unchanged from the current response when recording a duplicate-review decision.",
         "example": "2026-11-22T10:00:00.123Z",
         "pattern": "\\S"
       },
@@ -2034,7 +2232,8 @@
           "status",
           "priority",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "description"
         ],
         "properties": {
           "id": {
@@ -2054,25 +2253,32 @@
           },
           "category": {
             "type": "string",
-            "description": "Normally cooling_space, welfare_visit or practical_assistance; reads preserve persisted legacy values."
+            "description": "One of cooling_space, welfare_visit or practical_assistance, enforced by a database check."
           },
           "status": {
             "type": "string",
-            "description": "Normally open, in_progress, resolved or cancelled; reads preserve persisted legacy values."
+            "description": "API accepts open, in_progress, resolved or cancelled. Reads return stored values; deletion is tracked separately in the internal deleted_at column."
           },
           "priority": {
             "type": "string",
-            "description": "Normally low, medium, high or urgent; reads preserve persisted legacy values."
+            "description": "API accepts low, medium, high or urgent. Reads return stored values."
           },
           "created_at": {
             "type": "string",
-            "description": "Stored creation time. New values use UTC ISO 8601 milliseconds; historical values are returned unchanged."
+            "description": "Server-generated creation timestamp, returned as stored in UTC ISO 8601 notation."
           },
           "updated_at": {
             "$ref": "#/components/schemas/RequestVersion"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000,
+            "pattern": "^[^\\u0000]*$",
+            "description": "Private support needs, or null when absent. Values never appear in audit details, duplicate-review history or aggregate reports. Valid Unicode is preserved; NUL and unpaired Unicode surrogates are rejected on input."
           }
         },
-        "description": "Existing request representation. Private resident details require requests:read or a successful authorised write. Historical values are returned without coercion."
+        "description": "Non-deleted request representation. Private resident details require requests:read or a successful authorised write. The ORM model also has nullable text deleted_at: null means visible and a server timestamp means soft-deleted. deleted_at is internal-only and deliberately absent from this response schema; deleted records return 404 from detail/update APIs and are excluded from lists."
       },
       "CreateRequest": {
         "type": "object",
@@ -2108,9 +2314,12 @@
           },
           "priority": {
             "$ref": "#/components/schemas/PriorityInput"
+          },
+          "description": {
+            "$ref": "#/components/schemas/DescriptionInput"
           }
         },
-        "description": "Only listed fields are accepted. Priority defaults to medium. ID, status and timestamps are server-controlled on creation."
+        "description": "Only listed fields are accepted. Priority defaults to medium. ID, status and timestamps are server-controlled on creation. Description defaults to null."
       },
       "UpdateRequest": {
         "type": "object",
@@ -2142,10 +2351,13 @@
           },
           "status": {
             "$ref": "#/components/schemas/StatusInput"
+          },
+          "description": {
+            "$ref": "#/components/schemas/DescriptionInput"
           }
         },
         "minProperties": 1,
-        "description": "Supply at least one allowed field. ID and created_at cannot be changed. Normalisation and validation match creation."
+        "description": "Supply at least one allowed field. ID and created_at cannot be changed. Normalisation and validation match creation. Description may be cleared with null or blank text; omission preserves it."
       },
       "RequestList": {
         "type": "object",
@@ -2175,7 +2387,9 @@
           "name",
           "capacity",
           "is_open",
-          "available_places"
+          "available_places",
+          "area",
+          "opening_hours"
         ],
         "properties": {
           "id": {
@@ -2195,6 +2409,20 @@
             "type": "integer",
             "minimum": 0,
             "description": "Capacity minus active bookings, clamped at zero. Closed centres always report zero."
+          },
+          "area": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 100,
+            "pattern": "^[^\\u0000]*$",
+            "description": "Optional centre district or location, trimmed by ORM validation; null when absent. NUL and unpaired Unicode surrogates are rejected; valid Unicode is preserved."
+          },
+          "opening_hours": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "Optional informational 24-hour range HH:MM-HH:MM. Overnight ranges are permitted. No scheduling rule is inferred; is_open controls bookability.",
+            "example": "09:00-18:00"
           }
         }
       },
@@ -2610,7 +2838,14 @@
             }
           }
         },
-        "description": "One consistent SQLite snapshot. Fixed buckets are always present, including zeroes. Unknown buckets cover unexpected persisted request values; no personal data or identifiers are returned."
+        "description": "One consistent SQLite snapshot. Fixed buckets are always present, including zeroes. Unknown buckets cover unexpected persisted request values; no personal data or identifiers are returned. Request counts exclude every soft-deleted request, while booking counts retain all stored history independently. Request status/category buckets each sum to request total; booking status buckets sum to booking total. No personal information is exposed."
+      },
+      "DescriptionInput": {
+        "type": "string",
+        "nullable": true,
+        "pattern": "^[^\\u0000]*$",
+        "description": "Optional private support needs. Surrounding whitespace is stripped; at most 2000 characters after trimming, with no NUL or unpaired Unicode surrogates. Valid Unicode, including accented text, emoji and line breaks, is preserved. Missing on creation, null or blank text stores null. Omission on PATCH preserves the existing value. Wrong JSON types are rejected.",
+        "example": "Fictional resident needs a quiet place to cool down."
       }
     },
     "responses": {

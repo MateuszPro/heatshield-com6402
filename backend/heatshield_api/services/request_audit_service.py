@@ -1,17 +1,32 @@
-# This file records the permitted audit details for support-request edits.
-# It receives safe values and private field names, never resident details.
-# It uses the request update's connection without owning its transaction.
+
+# This service prepares audit records for support-request changes.
+# It records permitted status updates, field changes and deletion.
+# Private resident information is excluded from saved audit data.
+# It uses the same SQLAlchemy session as the request operation.
+# The request operation controls the database transaction.
+# This keeps request changes and their audit history consistent.
+
+
 
 from .audit_service import record_audit_event
 
 
+def record_request_deletion(session, request_id, *, deleted_at):
+    """Record only the server timestamp; the verified actor comes from auth."""
+    record_audit_event(
+        session, action="request.deleted", entity_type="support_request",
+        entity_id=request_id, before={"deleted_at": None},
+        after={"deleted_at": deleted_at},
+    )
+
+
 def record_request_changes(
-    connection, request_id, *, before, after, changed_private_fields
+    session, request_id, *, before, after, changed_private_fields
 ):
     """Record status and other actual changes inside the caller's transaction."""
     if "status" in after:
         record_audit_event(
-            connection,
+            session,
             action="request.status_changed",
             entity_type="support_request",
             entity_id=request_id,
@@ -29,7 +44,7 @@ def record_request_changes(
     if update_after:
         # Private-only edits have no permitted before-values to retain.
         record_audit_event(
-            connection,
+            session,
             action="request.updated",
             entity_type="support_request",
             entity_id=request_id,

@@ -1,0 +1,3 @@
+Flask business-database migrations only. Django maintains its own migrations.
+Review every generated revision for SQLite CHECK constraints, foreign keys,
+triggers, data preservation and backfills. Never delete a populated database.

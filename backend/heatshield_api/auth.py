@@ -1,9 +1,13 @@
 
-# This file protects the Flask API from unauthorised access.
-# It checks authentication tokens sent by Django.
-# It verifies the staff member's identity and permissions.
-# Invalid or expired tokens are rejected.
-# The verified staff ID is stored for use by other functions.
+
+# This module protects the Flask API using JWT authentication.
+# Staff sign in through Django, which issues short-lived tokens.
+# Flask verifies each token's signature, expiry and permissions.
+# Unauthorised users cannot perform protected operations.
+# Verified staff identity is also used for audit logging.
+# Different permissions control reading and changing records.
+
+
 
 from functools import wraps
 

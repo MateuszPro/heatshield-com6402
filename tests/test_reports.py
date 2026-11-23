@@ -5,37 +5,22 @@
 import csv
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from io import StringIO
 
-import jwt
 import pytest
+from sqlalchemy import event
 
-from backend.heatshield_api.db import get_db
+from auth_helpers import staff_headers
+from db_helpers import get_db
+from backend.heatshield_api.db import get_engine, get_session
+from backend.heatshield_api.models import SupportRequest
 
 
 REQUEST_STATUSES = ("open", "in_progress", "resolved", "cancelled", "unknown")
 REQUEST_CATEGORIES = ("cooling_space", "welfare_visit", "practical_assistance", "unknown")
 BOOKING_STATUSES = ("active", "cancelled")
 TIMESTAMP = "2026-11-22T10:00:00.000Z"
-
-
-def read_headers(app, permissions):
-    """Sign only the explicitly granted permissions for a fictional staff member."""
-    now = datetime.now(timezone.utc)
-    token = jwt.encode(
-        {
-            "sub": "fictional-report-reader",
-            "iss": app.config["API_JWT_ISSUER"],
-            "aud": app.config["API_JWT_AUDIENCE"],
-            "iat": now,
-            "exp": now + timedelta(minutes=5),
-            "permissions": permissions,
-        },
-        app.config["API_JWT_SECRET"],
-        algorithm="HS256",
-    )
-    return {"Authorization": f"Bearer {token}"}
 
 
 def insert_request(db, *, status="open", category="cooling_space"):
@@ -94,7 +79,7 @@ def test_report_requires_authentication(client, headers):
 )
 def test_report_requires_both_read_permissions(app, client, permissions):
     """Neither resource's read permission substitutes for the other."""
-    response = client.get("/api/reports/summary", headers=read_headers(app, permissions))
+    response = client.get("/api/reports/summary", headers=staff_headers(app, "fictional-report-reader", permissions))
     assert response.status_code == 403
     assert response.get_json()["error"]["code"] == "forbidden"
 
@@ -104,7 +89,7 @@ def test_empty_report_includes_all_zero_buckets(app, client, suffix):
     """A user with both read permissions can retrieve an empty JSON summary."""
     response = client.get(
         "/api/reports/summary" + suffix,
-        headers=read_headers(app, ["requests:read", "bookings:read"]),
+        headers=staff_headers(app, "fictional-report-reader", ["requests:read", "bookings:read"]),
     )
     assert response.status_code == 200
     assert response.mimetype == "application/json"
@@ -145,7 +130,7 @@ def populated_report(app):
     """Include every request bucket and multiple historical bookings per request."""
     with app.app_context():
         db = get_db()
-        db.execute("INSERT INTO cooling_centres VALUES (1, 'Fictional Centre', 10, 1)")
+        db.execute("INSERT INTO cooling_centres (id, name, capacity, is_open) VALUES (1, 'Fictional Centre', 10, 1)")
         first = insert_request(db)
         second = insert_request(db, status="in_progress", category="welfare_visit")
         insert_request(db, status="resolved", category="practical_assistance")
@@ -234,50 +219,44 @@ def test_each_format_uses_one_computed_summary(app, authorised_client, monkeypat
 
 
 def test_report_keeps_one_snapshot_when_writer_commits_between_aggregations(
-    app, authorised_client, db_path, monkeypatch
+    app, authorised_client, db_path
 ):
     """A concurrent committed edit must not mix old status with new category/counts."""
-    from backend.heatshield_api.services import report_service
-
     with app.app_context():
         db = get_db()
         db.execute("PRAGMA journal_mode = WAL")
         request_id = insert_request(db)
-        db.execute("INSERT INTO cooling_centres VALUES (1, 'Fictional Centre', 10, 1)")
+        db.execute("INSERT INTO cooling_centres (id, name, capacity, is_open) VALUES (1, 'Fictional Centre', 10, 1)")
         db.commit()
+        engine = get_engine()
     statements = []
     writer_ran = []
     connection_ids = set()
 
-    class InterleavedConnection:
+    def after_execute(connection, cursor, statement, parameters, context, many):
         """Interleave a real writer after the first SELECT establishes the snapshot."""
-        def __init__(self, connection):
-            self.connection = connection
-            connection_ids.add(id(connection))
+        raw_connection = connection.connection.dbapi_connection
+        connection_ids.add(id(raw_connection))
+        statements.append(statement.strip().upper())
+        if "FROM SUPPORT_REQUESTS" in statement.upper() and not writer_ran:
+            assert raw_connection.in_transaction
+            with sqlite3.connect(db_path) as writer:
+                connection_ids.add(id(writer))
+                writer.execute(
+                    "UPDATE support_requests SET status = 'resolved', "
+                    "category = 'welfare_visit' WHERE id = ?", (request_id,),
+                )
+                writer.execute(
+                    "INSERT INTO bookings (request_id, centre_id, status, created_at, updated_at) "
+                    "VALUES (?, 1, 'cancelled', ?, ?)", (request_id, TIMESTAMP, TIMESTAMP),
+                )
+            writer_ran.append(True)
 
-        def __getattr__(self, name):
-            return getattr(self.connection, name)
-
-        def execute(self, sql, parameters=()):
-            statements.append(sql.strip().upper())
-            cursor = self.connection.execute(sql, parameters)
-            if "FROM SUPPORT_REQUESTS" in sql.upper() and not writer_ran:
-                assert self.connection.in_transaction
-                with sqlite3.connect(db_path) as writer:
-                    connection_ids.add(id(writer))
-                    writer.execute(
-                        "UPDATE support_requests SET status = 'resolved', "
-                        "category = 'welfare_visit' WHERE id = ?", (request_id,),
-                    )
-                    writer.execute(
-                        "INSERT INTO bookings (request_id, centre_id, status, created_at, updated_at) "
-                        "VALUES (?, 1, 'cancelled', ?, ?)", (request_id, TIMESTAMP, TIMESTAMP),
-                    )
-                writer_ran.append(True)
-            return cursor
-
-    monkeypatch.setattr(report_service, "get_db", lambda: InterleavedConnection(get_db()))
-    response = authorised_client.get("/api/reports/summary")
+    event.listen(engine, "after_cursor_execute", after_execute)
+    try:
+        response = authorised_client.get("/api/reports/summary")
+    finally:
+        event.remove(engine, "after_cursor_execute", after_execute)
     assert response.status_code == 200
     assert writer_ran == [True]
     assert len(connection_ids) == 2
@@ -297,26 +276,27 @@ def test_report_keeps_one_snapshot_when_writer_commits_between_aggregations(
     assert_totals(later)
 
 
-def test_failed_report_read_releases_its_transaction(app, monkeypatch):
+def test_failed_report_read_releases_its_transaction(app):
     """A failed aggregate must not leave the caller's database locked."""
     from backend.heatshield_api.services import report_service
 
     with app.app_context():
-        db = get_db()
+        session = get_session()
+        engine = get_engine()
 
-        class FailedRead:
-            def __getattr__(self, name):
-                return getattr(db, name)
+        def fail_read(connection, cursor, statement, parameters, context, many):
+            if "FROM BOOKINGS" in statement.upper():
+                raise sqlite3.OperationalError("fictional read failure")
 
-            def execute(self, sql, parameters=()):
-                if "FROM BOOKINGS" in sql.upper():
-                    raise sqlite3.OperationalError("fictional read failure")
-                return db.execute(sql, parameters)
-
-        monkeypatch.setattr(report_service, "get_db", FailedRead)
-        with pytest.raises(sqlite3.OperationalError, match="fictional read failure"):
-            report_service.ReportService().summary()
-        assert not db.in_transaction
+        event.listen(engine, "before_cursor_execute", fail_read)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="fictional read failure"):
+                report_service.ReportService().summary()
+        finally:
+            event.remove(engine, "before_cursor_execute", fail_read)
+        assert not session.in_transaction()
+        # A fresh report can immediately acquire and release a read transaction.
+        assert report_service.ReportService().summary()["requests"]["total"] == 0
 
 
 def test_report_does_not_commit_an_existing_transaction(app):
@@ -324,10 +304,16 @@ def test_report_does_not_commit_an_existing_transaction(app):
     from backend.heatshield_api.services import report_service
 
     with app.app_context():
-        db = get_db()
-        db.execute("BEGIN IMMEDIATE")
-        insert_request(db)
+        session = get_session()
+        session.begin()
+        session.add(SupportRequest(
+            resident_name="Private Fictional Resident", phone_number="07700 900987",
+            town_city="Private Fictional Town", area="Private Fictional Area",
+            category="cooling_space", created_at=TIMESTAMP, updated_at=TIMESTAMP,
+        ))
+        session.flush()
         with pytest.raises(RuntimeError, match="free connection"):
             report_service.ReportService().summary()
-        assert db.in_transaction
-        db.rollback()
+        assert session.in_transaction()
+        session.rollback()
+        assert report_service.ReportService().summary()["requests"]["total"] == 0

@@ -79,6 +79,7 @@ def test_request_list_renders_fields_and_bootstrap(client, fictional_request):
     assert b"Town Centre" in response.content
     assert b"cdn.jsdelivr.net/npm/bootstrap@5.3.3" in response.content
     assert b"phone_number" not in response.content
+    assert fictional_request["phone_number"].encode() not in response.content
     assert b'name="csrfmiddlewaretoken"' in response.content
 
 
