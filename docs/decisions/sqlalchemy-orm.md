@@ -72,3 +72,41 @@ only after a full schema/integrity check using `scripts.stamp_current_schema`.
 A new database can be created with `alembic upgrade head`. The application
 still validates the resulting schema at startup. Never use an unverified
 `stamp` or delete a populated database to resolve a mismatch.
+
+## Upgrade from the legacy SQLite schema
+
+`scripts/migrate_legacy_database.py` provides the one-time upgrade from the
+complete pre-ORM schema on `main` at commit
+`25f625caf33b5d13498ef484e9788601f729ced3`. Its frozen source definition is in
+`db_migrations/legacy_schema.sql`: the original three tables plus audit
+migration 1 and duplicate-review migration 2. The source must have
+`user_version = 2` and no Alembic metadata. Missing or changed schema objects,
+invalid data, unknown revisions and separate Django databases are rejected.
+
+The command acquires `BEGIN IMMEDIATE` before validation and retains that
+transaction through copying, rebuilding, verification and revision registration.
+Foreign keys remain enabled. Temporary copies retain the original rows while
+child tables are removed before their parents. Tables, indexes and immutable
+history triggers are recreated from the frozen `hs_0001` revision, then explicit
+column lists restore parent records before dependent bookings and reviews.
+Rebuilding is necessary because the new schema also changes primary-key
+declarations and constraint placement; adding columns alone would fail the
+application's exact schema validation.
+
+Existing values and SQLite types are verified against the temporary copies.
+IDs, timestamps, audit JSON, duplicate-review versions and decisions are not
+normalised or regenerated. The request auto-increment high-water mark is
+preserved even when it exceeds the largest remaining ID. New nullable request
+`description`/`deleted_at` and centre `area`/`opening_hours` fields remain `NULL`;
+the original request `area` is preserved. Only after schema, data, sequence,
+integrity and foreign-key checks succeed is `hs_0001` registered in the same
+transaction. Failure rolls back schema, data and revision changes together.
+
+A repeated run validates an existing `hs_0001` database without changing it.
+The retained legacy `user_version` is historical information; subsequent
+changes use Alembic revisions. Earlier legacy versions, custom schemas and
+automatic downgrades are outside this migration's scope. The operator stops
+writers, makes a verified SQLite backup and tests a separate copy first.
+See the [README migration instructions](../../README.md#versioned-flask-database-migrations)
+for backup, upgrade, registration and verification commands. Flask and Django
+migration systems remain separate.
