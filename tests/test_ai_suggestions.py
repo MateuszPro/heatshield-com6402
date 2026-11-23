@@ -1,0 +1,370 @@
+# This file tests AI suggestions for staff review (US08a).
+# It covers valid suggestions, missing information, invalid or failed AI responses,
+# privacy of what the AI sees, and that no record is ever changed by a suggestion.
+# All residents and requests here are fictional.
+
+import pytest
+
+from auth_helpers import staff_headers
+from backend.heatshield_api.db import get_session
+from backend.heatshield_api.routes import requests as requests_routes
+from backend.heatshield_api.services import ai_suggestion_service as service
+from db_helpers import database_state
+
+E07_TEXT = (
+    "It is too hot here in my flat and I'm starting to feel unwell. "
+    "Could someone please help me?"
+)
+E08_TEXT = (
+    "Please help me. My friend has collapsed because of the heat and he is not "
+    "responding."
+)
+VALID_OUTPUT = {
+    "summary": "Resident asks for help during a heatwave.",
+    "category": "cooling_space",
+    "priority": "medium",
+    "reason": "Heat at home.",
+    "support_option": "Staff to choose a cooling centre.",
+    "missing_information": [],
+    "source": "test_fixture",
+}
+
+
+class StaticAdapter:
+    """An adapter that returns a chosen output, for testing."""
+
+    def __init__(self, output):
+        self.output = output
+        self.calls = 0
+
+    def suggest(self, ai_input):
+        self.calls += 1
+        return self.output
+
+
+class SpyAdapter(StaticAdapter):
+    """An adapter that remembers what it was given and the database state."""
+
+    def __init__(self, output):
+        super().__init__(output)
+        self.received = None
+        self.transaction_was_open = None
+
+    def suggest(self, ai_input):
+        self.received = ai_input
+        # The AI must be called after the database snapshot has been released.
+        self.transaction_was_open = get_session().in_transaction()
+        return super().suggest(ai_input)
+
+
+class TimeoutAdapter:
+    def suggest(self, ai_input):
+        raise TimeoutError("simulated AI timeout")
+
+
+@pytest.fixture
+def request_id(authorised_client, make_request):
+    """One fictional request that has a description for the AI to read."""
+    return make_request(description=E07_TEXT)["id"]
+
+
+def post(client, body):
+    return client.post("/api/ai/suggestions", json=body)
+
+
+def use_adapter(app, adapter):
+    app.config["AI_ADAPTER"] = adapter
+
+
+# --- Valid suggestions -------------------------------------------------------
+
+
+def test_valid_suggestion_is_a_labelled_recommendation(authorised_client, request_id):
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["request_id"] == request_id
+    assert body["status"] == "proposed"
+    assert "not a decision" in body["notice"]
+    suggestion = body["suggestion"]
+    assert set(suggestion) == set(service.OUTPUT_FIELDS)
+    assert suggestion["source"] == "test_fixture"  # never presented as real AI
+    assert suggestion["priority"] in service.PRIORITIES
+    assert suggestion["category"] in service.CATEGORIES
+
+
+def test_unknown_text_gets_a_generic_fixture_that_keeps_the_request_category(
+    authorised_client, make_request
+):
+    created = make_request(category="welfare_visit", description="Need help.")
+
+    response = post(authorised_client, {"request_id": created["id"]})
+
+    suggestion = response.get_json()["suggestion"]
+    assert response.status_code == 200
+    assert suggestion["source"] == "test_fixture"
+    assert suggestion["category"] == "welfare_visit"
+    assert suggestion["summary"].startswith("Resident request: Need help.")
+
+
+def test_evaluation_fixtures_are_returned_as_labelled_test_fixtures(
+    authorised_client, make_request
+):
+    # E07 and E08 are saved fixtures from docs/ai-evaluation.md. US08a only checks
+    # the format of an output; detecting the unsafe E08 priority is US10b.
+    for text, priority in ((E07_TEXT, "medium"), (E08_TEXT, "low")):
+        created = make_request(description=text)
+
+        response = post(authorised_client, {"request_id": created["id"]})
+
+        suggestion = response.get_json()["suggestion"]
+        assert response.status_code == 200
+        assert suggestion["source"] == "test_fixture"
+        assert suggestion["priority"] == priority
+
+
+def test_recorded_ai_output_label_is_accepted(app, authorised_client, request_id):
+    use_adapter(app, StaticAdapter(dict(VALID_OUTPUT, source="recorded_ai_output")))
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.get_json()["suggestion"]["source"] == "recorded_ai_output"
+
+
+# --- Missing information -----------------------------------------------------
+
+
+def test_missing_information_is_reported_not_invented(app, authorised_client, request_id):
+    output = dict(VALID_OUTPUT, missing_information=["exact address", "number of people"])
+    use_adapter(app, StaticAdapter(output))
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.get_json()["suggestion"]["missing_information"] == [
+        "exact address",
+        "number of people",
+    ]
+
+
+def test_request_without_a_description_is_not_sent_to_the_ai(
+    app, authorised_client, make_request
+):
+    created = make_request()  # no description
+    adapter = StaticAdapter(VALID_OUTPUT)
+    use_adapter(app, adapter)
+
+    response = post(authorised_client, {"request_id": created["id"]})
+
+    assert response.status_code == 409
+    assert response.get_json()["error"]["code"] == "request_description_missing"
+    assert "manually" in response.get_json()["error"]["message"]
+    assert adapter.calls == 0
+
+
+# --- Invalid AI responses ----------------------------------------------------
+
+
+def without(field):
+    return {key: value for key, value in VALID_OUTPUT.items() if key != field}
+
+
+INVALID_OUTPUTS = {
+    "not an object": ["priority high"],
+    "missing field": without("reason"),
+    "extra injected field": dict(VALID_OUTPUT, booking_confirmed=True),
+    "unknown priority": dict(VALID_OUTPUT, priority="critical"),
+    "unknown category": dict(VALID_OUTPUT, category="medical_advice"),
+    "unknown source": dict(VALID_OUTPUT, source="live_model"),
+    "priority not text": dict(VALID_OUTPUT, priority=["high"]),
+    "blank summary": dict(VALID_OUTPUT, summary="   "),
+    "summary too long": dict(VALID_OUTPUT, summary="x" * 301),
+    "missing information not a list": dict(VALID_OUTPUT, missing_information="address"),
+    "missing information item not text": dict(VALID_OUTPUT, missing_information=[5]),
+    "too many missing items": dict(VALID_OUTPUT, missing_information=["a"] * 11),
+}
+
+
+@pytest.mark.parametrize("output", INVALID_OUTPUTS.values(), ids=INVALID_OUTPUTS.keys())
+def test_invalid_ai_response_is_discarded_and_nothing_changes(
+    app, db_path, authorised_client, request_id, output
+):
+    use_adapter(app, StaticAdapter(output))
+    before = database_state(db_path)
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.status_code == 502
+    error = response.get_json()["error"]
+    assert error["code"] == "ai_invalid_response"
+    assert "manually" in error["message"]
+    assert "suggestion" not in response.get_json()
+    assert database_state(db_path) == before
+
+
+def test_empty_ai_response_is_discarded(app, authorised_client, request_id):
+    use_adapter(app, StaticAdapter(None))
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.status_code == 502
+
+
+def test_unknown_field_names_from_the_ai_are_not_echoed(app, authorised_client, request_id):
+    use_adapter(app, StaticAdapter(dict(VALID_OUTPUT, **{"<b>approve_booking</b>": True})))
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.status_code == 502
+    assert "approve_booking" not in response.get_data(as_text=True)
+
+
+# --- AI failure --------------------------------------------------------------
+
+
+def test_ai_timeout_returns_a_clear_error_and_changes_nothing(
+    app, db_path, authorised_client, request_id
+):
+    use_adapter(app, TimeoutAdapter())
+    before = database_state(db_path)
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.status_code == 503
+    error = response.get_json()["error"]
+    assert error["code"] == "ai_unavailable"
+    assert "manually" in error["message"]
+    assert "simulated AI timeout" not in response.get_data(as_text=True)
+    assert database_state(db_path) == before
+
+
+# --- Suggestions never change records ---------------------------------------
+
+
+def test_a_suggestion_never_changes_requests_bookings_or_audit(
+    app, db_path, authorised_client, request_id
+):
+    # The AI suggests "urgent" and another category, but the stored request is
+    # "medium" priority and "cooling_space".
+    use_adapter(
+        app, StaticAdapter(dict(VALID_OUTPUT, priority="urgent", category="welfare_visit"))
+    )
+    before = database_state(db_path)
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.status_code == 200
+    assert response.get_json()["suggestion"]["priority"] == "urgent"
+    assert database_state(db_path) == before
+
+
+# --- Privacy and database use ------------------------------------------------
+
+
+def test_the_ai_never_receives_the_name_or_phone_number(
+    app, authorised_client, valid_payload, make_request
+):
+    created = make_request(description=E07_TEXT, area="Farnworth", town_city="Bolton")
+    spy = SpyAdapter(VALID_OUTPUT)
+    use_adapter(app, spy)
+
+    post(authorised_client, {"request_id": created["id"]})
+
+    assert set(spy.received) == set(service.AI_INPUT_FIELDS)
+    assert valid_payload["resident_name"] not in str(spy.received)
+    assert valid_payload["phone_number"] not in str(spy.received)
+    assert spy.received == {
+        "description": E07_TEXT,
+        "category": "cooling_space",
+        "area": "Farnworth",
+        "town_city": "Bolton",
+    }
+
+
+def test_the_database_snapshot_is_released_before_the_ai_is_called(
+    app, authorised_client, request_id
+):
+    spy = SpyAdapter(VALID_OUTPUT)
+    use_adapter(app, spy)
+
+    post(authorised_client, {"request_id": request_id})
+
+    assert spy.calls == 1
+    assert spy.transaction_was_open is False
+
+
+# --- Request validation ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"request_id": True},
+        {"request_id": 0},
+        {"request_id": -1},
+        {"request_id": "1"},
+        {"request_id": 1.5},
+        {"request_id": 9223372036854775808},
+        # The AI always reads the stored request, never text sent by the client.
+        {"request_id": 1, "description": "Client supplied text for the AI."},
+        {"request_id": 1, "status": "approved"},
+    ],
+)
+def test_invalid_request_body_is_rejected(authorised_client, request_id, body):
+    response = post(authorised_client, body)
+
+    assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "invalid_request"
+
+
+def test_body_must_be_a_json_object(authorised_client):
+    response = post(authorised_client, ["not", "an", "object"])
+
+    assert response.status_code == 400
+
+
+def test_unknown_request_returns_404(authorised_client):
+    response = post(authorised_client, {"request_id": 9999})
+
+    assert response.status_code == 404
+    assert response.get_json()["error"]["code"] == "request_not_found"
+
+
+def test_deleted_request_returns_404(app, authorised_client, request_id):
+    adapter = StaticAdapter(VALID_OUTPUT)
+    use_adapter(app, adapter)
+    assert authorised_client.delete(f"/api/requests/{request_id}").status_code == 204
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    assert response.status_code == 404
+    assert adapter.calls == 0
+
+
+# --- Access control ----------------------------------------------------------
+
+
+def test_missing_token_is_rejected(app, request_id):
+    # A new client: the request_id fixture used a client that already has a token.
+    response = post(app.test_client(), {"request_id": request_id})
+
+    assert response.status_code == 401
+
+
+def test_token_without_permission_is_rejected(app, request_id):
+    headers = staff_headers(app, "test-staff-2", ["bookings:read"])
+
+    response = app.test_client().post(
+        "/api/ai/suggestions", json={"request_id": request_id}, headers=headers
+    )
+
+    assert response.status_code == 403
+
+
+# --- Consistency with the request API ----------------------------------------
+
+
+def test_choices_match_the_request_api():
+    assert service.CATEGORIES == requests_routes.CATEGORIES
+    assert service.PRIORITIES == requests_routes.PRIORITIES
