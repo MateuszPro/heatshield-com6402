@@ -24,6 +24,7 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | PATCH | `/api/bookings/{id}` | Cancel a booking | `bookings:write` |
 | POST | `/api/bookings/{id}/reassign` | Move a flagged booking | `bookings:write` |
 | GET | `/api/reports/summary` | JSON or CSV operational counts | Both `requests:read` and `bookings:read` |
+| POST | `/api/ai/suggestions` | Propose an unconfirmed AI suggestion for one request | `requests:read` |
 
 Django calls the Flask API server-side over HTTP/JSON. The configured `HEATSHIELD_FLASK_API_URL` is the server root (for example `http://127.0.0.1:5000`), without the `/api` suffix. The client requires HTTPS except on exact loopback destinations, validates URLs, rejects redirects and applies a five-second timeout.
 
@@ -121,6 +122,14 @@ The two `expected_*` values must be copied exactly from the current request reco
 
 Reports require **both** read permissions. Request totals exclude soft-deleted requests, while booking totals retain historical records. The calculation uses a consistent SQLite read snapshot. Report outputs exclude names, phones, locations, descriptions and individual request or booking IDs. Unsupported filters return HTTP 400.
 
+## AI suggestions — US08a
+
+`POST /api/ai/suggestions` takes `{"request_id": <integer>}` and nothing else. The server reads the stored `description`, `category`, `area` and `town_city` of that request and passes only those four fields to the AI adapter, so names, phone numbers and any text sent by the client never reach it. It requires `requests:read`.
+
+A successful response (200) has `status: "proposed"`, a notice that the suggestion is unconfirmed, and a `suggestion` with `summary`, `category`, `priority`, `reason`, `support_option`, `missing_information` and `source`. `source` is `recorded_ai_output` for output recorded from a real AI tool and `test_fixture` for a made-up test example, so the two are never confused. The endpoint is read-only: it does not change the request, store the suggestion or write an audit entry. Storing, approving, editing and rejecting suggestions belong to US08b.
+
+The default adapter is `RecordedOutputAdapter`: no paid API and no live model call. Its output is validated before it is returned. Unknown fields, wrong types, unknown categories or priorities and over-long text are rejected with `502 ai_invalid_response`. An adapter failure returns `503 ai_unavailable` without exposing the exception text. A request with no stored description returns `409 request_description_missing`, and an unknown or soft-deleted request returns `404 request_not_found`.
+
 ## Errors, database integrity and privacy
 
 Handled API and authorisation errors use the JSON structure:
@@ -135,7 +144,7 @@ IDs are positive integers within SQLite's signed 64-bit range. SQLAlchemy ORM ow
 
 ## API documentation and validation
 
-`docs/openapi.json` describes the 18 implemented business/health operations. To view read-only Swagger locally:
+`docs/openapi.json` describes the 19 implemented business/health operations. To view read-only Swagger locally:
 
 ```powershell
 $env:HEATSHIELD_API_DOCS = '1'
@@ -153,6 +162,6 @@ python -m pytest tests/test_openapi_contract.py tests/test_api_documentation.py 
 
 - **Jude:** Django uses request and booking endpoints through server-side clients. Django interface updates for request deletion, booking cancellation, centre closure, manual reassignment, duplicate reviews and reporting are owned by the frontend developer. Interface verification includes clear error and no-body HTTP 204 handling.
 - **Mateusz:** Flask booking, centre, audit, schema integrity, duplicate-review and reporting contracts, with associated tests and documentation.
-- **Andre:** AI suggestions and staff review. Any approved resource allocation must use the same validated booking operation; the AI workflow is not implemented by these endpoints. The shared team must agree how approval and booking persistence form one atomic change before implementing that integration.
+- **Andre:** AI suggestions and staff review. `POST /api/ai/suggestions` (US08a) returns an unconfirmed suggestion only. Storing, approving, editing and rejecting suggestions (US08b) are not implemented by these endpoints. Any approved resource allocation must use the same validated booking operation. The shared team must agree how approval and booking persistence form one atomic change before implementing that integration.
 
 All test inputs, API examples and recordings use fictional project data. Keep actual PR, CI, code-review and AI-use evidence in the appropriate assessment artefacts.
