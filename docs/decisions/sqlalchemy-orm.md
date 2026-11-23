@@ -57,3 +57,18 @@ python frontend/manage.py test frontend -v 1
 ```
 
 Use actual test and CI output from the reviewed revision as verification evidence. The automated suites do not replace a browser-level, two-server demonstration.
+
+## Versioned schema changes
+
+The Flask database has an Alembic revision history in `db_migrations/versions/`.
+The initial revision is a frozen representation of the current five-table
+schema, including constraints, indexes and immutable-history triggers.
+Alembic upgrades run before Flask is started, and future schema changes have
+separate reviewed revisions. `render_as_batch=True` supports SQLite migration
+operations that need a table-copy procedure.
+
+An existing SQLAlchemy database without migration metadata can be registered
+only after a full schema/integrity check using `scripts.stamp_current_schema`.
+A new database can be created with `alembic upgrade head`. The application
+still validates the resulting schema at startup. Never use an unverified
+`stamp` or delete a populated database to resolve a mismatch.

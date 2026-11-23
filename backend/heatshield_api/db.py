@@ -92,8 +92,19 @@ def validate_current_schema(connection, objects):
         # Each shared statement begins CREATE TRIGGER followed by its fixed name.
         expected['trigger', statement.split()[2]] = statement
 
+    # Alembic's revision table is migration metadata, not a business entity.
+    # Accept only its standard single-column primary-key structure.
+    if any(kind == 'table' and name == 'alembic_version' for kind, name, _sql in objects):
+        version_columns = connection.exec_driver_sql(
+            'PRAGMA table_info(alembic_version)'
+        ).all()
+        if (len(version_columns) != 1 or version_columns[0][1].lower() != 'version_num'
+                or version_columns[0][2].upper() != 'VARCHAR(32)'
+                or version_columns[0][3] != 1 or version_columns[0][5] != 1):
+            raise RuntimeError('The Alembic version table is invalid.')
+
     actual = {(kind, name): sql for kind, name, sql in objects
-              if not name.startswith('sqlite_')}
+              if not name.startswith('sqlite_') and name != 'alembic_version'}
     differing = sorted(
         name for kind, name in expected.keys() | actual.keys()
         if (kind, name) not in expected or (kind, name) not in actual

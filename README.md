@@ -156,3 +156,54 @@ The suite covers invalid input, permissions, booking capacity, active-booking un
 - [AI evaluation scenarios](docs/ai-evaluation.md)
 
 Engineering evidence, review decisions and AI-use disclosures belong in the team's agreed assessment records, with links to the relevant commits, tests and review outcomes.
+
+## Versioned Flask database migrations
+
+The Flask business database uses **Alembic**, separately from Django's
+migration system. Each new schema change has a reviewed revision in
+`db_migrations/versions/`. This includes table and column changes; adding
+columns to a populated database does not require deleting its records.
+
+**New empty Flask database:** before starting the API, run:
+
+```bash
+python -m alembic -c alembic.ini upgrade head
+python -m alembic -c alembic.ini current
+```
+
+This creates the current schema and records its revision in `alembic_version`.
+
+**An existing Flask database that already has the current SQLAlchemy schema:**
+back up the `.sqlite3` file, ensure neither server is writing to it, and run
+this one-time, validation-first command:
+
+```bash
+python -m scripts.stamp_current_schema --database PATH_TO_EXISTING_FLASK_SQLITE_FILE
+```
+
+It verifies the exact business schema, database integrity and foreign keys
+before writing only the baseline revision marker. An unknown or incomplete
+schema is rejected. Do not use Alembic `stamp` directly to bypass verification.
+
+**Future schema change:** update `models.py`, then create and inspect a versioned
+migration (including any required data backfill and preservation of constraints):
+
+```bash
+python -m alembic -c alembic.ini revision --autogenerate -m "describe schema change"
+python -m alembic -c alembic.ini upgrade head
+python -m alembic -c alembic.ini current
+```
+
+For review on a copy of the database, point Alembic at that exact copy using
+`-x db=/path/to/copy.sqlite3` before `upgrade head`. Always back up a populated
+database first. SQLite's `batch_alter_table` supports changes that SQLite cannot
+perform with a simple `ALTER TABLE`; complex changes, foreign keys, audit
+triggers and check constraints must be reviewed manually. Automatically
+generated scripts are not automatically safe. Run tests and check data integrity
+before and after migration.
+
+Django still uses its own migration command:
+
+```bash
+python frontend/manage.py migrate
+```
