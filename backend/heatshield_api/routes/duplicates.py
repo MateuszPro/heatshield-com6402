@@ -1,6 +1,12 @@
-# This file exposes protected request details and duplicate-review endpoints.
-# It validates IDs and opaque client versions before calling the shared service.
-# Private request details and staff review responses must not be cached.
+
+# Duplicate Detection API - Flask Blueprint.
+# This API allows staff to find and review possible duplicates.
+# It validates request IDs, staff permissions and review data.
+# DuplicateService performs matching and records decisions.
+# The API returns protected JSON responses.
+# Sensitive responses are not cached.
+
+
 
 from flask import Blueprint, jsonify, request
 

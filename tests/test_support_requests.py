@@ -32,6 +32,7 @@ def test_create_request_returns_created_request(client, valid_payload):
     assert body["priority"] == "medium"
     assert body["created_at"].endswith("Z")
     assert body["updated_at"] == body["created_at"]
+    assert "deleted_at" not in body
 
 
 @pytest.mark.parametrize(
@@ -73,6 +74,7 @@ def test_valid_request_is_saved_in_sqlite(client, valid_payload, saved_requests)
     assert rows[0]["resident_name"] == "Test Resident"
     assert rows[0]["category"] == "cooling_space"
     assert rows[0]["status"] == "open"
+    assert rows == [{**created, "deleted_at": None}]
 
 
 def test_saved_request_persists_for_a_new_app_instance(

@@ -1,6 +1,11 @@
 
-# This file validates authorised booking requests before calling BookingService.
-# IDs must fit SQLite's positive signed 64-bit integer range.
+# Booking API - Flask Blueprint.
+# This is the API layer for cooling-space bookings.
+# It receives HTTP requests and validates input and permissions.
+# It passes booking operations to BookingService.
+# It returns JSON responses with appropriate HTTP status codes.
+# Keeping business logic separate makes the API easier to test.
+
 
 from flask import Blueprint, jsonify, request
 

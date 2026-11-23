@@ -5,7 +5,7 @@
 # The tests use fictional accounts and a temporary database.
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 
 
@@ -47,11 +47,18 @@ class StaffLoginTests(TestCase):
         self.assertContains(response, 'name="password"')
 
     def test_login_form_has_csrf_protection(self):
-        """Include Django's CSRF token in the login form."""
+        """Render the token and reject valid credentials submitted without it."""
 
-        response = self.client.get(reverse("login"))
+        csrf_client = Client(enforce_csrf_checks=True)
+        response = csrf_client.get(reverse("login"))
 
         self.assertContains(response, "csrfmiddlewaretoken")
+        rejected = csrf_client.post(
+            reverse("login"),
+            {"username": "test_staff", "password": "TestPassword123!"},
+        )
+        self.assertEqual(rejected.status_code, 403)
+        self.assertNotIn("_auth_user_id", csrf_client.session)
 
     def test_anonymous_user_cannot_access_home(self):
         """Redirect anonymous visitors to the login page."""

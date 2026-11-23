@@ -1,6 +1,11 @@
-# This blueprint serves the static API contract and a read-only local reference.
-# It requires explicit opt-in and development/testing mode on every request.
-# It never issues staff tokens or changes authentication on business endpoints.
+
+# API Documentation - Flask Blueprint.
+# This API provides OpenAPI documentation through Swagger UI.
+# It describes endpoints, request formats and HTTP responses.
+# Swagger is available only when enabled for development.
+# The interface is read-only and cannot execute API requests.
+# Security controls restrict access and prevent caching.
+
 
 from pathlib import Path
 from secrets import token_urlsafe

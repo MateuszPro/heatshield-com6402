@@ -1,19 +1,22 @@
 
-# This file provides shared audit logging for HeatShield.
-# It records important changes made by authorised staff members.
-# It gets the staff identity from existing Flask authentication.
-# It only accepts approved actions and non-sensitive values.
-# It checks that the action matches the actual change.
-# It records relevant values before and after each change.
-# It uses the same SQLite transaction as the business operation.
-# It never commits or rolls back a transaction.
-# Booking, request, centre and AI services can reuse this function.
+# This service records important actions performed by staff.
+# It stores who performed an action, what changed and when.
+# Before-and-after values are checked against permitted fields.
+# Residents' personal details are excluded from audit records.
+# Staff identity comes from verified authentication.
+# Audit records share the transaction of the business operation.
+# SQLite triggers protect saved history from modification.
+
+
+
 
 import json
-import sqlite3
 from datetime import datetime, timezone
 
 from flask import g, has_request_context
+from sqlalchemy.orm import Session
+
+from ..models import AuditLog
 
 
 MAX_RECORD_ID = 9223372036854775807
@@ -49,6 +52,10 @@ AUDIT_ACTIONS = {
     "request.updated": (
         "support_request",
         {"category", "priority", "changed_fields"},
+    ),
+    "request.deleted": (
+        "support_request",
+        {"deleted_at"},
     ),
     "duplicate.reviewed": (
         "duplicate_review",
@@ -119,6 +126,7 @@ PRIVATE_REQUEST_FIELDS = {
     "phone_number",
     "town_city",
     "area",
+    "description",
 }
 
 
@@ -167,6 +175,21 @@ def _validate_field(field, value, entity_type):
             raise ValueError(
                 "Invalid audit priority value."
             )
+
+    elif field == "deleted_at":
+        # Null is the undeleted before-state. Only canonical UTC timestamps may
+        # follow it, preventing arbitrary text or personal details in history.
+        if value is not None:
+            try:
+                parsed = datetime.fromisoformat(value) if type(value) is str else None
+                valid = (
+                    parsed is not None and parsed.tzinfo == timezone.utc
+                    and parsed.isoformat(timespec="milliseconds").replace("+00:00", "Z") == value
+                )
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError("Invalid deletion timestamp.")
 
     elif field == "decision":
         if type(value) is not str or value not in {"accepted", "rejected"}:
@@ -323,6 +346,10 @@ def _validate_action_result(action, before, after):
                 "Changed field names are required."
             )
 
+    elif action == "request.deleted":
+        if before != {"deleted_at": None} or after.get("deleted_at") is None:
+            raise ValueError("A deletion must change an undeleted request to a timestamp.")
+
     # A review records only a canonical request pair and its immutable decision.
     elif action == "duplicate.reviewed":
         if (
@@ -363,7 +390,7 @@ def _validate_action_result(action, before, after):
 
 
 def record_audit_event(
-    connection: sqlite3.Connection,
+    session: Session,
     *,
     action: str,
     entity_type: str,
@@ -476,7 +503,7 @@ def record_audit_event(
     )
 
     # The caller is responsible for starting the transaction.
-    if not connection.in_transaction:
+    if not session.in_transaction() or not session.is_active:
         raise RuntimeError(
             "Audit logging requires an active database transaction."
         )
@@ -488,31 +515,19 @@ def record_audit_event(
         .replace("+00:00", "Z")
     )
 
-    # Use the existing transaction and database connection.
-    cursor = connection.execute(
-        """
-        INSERT INTO audit_logs (
-            action,
-            entity_type,
-            entity_id,
-            staff_user_id,
-            created_at,
-            before_json,
-            after_json
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            action,
-            entity_type,
-            entity_id,
-            staff_user_id,
-            created_at,
-            before_json,
-            after_json,
-        ),
+    # Use the existing transaction and database connection through the ORM.
+    event = AuditLog(
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        staff_user_id=staff_user_id,
+        created_at=created_at,
+        before_json=before_json,
+        after_json=after_json,
     )
+    session.add(event)
+    session.flush()
 
     # Do not commit or roll back here.
     # The business operation controls both changes.
-    return cursor.lastrowid
+    return event.id

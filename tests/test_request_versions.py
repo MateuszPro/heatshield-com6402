@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from backend.heatshield_api.routes import requests as request_routes
 
@@ -89,7 +90,7 @@ def test_noncommitting_edit_keeps_exact_legacy_version(
     before = saved_state(db_path)
     url = f"/api/requests/{versioned_request['id']}"
     if operation == "audit-failure":
-        with pytest.raises(sqlite3.IntegrityError, match="version audit failure"):
+        with pytest.raises(IntegrityError, match="version audit failure"):
             authorised_client.patch(url, json={"priority": "high"})
     else:
         payload = {"priority": "medium" if operation == "noop" else "invalid"}

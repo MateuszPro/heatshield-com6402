@@ -1,14 +1,14 @@
 # Check request and booking rules using real endpoints and temporary databases.
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event, Lock
+from threading import Event, Lock, local
 
 import pytest
+from sqlalchemy import event
 
-from backend.heatshield_api.db import get_db
-from backend.heatshield_api.routes import requests as request_routes
+from db_helpers import get_db
+from backend.heatshield_api.db import get_engine, get_session
 from backend.heatshield_api.seed import seed_cooling_centres
-from backend.heatshield_api.services import booking_service
 
 
 INCOMPATIBLE_UPDATES = [
@@ -28,7 +28,7 @@ def request_and_centre(app, authorised_client, valid_payload):
     """Create an eligible fictional request and an open cooling centre."""
     with app.app_context():
         db = get_db()
-        seed_cooling_centres(db)
+        seed_cooling_centres(get_session())
         centre_id = db.execute(
             "SELECT id FROM cooling_centres WHERE name = ?",
             ("Cooling Centre A",),
@@ -131,6 +131,29 @@ def test_active_booking_blocks_incompatible_request_update(
         assert persisted_state(app, authorised_client) == before
 
 
+def test_historical_zero_booking_id_still_blocks_incompatible_update(
+    app, authorised_client, request_and_centre,
+):
+    """SQLite permits explicitly stored zero IDs; an existing booking still counts."""
+    support_request, centre_id = request_and_centre
+    with app.app_context():
+        db = get_db()
+        db.execute(
+            "INSERT INTO bookings (id, request_id, centre_id, created_at, updated_at) "
+            "VALUES (0, ?, ?, ?, ?)",
+            (support_request["id"], centre_id, support_request["created_at"],
+             support_request["updated_at"]),
+        )
+        db.commit()
+    before = persisted_state(app, authorised_client)
+    response = authorised_client.patch(
+        f"/api/requests/{support_request['id']}", json={"status": "resolved"},
+    )
+    assert response.status_code == 409
+    assert response.get_json()["error"]["code"] == "active_booking_conflict"
+    assert persisted_state(app, authorised_client) == before
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -153,7 +176,8 @@ def test_active_booking_allows_compatible_request_updates(
 
     assert response.status_code == 200
     after = persisted_state(app, authorised_client)
-    assert after[0] == [response.get_json()]
+    assert "deleted_at" not in response.get_json()
+    assert after[0] == [{**response.get_json(), "deleted_at": None}]
     assert after[1:] == before[1:]
     assert response.get_json()["created_at"] == support_request["created_at"]
     for field, value in payload.items():
@@ -188,7 +212,8 @@ def test_cancelled_booking_history_allows_request_update(
     response = authorised_client.patch(url, json=payload)
     assert response.status_code == 200
     after_update = persisted_state(app, authorised_client)
-    assert after_update[0] == [response.get_json()]
+    assert "deleted_at" not in response.get_json()
+    assert after_update[0] == [{**response.get_json(), "deleted_at": None}]
     assert after_update[1:] == before_update[1:]
     assert response.get_json()["created_at"] == support_request["created_at"]
     for field, value in payload.items():
@@ -242,7 +267,7 @@ def test_cancelling_booking_does_not_change_request_status(
 )
 def test_concurrent_booking_and_request_update_remain_consistent(
     app, authorised_client, auth_headers, request_and_centre,
-    monkeypatch, first, payload, booking_error,
+    first, payload, booking_error,
 ):
     """Serialise competing endpoint writes on independent SQLite connections."""
     support_request, centre_id = request_and_centre
@@ -251,48 +276,26 @@ def test_concurrent_booking_and_request_update_remain_consistent(
     second_attempting = Event()
     connection_ids = set()
     connection_ids_lock = Lock()
+    worker_context = local()
 
-    class CoordinatedConnection:
-        """Coordinate transaction entry without replacing database operations."""
-
-        def __init__(self, connection, operation):
-            self.connection = connection
-            self.operation = operation
-
-        def __getattr__(self, name):
-            return getattr(self.connection, name)
-
-        def __enter__(self):
-            self.connection.__enter__()
-            return self
-
-        def __exit__(self, *args):
-            return self.connection.__exit__(*args)
-
-        def execute(self, sql, parameters=()):
-            """Hold the first write lock until the other endpoint reaches BEGIN."""
-            if sql.strip().upper() == "BEGIN IMMEDIATE":
-                if self.operation == first:
-                    cursor = self.connection.execute(sql, parameters)
-                    first_locked.set()
-                    assert second_attempting.wait(timeout=10)
-                    return cursor
-                assert first_locked.wait(timeout=10)
-                second_attempting.set()
-            return self.connection.execute(sql, parameters)
-
-    def coordinated_db(operation):
-        """Wrap each worker's real connection to order the competing writes."""
-        connection = get_db()
+    def before_execute(connection, cursor, statement, parameters, context, many):
+        """Observe real SQLite transactions without replacing database operations."""
+        if statement.strip().upper() != "BEGIN IMMEDIATE":
+            return
         with connection_ids_lock:
-            connection_ids.add(id(connection))
-        return CoordinatedConnection(connection, operation)
+            connection_ids.add(id(connection.connection.dbapi_connection))
+        if worker_context.operation != first:
+            assert first_locked.wait(timeout=10)
+            second_attempting.set()
 
-    monkeypatch.setattr(request_routes, "get_db", lambda: coordinated_db("update"))
-    monkeypatch.setattr(booking_service, "get_db", lambda: coordinated_db("booking"))
+    def after_execute(connection, cursor, statement, parameters, context, many):
+        if statement.strip().upper() == "BEGIN IMMEDIATE" and worker_context.operation == first:
+            first_locked.set()
+            assert second_attempting.wait(timeout=10)
 
     def perform(operation):
         """Send one authenticated request from its own Flask client."""
+        worker_context.operation = operation
         with app.test_client() as worker:
             if operation == "booking":
                 response = worker.post(
@@ -309,11 +312,19 @@ def test_concurrent_booking_and_request_update_remain_consistent(
             return response.status_code, response.get_json()
 
     second = "update" if first == "booking" else "booking"
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        first_result = executor.submit(perform, first)
-        assert first_locked.wait(timeout=10)
-        second_result = executor.submit(perform, second)
-        results = {first: first_result.result(timeout=15), second: second_result.result(timeout=15)}
+    with app.app_context():
+        engine = get_engine()
+    event.listen(engine, "before_cursor_execute", before_execute)
+    event.listen(engine, "after_cursor_execute", after_execute)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first_result = executor.submit(perform, first)
+            assert first_locked.wait(timeout=10)
+            second_result = executor.submit(perform, second)
+            results = {first: first_result.result(timeout=15), second: second_result.result(timeout=15)}
+    finally:
+        event.remove(engine, "before_cursor_execute", before_execute)
+        event.remove(engine, "after_cursor_execute", after_execute)
 
     assert len(connection_ids) == 2
     after = persisted_state(app, authorised_client)
@@ -328,7 +339,8 @@ def test_concurrent_booking_and_request_update_remain_consistent(
         assert results["update"][0] == 200
         assert results["booking"][0] == 409
         assert results["booking"][1]["error"]["code"] == booking_error
-        assert after[0] == [results["update"][1]]
+        assert "deleted_at" not in results["update"][1]
+        assert after[0] == [{**results["update"][1], "deleted_at": None}]
         assert after[1:] == before[1:]
 
     assert after[0][0]["created_at"] == support_request["created_at"]

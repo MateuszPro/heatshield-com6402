@@ -3,13 +3,14 @@
 # Failed operations must preserve records, timestamps, capacity and audit history.
 
 import json
-import sqlite3
 from datetime import datetime
 
 import jwt
 import pytest
+from sqlalchemy.exc import IntegrityError
 
-from backend.heatshield_api.db import get_db
+from db_helpers import get_db
+from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
 
@@ -20,7 +21,7 @@ MAX_ID = 9223372036854775807
 def operation_data(app, authorised_client, valid_payload):
     """Create fictional centres and expose an API booking factory."""
     with app.app_context():
-        seed_cooling_centres(get_db())
+        seed_cooling_centres(get_session())
 
     def book(centre_id=1):
         response = authorised_client.post("/api/requests", json=valid_payload)
@@ -90,6 +91,7 @@ def test_closure_flags_only_newly_affected_active_bookings(
     assert response.get_json() == {
         "id": 1, "name": "Cooling Centre A", "capacity": 10,
         "is_open": False, "available_places": 0,
+        "area": "Bolton", "opening_hours": "09:00-18:00",
     }
     after = state(app, authorised_client)
     assert after["support_requests"] == before["support_requests"]
@@ -298,7 +300,7 @@ def test_audit_insert_failure_rolls_back_entire_closure(app, authorised_client, 
             BEGIN SELECT RAISE(ABORT, 'closure audit failure'); END;
         """)
     before = state(app, authorised_client)
-    with pytest.raises(sqlite3.IntegrityError, match="closure audit failure"):
+    with pytest.raises(IntegrityError, match="closure audit failure"):
         authorised_client.post("/api/centres/1/close")
     assert state(app, authorised_client) == before
 
@@ -313,7 +315,7 @@ def test_audit_insert_failure_rolls_back_reassignment(app, authorised_client, op
             BEGIN SELECT RAISE(ABORT, 'move audit failure'); END;
         """)
     before = state(app, authorised_client)
-    with pytest.raises(sqlite3.IntegrityError, match="move audit failure"):
+    with pytest.raises(IntegrityError, match="move audit failure"):
         authorised_client.post("/api/bookings/1/reassign", json={"new_centre_id": 2})
     assert state(app, authorised_client) == before
 

@@ -1,72 +1,29 @@
-# This file manages the shared SQLite database for HeatShield.
-# It creates the main tables for requests, cooling centres and bookings.
-# It provides database connections for our Flask API.
-# It enables foreign keys to protect relationships between records.
-# It runs database migrations to add new features without losing existing data.
-# It also closes database connections when they are no longer needed.
 
-import sqlite3
+# This module manages the Flask application's SQLite database.
+# SQLAlchemy handles database connections and ORM sessions.
+# Transactions keep related database operations consistent.
+# Write transactions lock the database before validation,
+# helping prevent conflicting bookings and updates.
+# The current schema is checked when the application starts.
+# Sessions are closed when the Flask context finishes.
+
+
+
+
+import re
 import unicodedata
-from contextlib import closing
+from contextlib import contextmanager
 from pathlib import Path
 
 from flask import current_app, g
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import NullPool
+from sqlalchemy.schema import CreateIndex, CreateTable
 
-from .migrations import apply_migrations, validate_database_version
-
-
-# Define the existing application tables and database rules.
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS support_requests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    resident_name TEXT NOT NULL,
-    phone_number TEXT NOT NULL,
-    town_city TEXT NOT NULL,
-    area TEXT NOT NULL,
-    category TEXT NOT NULL
-        CHECK (category IN (
-            'cooling_space',
-            'welfare_visit',
-            'practical_assistance'
-        )),
-    status TEXT NOT NULL DEFAULT 'open',
-    priority TEXT NOT NULL DEFAULT 'medium',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS cooling_centres (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL
-        CHECK (length(trim(name)) > 0),
-    capacity INTEGER NOT NULL
-        CHECK (capacity >= 0),
-    is_open INTEGER NOT NULL DEFAULT 1
-        CHECK (is_open IN (0, 1))
-);
-
-CREATE TABLE IF NOT EXISTS bookings (
-    id INTEGER PRIMARY KEY,
-    request_id INTEGER NOT NULL,
-    centre_id INTEGER NOT NULL,
-    status TEXT NOT NULL DEFAULT 'active'
-        CHECK (status IN ('active', 'cancelled')),
-    needs_reassignment INTEGER NOT NULL DEFAULT 0
-        CHECK (needs_reassignment IN (0, 1)),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-
-    FOREIGN KEY (request_id)
-        REFERENCES support_requests(id),
-    FOREIGN KEY (centre_id)
-        REFERENCES cooling_centres(id)
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS
-idx_bookings_one_active_per_request
-ON bookings(request_id)
-WHERE status = 'active';
-"""
+from .models import Base
+from .sqlite_integrity import AUDIT_HISTORY_TRIGGERS, DUPLICATE_REVIEW_HISTORY_TRIGGERS
 
 
 def unicode_casefold(value):
@@ -74,69 +31,142 @@ def unicode_casefold(value):
     return unicodedata.normalize("NFC", value).casefold()
 
 
-def get_db():
-    """Return the shared SQLite connection for the current Flask context."""
+def get_engine():
+    """Return this application's engine; applications never share test databases."""
+    return current_app.extensions['heatshield_engine']
 
-    # Open a connection only if one does not already exist.
-    if "db" not in g:
-        connection = sqlite3.connect(
-            current_app.config["DATABASE"]
-        )
 
-        # Allow database columns to be accessed by their names.
-        connection.row_factory = sqlite3.Row
+def get_session():
+    """Reuse one ORM session within a Flask context and close it at teardown."""
+    if 'orm_session' not in g:
+        g.orm_session = current_app.extensions['heatshield_session_factory']()
+    return g.orm_session
 
-        # Make SQLite check relationships between tables.
-        connection.execute("PRAGMA foreign_keys = ON")
 
-        # Support Unicode-aware searching on this connection.
-        connection.create_function(
-            "heatshield_casefold", 1, unicode_casefold, deterministic=True
-        )
+@contextmanager
+def transaction(session, *, write=True):
+    """Own one transaction, acquiring SQLite's write lock before validation.
 
-        # Store the connection for reuse during this Flask context.
-        g.db = connection
-
-    return g.db
+    Readers explicitly BEGIN too, so reports and duplicate listings see one
+    consistent snapshot. Never silently commit or discard a caller's work.
+    """
+    if session.in_transaction():
+        raise RuntimeError('Database operations require a free connection/session.')
+    # A previous read may have cached entities in this context. Re-read their
+    # state after obtaining the lock instead of validating a stale ORM object.
+    session.expire_all()
+    with session.begin():
+        session.connection(execution_options={'heatshield_write': write})
+        yield session
 
 
 def close_db(_error=None):
     """Close the database connection when the Flask context ends."""
 
-    # Get and remove the current connection.
-    db = g.pop("db", None)
+    session = g.pop('orm_session', None)
+    if session is not None:
+        # Session.close rolls back unfinished work and returns its connection.
+        session.close()
 
-    # Close the connection if it exists.
-    if db is not None:
-        db.close()
+
+def normalise_schema_sql(statement):
+    """Ignore DDL formatting, preserving exact quoted identifiers and literals.
+
+    Only schemas defined by the current metadata are supported. This deliberately
+    conservative comparison may reject equivalent hand-written SQL; it cannot
+    mistake changed constraints or trigger bodies for a compatible schema.
+    """
+    tokens = re.findall(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|[^\s]", statement)
+    return ''.join(token if token.startswith(("'", '"')) else token.casefold()
+                   for token in tokens).rstrip(';')
+
+
+def validate_current_schema(connection, objects):
+    """Compare stored DDL with compiled metadata, without creating or repairing it."""
+    expected = {}
+    for table in Base.metadata.sorted_tables:
+        expected['table', table.name] = str(CreateTable(table).compile(dialect=connection.dialect))
+        for index in table.indexes:
+            expected['index', index.name] = str(CreateIndex(index).compile(dialect=connection.dialect))
+    for statement in AUDIT_HISTORY_TRIGGERS + DUPLICATE_REVIEW_HISTORY_TRIGGERS:
+        # Each shared statement begins CREATE TRIGGER followed by its fixed name.
+        expected['trigger', statement.split()[2]] = statement
+
+    actual = {(kind, name): sql for kind, name, sql in objects
+              if not name.startswith('sqlite_')}
+    differing = sorted(
+        name for kind, name in expected.keys() | actual.keys()
+        if (kind, name) not in expected or (kind, name) not in actual
+        or normalise_schema_sql(expected[kind, name]) != normalise_schema_sql(actual[kind, name])
+    )
+    if differing:
+        raise RuntimeError(
+            'The Flask business database schema is incompatible or incomplete '
+            f"({', '.join(differing)}). Existing data has not been changed. "
+            'Use a new, empty business database; automatic schema upgrades are not supported.'
+        )
+
+
+def initialise_database(connection):
+    """Create an empty database or validate the current schema under a write lock."""
+    if connection.in_transaction():
+        raise RuntimeError("Database initialisation requires a free connection.")
+
+    with connection.execution_options(heatshield_write=True).begin():
+        objects = connection.exec_driver_sql(
+            'SELECT type, name, sql FROM sqlite_schema'
+        ).all()
+
+        if not objects:
+            # Only a genuinely empty database is created from current metadata.
+            # Table DDL events install the immutable-history protections.
+            Base.metadata.create_all(connection)
+        else:
+            # Even internal schema remnants mean this is not a new database.
+            # Complete current databases need no DDL or schema-marker writes.
+            validate_current_schema(connection, objects)
 
 
 def init_db(app):
-    """Create existing tables and apply new database migrations."""
-
+    """Configure the engine, initialise its schema and register session cleanup."""
     # Get the SQLite database location.
     database_path = Path(app.config["DATABASE"])
-
     # Create the database folder if it does not exist.
-    database_path.parent.mkdir(
-        parents=True,
-        exist_ok=True
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+
+    engine = create_engine(
+        URL.create('sqlite+pysqlite', database=str(database_path.resolve())),
+        connect_args={'timeout': 5, 'check_same_thread': False},
+        poolclass=NullPool,
     )
 
-    # Open a connection and close it automatically afterwards.
-    with closing(sqlite3.connect(database_path)) as connection:
+    @event.listens_for(engine, 'connect')
+    def configure_connection(connection, _record):
+        # Disable sqlite3's implicit BEGIN: SQLAlchemy controls every boundary.
+        connection.isolation_level = None
+        connection.execute('PRAGMA foreign_keys = ON')
+        connection.create_function(
+            'heatshield_casefold', 1, unicode_casefold, deterministic=True,
+        )
 
-        # Check before executescript: it can commit an existing transaction.
-        # A newer database must be rejected before any base tables are created.
-        validate_database_version(connection)
+    @event.listens_for(engine, 'begin')
+    def begin_transaction(connection):
+        statement = ('BEGIN IMMEDIATE' if connection.get_execution_options().get(
+            'heatshield_write', False,
+        ) else 'BEGIN')
+        connection.exec_driver_sql(statement)
 
-        # Create missing application tables.
-        # Existing tables and their records are preserved.
-        connection.executescript(SCHEMA)
+    try:
+        with engine.connect() as connection:
+            initialise_database(connection)
+    except Exception:
+        engine.dispose()
+        raise
 
-        # Apply pending database migrations.
-        # These add audit storage and immutable duplicate-review history.
-        apply_migrations(connection)
+    app.extensions['heatshield_engine'] = engine
+    app.extensions['heatshield_session_factory'] = sessionmaker(
+        bind=engine, expire_on_commit=False, autoflush=False,
+    )
 
     # Register automatic connection cleanup.
     app.teardown_appcontext(close_db)

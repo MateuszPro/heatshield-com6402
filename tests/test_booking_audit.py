@@ -16,8 +16,10 @@ from datetime import datetime, timezone
 
 import jwt
 import pytest
+from sqlalchemy.exc import IntegrityError
 
-from backend.heatshield_api.db import get_db
+from db_helpers import get_db
+from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 from backend.heatshield_api.services.booking_service import BookingService
 
@@ -33,7 +35,7 @@ def booking_data(app):
         db = get_db()
 
         # Add the existing fictional cooling centres.
-        seed_cooling_centres(db)
+        seed_cooling_centres(get_session())
 
         centres = {
             row["name"]: row["id"]
@@ -439,7 +441,9 @@ def test_full_centre_rejection_does_not_create_an_audit(
     assert second.get_json()["error"]["code"] == "centre_full"
 
     # Only the successful booking gets an audit event.
-    assert len(read_rows(db_path, "bookings")) == 1
+    saved_bookings = read_rows(db_path, "bookings")
+    assert len(saved_bookings) == 1
+    assert saved_bookings[0]["status"] == "active"
     assert len(read_rows(db_path, "audit_logs")) == 1
 
 
@@ -557,6 +561,7 @@ def test_client_cannot_spoof_audit_staff_identity(
     )
 
     assert response.status_code == 400
+    assert response.get_json()["error"]["code"] == "invalid_request"
 
     assert read_rows(db_path, "bookings") == []
     assert read_rows(db_path, "audit_logs") == []
@@ -572,7 +577,7 @@ def test_failed_audit_insert_rolls_back_new_booking(
 
     # A failed audit must also prevent the booking from saving.
     with pytest.raises(
-        sqlite3.IntegrityError,
+        IntegrityError,
         match="simulated audit write failure",
     ):
         create_booking(
@@ -609,7 +614,7 @@ def test_failed_audit_insert_rolls_back_cancellation(
     block_audit_inserts(db_path)
 
     with pytest.raises(
-        sqlite3.IntegrityError,
+        IntegrityError,
         match="simulated audit write failure",
     ):
         cancel_booking(

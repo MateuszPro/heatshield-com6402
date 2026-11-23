@@ -7,46 +7,43 @@
 import click
 
 from flask.cli import with_appcontext
-from .db import get_db
+from sqlalchemy import select
+
+from .db import get_session, transaction
+from .models import CoolingCentre
 
 # Sample cooling centres.
-# 1 means open, and 0 means closed.
+# True means open, and False means closed.
 DEMO_CENTRES = (
-    ("Cooling Centre A", 10, 1),
-    ("Cooling Centre B", 15, 1),
-    ("Cooling Centre C", 8, 0),
+    ("Cooling Centre A", 10, True, "Bolton", "09:00-18:00"),
+    ("Cooling Centre B", 15, True, "Farnworth", "08:00-20:00"),
+    ("Cooling Centre C", 8, False, "Horwich", "10:00-17:00"),
 )
 
 
-def seed_cooling_centres(connection):
+def seed_cooling_centres(session):
     """Add sample cooling centres without creating duplicates."""
+    # Use the same write lock as other centre changes, including concurrent seeds.
+    with transaction(session, write=True):
+        for name, capacity, is_open, area, opening_hours in DEMO_CENTRES:
+            existing = session.scalar(select(CoolingCentre.id).where(
+                CoolingCentre.name == name
+            ))
+            if existing is None:
+                session.add(CoolingCentre(
+                    name=name, capacity=capacity, is_open=is_open,
+                    area=area, opening_hours=opening_hours,
+                ))
+        session.flush()
 
-    for name, capacity, is_open in DEMO_CENTRES:
-        connection.execute(
-            """
-            INSERT INTO cooling_centres (name, capacity, is_open)
-            SELECT ?, ?, ?
-            WHERE NOT EXISTS (
-                SELECT 1
-                FROM cooling_centres
-                WHERE name = ?
-            )
-            """,
-            (name, capacity, is_open, name),
-        )
-
-    connection.commit()
 
 @click.command("seed-centres")
 @with_appcontext
 def seed_centres_command():
     """Run the cooling centre seeding function from the terminal."""
-
-    # Get the shared SQLite connection.
-    connection = get_db()
-
+    # Get the shared SQLAlchemy session for SQLite.
+    session = get_session()
     # Add fictional centres without creating duplicates.
-    seed_cooling_centres(connection)
-
+    seed_cooling_centres(session)
     # Show a message when the command finishes.
     click.echo("Demo cooling centres are ready.")

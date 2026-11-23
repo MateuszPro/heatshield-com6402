@@ -1,6 +1,12 @@
-# This file serves private-free summary reports to authorised staff.
-# JSON and CSV render the same aggregate snapshot and never expose resident data.
-# Report downloads use a fixed filename and are not cached.
+
+# Reporting API - Flask Blueprint.
+# This API provides operational statistics to authorised staff.
+# It supports JSON responses and CSV downloads.
+# It checks permissions and validates report parameters.
+# ReportService calculates the statistics.
+# The API formats results without exposing personal details.
+
+
 
 import csv
 from io import StringIO

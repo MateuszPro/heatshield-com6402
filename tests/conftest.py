@@ -3,14 +3,13 @@
 # Behaviour tests can use a fictional authenticated staff member.
 # Security tests can still use the normal unauthenticated client.
 
-from datetime import datetime, timedelta, timezone
-
-import jwt
 import sqlite3
 
 import pytest
 
 from backend.heatshield_api import create_app
+from auth_helpers import staff_headers
+from db_helpers import close_inspection_db
 
 
 @pytest.fixture
@@ -23,13 +22,18 @@ def db_path(tmp_path):
 def app(db_path):
     """Create a Flask application with test-only settings."""
 
-    return create_app({
+    application = create_app({
         "TESTING": True,
         "DATABASE": str(db_path),
         "API_JWT_SECRET": "heatshield-test-secret-not-for-production",
         "API_JWT_ISSUER": "heatshield-django",
         "API_JWT_AUDIENCE": "heatshield-flask",
     })
+    application.teardown_appcontext(close_inspection_db)
+    try:
+        yield application
+    finally:
+        application.extensions['heatshield_engine'].dispose()
 
 
 @pytest.fixture
@@ -86,28 +90,11 @@ def saved_requests(db_path):
 def auth_headers(app):
     """Create authentication headers for a fictional staff member."""
 
-    now = datetime.now(timezone.utc)
-
     # Create a short-lived token with request and booking permissions.
-    token = jwt.encode(
-        {
-            "sub": "test-staff-1",
-            "iss": app.config["API_JWT_ISSUER"],
-            "aud": app.config["API_JWT_AUDIENCE"],
-            "iat": now,
-            "exp": now + timedelta(minutes=5),
-            "permissions": [
-                "bookings:read",
-                "bookings:write",
-                "requests:read",
-                "requests:write",
-            ],
-        },
-        app.config["API_JWT_SECRET"],
-        algorithm="HS256",
+    return staff_headers(
+        app, "test-staff-1",
+        ["bookings:read", "bookings:write", "requests:read", "requests:write"],
     )
-
-    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture

@@ -5,12 +5,12 @@
 
 import pytest
 
-from backend.heatshield_api.db import get_db
+from db_helpers import get_db
+from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
-@pytest.fixture(autouse=True)
-def authenticated_booking_requests(authorised_client):
-    """Use an authorised client for booking behaviour tests."""
+# Use the shared authorised client for centre behaviour tests.
+pytestmark = pytest.mark.usefixtures("authorised_client")
 
 def test_get_centres_returns_empty_list(client):
     """Return an empty list when no centres exist."""
@@ -25,7 +25,7 @@ def test_get_centres_returns_seeded_centres(app, client):
     """Return the fictional centres with their availability."""
 
     with app.app_context():
-        seed_cooling_centres(get_db())
+        seed_cooling_centres(get_session())
 
     response = client.get("/api/centres")
 
@@ -48,7 +48,7 @@ def test_availability_counts_only_active_bookings(app, client, valid_payload):
     """Check that only active bookings reduce available places."""
 
     with app.app_context():
-        seed_cooling_centres(get_db())
+        seed_cooling_centres(get_session())
 
         centre_id = get_db().execute(
             "SELECT id FROM cooling_centres WHERE name = ?",

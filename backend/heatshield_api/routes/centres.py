@@ -1,17 +1,19 @@
 
-# This file provides the cooling centre API.
-# It allows authorised staff to view cooling centres.
-# It validates staff closure requests before calling the centre service.
-# Centre information is retrieved from SQLite.
-# Available places are calculated using active bookings.
-# Closed centres always show zero available places.
+# Cooling Centre API - Flask Blueprint.
+# This API provides access to cooling centres and availability.
+# It handles HTTP requests to view or close centres.
+# It validates centre IDs and staff permissions.
+# CentreService handles availability and closure operations.
+# The API returns JSON data and appropriate HTTP errors.
+
+
 
 from flask import Blueprint, jsonify, request
 
 from ..auth import require_permission
 from ..services.booking_service import BookingError
 from ..services.centre_service import CentreService
-from .validation import is_valid_id
+from .validation import is_valid_id, parse_path_id
 
 
 centres_bp = Blueprint("centres", __name__)
@@ -23,6 +25,29 @@ def list_centres():
     """Return cooling centres with their current availability."""
 
     return jsonify(CentreService().list_centres()), 200
+
+
+@centres_bp.get("/api/centres/<centre_id>")
+@require_permission("bookings:read")
+def get_centre(centre_id):
+    """Return one centre with the same current availability as the list."""
+    parsed_id = parse_path_id(centre_id)
+    if parsed_id is None:
+        return jsonify({
+            "error": {
+                "code": "invalid_request",
+                "message": "Centre ID must be a positive integer in the supported range.",
+            }
+        }), 400
+
+    try:
+        centre = CentreService().get_centre(parsed_id)
+    except BookingError as error:
+        return jsonify({
+            "error": {"code": error.code, "message": str(error)}
+        }), error.http_status
+
+    return jsonify(centre), 200
 
 
 @centres_bp.post("/api/centres/<int:centre_id>/close")

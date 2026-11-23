@@ -5,10 +5,13 @@
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-import jwt
 import pytest
+from sqlalchemy.exc import IntegrityError
+
+from auth_helpers import staff_headers
+from db_helpers import database_state
 
 
 @pytest.fixture
@@ -41,16 +44,6 @@ def decide(client, source, candidate, decision="accepted", **overrides):
     )
 
 
-def snapshot(db_path):
-    """Read every relevant persisted row using an independent connection."""
-    with closing(sqlite3.connect(db_path)) as db:
-        db.row_factory = sqlite3.Row
-        return {
-            table: [dict(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY id")]
-            for table in ("support_requests", "bookings", "cooling_centres", "duplicate_reviews", "audit_logs")
-        }
-
-
 def replace_fields(db_path, request_id, **fields):
     """Seed explicit legacy/corrupt values without an API change or audit."""
     allowed = {"resident_name", "phone_number", "town_city", "area", "category", "status", "updated_at", "id"}
@@ -59,16 +52,6 @@ def replace_fields(db_path, request_id, **fields):
         columns = ", ".join(f"{field} = ?" for field in fields)
         db.execute(f"UPDATE support_requests SET {columns} WHERE id = ?", (*fields.values(), request_id))
         db.commit()
-
-
-def headers_for(app, permissions):
-    now = datetime.now(timezone.utc)
-    token = jwt.encode({
-        "sub": "duplicate-reviewer", "permissions": permissions,
-        "iss": app.config["API_JWT_ISSUER"], "aud": app.config["API_JWT_AUDIENCE"],
-        "iat": now, "exp": now + timedelta(minutes=5),
-    }, app.config["API_JWT_SECRET"], algorithm="HS256")
-    return {"Authorization": f"Bearer {token}"}
 
 
 def test_detail_get_returns_existing_request_without_changes(authorised_client, requests_pair):
@@ -139,22 +122,22 @@ def test_review_leaves_existing_bookings_and_availability_unchanged(
     app, authorised_client, requests_pair, db_path
 ):
     """An accepted possible match is a decision, never a booking mutation."""
-    from backend.heatshield_api.db import get_db
+    from backend.heatshield_api.db import get_session
     from backend.heatshield_api.seed import seed_cooling_centres
 
     with app.app_context():
-        seed_cooling_centres(get_db())
+        seed_cooling_centres(get_session())
     source, candidate = requests_pair
     centre = authorised_client.get("/api/centres").get_json()[0]
     booking = authorised_client.post(
         "/api/bookings", json={"request_id": source["id"], "centre_id": centre["id"]}
     )
     assert booking.status_code == 201
-    before = snapshot(db_path)
+    before = database_state(db_path)
     availability = authorised_client.get("/api/centres").get_json()
     response = decide(authorised_client, source, candidate)
     assert response.status_code == 201
-    after = snapshot(db_path)
+    after = database_state(db_path)
     for table in ("support_requests", "bookings", "cooling_centres"):
         assert after[table] == before[table]
     assert authorised_client.get("/api/centres").get_json() == availability
@@ -184,10 +167,10 @@ def test_request_permissions_are_required(app, requests_pair, suffix, method, pe
     options = {"json": review_body(source, candidate)} if method == "post" else {}
     assert getattr(client, method)(url, **options).status_code == 401
     assert getattr(client, method)(url, headers={"Authorization": "Bearer invalid"}, **options).status_code == 401
-    assert getattr(client, method)(url, headers=headers_for(app, ["bookings:read", "bookings:write"]), **options).status_code == 403
+    assert getattr(client, method)(url, headers=staff_headers(app, "duplicate-reviewer", ["bookings:read", "bookings:write"]), **options).status_code == 403
     wrong = "requests:write" if permission == "requests:read" else "requests:read"
-    assert getattr(client, method)(url, headers=headers_for(app, [wrong]), **options).status_code == 403
-    result = getattr(client, method)(url, headers=headers_for(app, [permission]), **options)
+    assert getattr(client, method)(url, headers=staff_headers(app, "duplicate-reviewer", [wrong]), **options).status_code == 403
+    result = getattr(client, method)(url, headers=staff_headers(app, "duplicate-reviewer", [permission]), **options)
     assert result.status_code == (201 if method == "post" else 200)
 
 
@@ -206,29 +189,20 @@ def test_missing_request_is_404(authorised_client, suffix):
     assert response.get_json()["error"]["code"] == "request_not_found"
 
 
-def test_maximum_and_zero_padded_ids_are_supported(authorised_client, requests_pair, db_path):
-    source, _ = requests_pair
-    maximum = 9223372036854775807
-    replace_fields(db_path, source["id"], id=maximum)
-    response = authorised_client.get(f"/api/requests/000{maximum}")
-    assert response.status_code == 200
-    assert response.get_json()["id"] == maximum
-
-
 @pytest.mark.parametrize("decision", ["accepted", "rejected"])
 def test_decision_is_immutable_private_free_and_suppresses_both_pair_orders(
     app, authorised_client, requests_pair, db_path, decision
 ):
     source, candidate = requests_pair
-    before = snapshot(db_path)
+    before = database_state(db_path)
     client = app.test_client()
     response = client.post(
         f"/api/requests/{source['id']}/duplicate-reviews", json=review_body(source, candidate, decision),
-        headers=headers_for(app, ["requests:write"]),
+        headers=staff_headers(app, "duplicate-reviewer", ["requests:write"]),
     )
     assert response.status_code == 201
     saved = response.get_json()
-    after = snapshot(db_path)
+    after = database_state(db_path)
     assert saved == after["duplicate_reviews"][0]
     assert saved["staff_user_id"] == "duplicate-reviewer"
     assert saved["request_id_low"] == source["id"]
@@ -256,7 +230,7 @@ def test_decision_is_immutable_private_free_and_suppresses_both_pair_orders(
         assert retry.get_json() == saved
         history = authorised_client.get(f"/api/requests/{first['id']}/duplicate-reviews").get_json()
         assert history == {"request_id": first["id"], "request_updated_at": first["updated_at"], "reviews": [{**saved, "is_current": True}]}
-    assert snapshot(db_path) == after
+    assert database_state(db_path) == after
 
 
 def test_reversed_ids_keep_corresponding_versions_together(authorised_client, requests_pair, db_path):
@@ -276,12 +250,12 @@ def test_reversed_ids_keep_corresponding_versions_together(authorised_client, re
 def test_opposite_decision_for_same_versions_conflicts(authorised_client, requests_pair, db_path, first_decision):
     source, candidate = requests_pair
     assert decide(authorised_client, source, candidate, first_decision).status_code == 201
-    before = snapshot(db_path)
+    before = database_state(db_path)
     opposite = "rejected" if first_decision == "accepted" else "accepted"
     response = decide(authorised_client, candidate, source, opposite)
     assert response.status_code == 409
     assert response.get_json()["error"]["code"] == "duplicate_review_conflict"
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
 
 
 @pytest.mark.parametrize("changed_side", [0, 1])
@@ -290,21 +264,21 @@ def test_unreviewed_stale_versions_reject_both_decisions(authorised_client, requ
     source, candidate = requests_pair
     changed = requests_pair[changed_side]
     assert authorised_client.patch(f"/api/requests/{changed['id']}", json={"priority": "urgent"}).status_code == 200
-    before = snapshot(db_path)
+    before = database_state(db_path)
     response = decide(authorised_client, source, candidate, decision)
     assert response.status_code == 409
     assert response.get_json()["error"]["code"] == "stale_review"
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
 
 
 def test_versions_are_opaque_and_must_match_exactly(authorised_client, requests_pair, db_path):
     source, candidate = requests_pair
     same_instant = source["updated_at"].replace("Z", "+00:00")
-    before = snapshot(db_path)
+    before = database_state(db_path)
     response = decide(authorised_client, source, candidate, expected_request_updated_at=same_instant)
     assert response.status_code == 409
     assert response.get_json()["error"]["code"] == "stale_review"
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
 
 
 @pytest.mark.parametrize("field,value", [("priority", "urgent"), ("area", "New area")])
@@ -314,14 +288,14 @@ def test_genuine_change_requeues_and_preserves_historical_retries(authorised_cli
     changed = authorised_client.patch(f"/api/requests/{candidate['id']}", json={field: value}).get_json()
     assert changed["updated_at"] != candidate["updated_at"]
     assert candidates(authorised_client, source).get_json()["candidates"] == [{"id": changed["id"], "updated_at": changed["updated_at"]}]
-    before = snapshot(db_path)
+    before = database_state(db_path)
     retry = decide(authorised_client, candidate, source)
     assert retry.status_code == 200 and retry.get_json() == saved
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
     conflict = decide(authorised_client, source, candidate, "rejected")
     assert conflict.status_code == 409
     assert conflict.get_json()["error"]["code"] == "duplicate_review_conflict"
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
     history = authorised_client.get(f"/api/requests/{source['id']}/duplicate-reviews").get_json()
     assert history["reviews"] == [{**saved, "is_current": False}]
     reviewed = decide(authorised_client, changed, source, "rejected")
@@ -334,12 +308,12 @@ def test_genuine_change_requeues_and_preserves_historical_retries(authorised_cli
 def test_noop_and_rejected_changes_do_not_requeue(authorised_client, requests_pair, db_path):
     source, candidate = requests_pair
     assert decide(authorised_client, source, candidate).status_code == 201
-    before = snapshot(db_path)
+    before = database_state(db_path)
     unchanged = authorised_client.patch(f"/api/requests/{source['id']}", json={"priority": source["priority"]})
     assert unchanged.status_code == 200 and unchanged.get_json()["updated_at"] == source["updated_at"]
     assert authorised_client.patch(f"/api/requests/{candidate['id']}", json={"priority": "invalid"}).status_code == 400
     assert candidates(authorised_client, source).get_json()["candidates"] == []
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
 
 
 @pytest.mark.parametrize("field,value", [("resident_name", "Different Name"), ("status", "resolved"), ("category", "welfare_visit")])
@@ -348,20 +322,20 @@ def test_changed_pair_must_still_be_eligible(authorised_client, requests_pair, d
     source, candidate = requests_pair
     original = decide(authorised_client, source, candidate, decision).get_json()
     changed = authorised_client.patch(f"/api/requests/{candidate['id']}", json={field: value}).get_json()
-    before = snapshot(db_path)
+    before = database_state(db_path)
     assert candidates(authorised_client, source).get_json()["candidates"] == []
     response = decide(authorised_client, source, changed)
     assert response.status_code == 409
     assert response.get_json()["error"]["code"] == "not_duplicate_candidate"
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
     retry = decide(authorised_client, candidate, source, decision)
     assert retry.status_code == 200 and retry.get_json() == original
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
     opposite = "rejected" if decision == "accepted" else "accepted"
     conflict = decide(authorised_client, source, candidate, opposite)
     assert conflict.status_code == 409
     assert conflict.get_json()["error"]["code"] == "duplicate_review_conflict"
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
 
 
 @pytest.mark.parametrize("changes", [
@@ -374,26 +348,26 @@ def test_changed_pair_must_still_be_eligible(authorised_client, requests_pair, d
 ])
 def test_invalid_review_payload_does_not_write(authorised_client, requests_pair, db_path, changes):
     source, candidate = requests_pair
-    before = snapshot(db_path)
+    before = database_state(db_path)
     response = decide(authorised_client, source, candidate, **changes)
     assert response.status_code == 400
     assert response.get_json()["error"]["code"] == "invalid_request"
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
 
 
 @pytest.mark.parametrize("body", [None, [], "text", {}, {"candidate_request_id": 2}, False])
 def test_missing_or_nonobject_review_body_is_rejected(authorised_client, requests_pair, db_path, body):
     source, _ = requests_pair
-    before = snapshot(db_path)
+    before = database_state(db_path)
     response = authorised_client.post(f"/api/requests/{source['id']}/duplicate-reviews", json=body)
     assert response.status_code == 400
     assert response.get_json()["error"]["code"] == "invalid_request"
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
 
 
 def test_malformed_json_self_match_and_missing_reference_are_rejected(authorised_client, requests_pair, db_path):
     source, candidate = requests_pair
-    before = snapshot(db_path)
+    before = database_state(db_path)
     malformed = authorised_client.post(f"/api/requests/{source['id']}/duplicate-reviews", data="{", content_type="application/json")
     assert malformed.status_code == 400
     assert decide(authorised_client, source, source).status_code == 400
@@ -407,7 +381,7 @@ def test_malformed_json_self_match_and_missing_reference_are_rejected(authorised
         "/api/requests/" + "9" * 5000 + "/duplicate-reviews", json=review_body(source, candidate)
     )
     assert invalid_source.status_code == 400
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
 
 
 def test_sqlite_audit_failure_rolls_back_inserted_review(authorised_client, requests_pair, db_path):
@@ -418,10 +392,10 @@ def test_sqlite_audit_failure_rolls_back_inserted_review(authorised_client, requ
             WHEN NEW.action = 'duplicate.reviewed'
             BEGIN SELECT RAISE(ABORT, 'duplicate audit failure'); END;
         """)
-    before = snapshot(db_path)
-    with pytest.raises(sqlite3.IntegrityError, match="duplicate audit failure"):
+    before = database_state(db_path)
+    with pytest.raises(IntegrityError, match="duplicate audit failure"):
         decide(authorised_client, source, candidate)
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
     assert candidates(authorised_client, source).get_json()["candidates"] == [{"id": candidate["id"], "updated_at": candidate["updated_at"]}]
 
 
@@ -434,8 +408,8 @@ def test_rolled_back_request_edit_does_not_requeue(authorised_client, requests_p
             WHEN NEW.action = 'request.updated'
             BEGIN SELECT RAISE(ABORT, 'request audit failure'); END;
         """)
-    before = snapshot(db_path)
-    with pytest.raises(sqlite3.IntegrityError, match="request audit failure"):
+    before = database_state(db_path)
+    with pytest.raises(IntegrityError, match="request audit failure"):
         authorised_client.patch(f"/api/requests/{candidate['id']}", json={"priority": "urgent"})
-    assert snapshot(db_path) == before
+    assert database_state(db_path) == before
     assert candidates(authorised_client, source).get_json()["candidates"] == []

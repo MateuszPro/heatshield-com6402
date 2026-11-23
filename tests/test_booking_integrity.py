@@ -7,11 +7,13 @@
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Event, Lock, local
 
 import pytest
+from sqlalchemy import event
 
-from backend.heatshield_api.db import get_db
+from db_helpers import get_db
+from backend.heatshield_api.db import get_engine, get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
 
@@ -26,7 +28,7 @@ def test_database_rejects_duplicate_active_booking(
     """Prevent two active bookings for the same support request."""
 
     with app.app_context():
-        seed_cooling_centres(get_db())
+        seed_cooling_centres(get_session())
 
         centres = get_db().execute(
             """
@@ -77,7 +79,7 @@ def test_database_rejects_unknown_request(app):
     """Reject bookings linked to a nonexistent support request."""
 
     with app.app_context():
-        seed_cooling_centres(get_db())
+        seed_cooling_centres(get_session())
         db = get_db()
 
         assert db.execute(
@@ -112,7 +114,7 @@ def test_competing_bookings_cannot_overbook(
     """Allow only one booking for the final available place."""
 
     with app.app_context():
-        seed_cooling_centres(get_db())
+        seed_cooling_centres(get_session())
         db = get_db()
 
         db.execute(
@@ -140,12 +142,29 @@ def test_competing_bookings_cannot_overbook(
         assert response.status_code == 201
         request_ids.append(response.get_json()["id"])
 
-    barrier = Barrier(2)
+    first_locked, second_attempting = Event(), Event()
+    state, guard = local(), Lock()
+    connection_ids = set()
 
-    def make_booking(request_id):
+    def before_execute(connection, _cursor, statement, _parameters, _context, _many):
+        if statement != 'BEGIN IMMEDIATE':
+            return
+        with guard:
+            connection_ids.add(id(connection.connection.driver_connection))
+        if state.position == 1:
+            assert first_locked.wait(timeout=10)
+            second_attempting.set()
+
+    def after_execute(_connection, _cursor, statement, _parameters, _context, _many):
+        if statement == 'BEGIN IMMEDIATE' and state.position == 0:
+            # Keep the first real SQLite lock until the other connection is
+            # attempting the same lock, rather than merely starting two clients.
+            first_locked.set()
+            assert second_attempting.wait(timeout=10)
+
+    def make_booking(position, request_id):
         """Create a booking from an independent test client."""
-
-        barrier.wait(timeout=10)
+        state.position = position
 
         with app.test_client() as worker_client:
             response = worker_client.post(
@@ -162,11 +181,24 @@ def test_competing_bookings_cannot_overbook(
                 response.get_json(),
             )
 
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(make_booking, request_ids))
+    with app.app_context():
+        engine = get_engine()
+    event.listen(engine, 'before_cursor_execute', before_execute)
+    event.listen(engine, 'after_cursor_execute', after_execute)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(make_booking, 0, request_ids[0])
+            assert first_locked.wait(timeout=10)
+            second = executor.submit(make_booking, 1, request_ids[1])
+            results = [first.result(timeout=15), second.result(timeout=15)]
+    finally:
+        event.remove(engine, 'before_cursor_execute', before_execute)
+        event.remove(engine, 'after_cursor_execute', after_execute)
 
     # One request succeeds and the other is rejected.
     assert sorted(status for status, _ in results) == [201, 409]
+    assert len(connection_ids) == 2
+    assert results[0][0] == 201
 
     rejected = next(
         body for status, body in results if status == 409
