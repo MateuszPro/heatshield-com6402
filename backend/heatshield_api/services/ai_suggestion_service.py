@@ -119,14 +119,39 @@ DEFAULT_FIXTURES = {
 }
 
 # Free-text patterns that look like personal contact details.
-EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# The email pattern only starts where a word starts, so long text without an "@"
+# is checked once instead of again from every character.
+EMAIL_PATTERN = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE_PATTERN = re.compile(r"\+?\(?\d[\d\s().-]{7,}\d")
 MIN_PHONE_DIGITS = 9  # shorter digit runs such as dates are kept
 
+# A date such as 2026-11-24 or 24-11-2026, optionally followed by an hour, as in
+# "2026-11-24 14:30". Without this check the date and hour look like a phone number.
+DATE_TIME_PATTERN = re.compile(
+    r"(?:(?P<year>\d{4})[-./](?P<month>\d{1,2})[-./](?P<day>\d{1,2})"
+    r"|(?P<day2>\d{1,2})[-./](?P<month2>\d{1,2})[-./](?P<year2>\d{4}))"
+    r"(?:[ T](?P<hour>\d{1,2}))?"
+)
+
+
+def _is_date_time(text):
+    """Return True if the whole text is a real calendar date, with an optional hour."""
+    match = DATE_TIME_PATTERN.fullmatch(text)
+    if match is None:
+        return False
+    year = int(match["year"] or match["year2"])
+    month = int(match["month"] or match["month2"])
+    day = int(match["day"] or match["day2"])
+    hour = int(match["hour"] or 0)
+    return 1900 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31 and hour <= 23
+
 
 def _hide_phone_number(match):
-    digits = sum(char.isdigit() for char in match.group())
-    return "[phone number removed]" if digits >= MIN_PHONE_DIGITS else match.group()
+    text = match.group()
+    digits = sum(char.isdigit() for char in text)
+    if digits < MIN_PHONE_DIGITS or _is_date_time(text):
+        return text
+    return "[phone number removed]"
 
 
 def redact_personal_data(text):
@@ -135,6 +160,8 @@ def redact_personal_data(text):
     This is only a first safeguard. Names and street addresses typed into the
     description cannot be found reliably, so no live AI service may be connected
     until a stronger safeguard has been agreed (US10b and US13).
+    Descriptions are at most 2000 characters (routes/requests.py), which keeps
+    this check fast; review it again if that limit is ever raised.
     """
     text = EMAIL_PATTERN.sub("[email removed]", text)
     return PHONE_PATTERN.sub(_hide_phone_number, text)
