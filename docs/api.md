@@ -124,11 +124,11 @@ Reports require **both** read permissions. Request totals exclude soft-deleted r
 
 ## AI suggestions — US08a
 
-`POST /api/ai/suggestions` takes `{"request_id": <integer>}` and nothing else. The server reads the stored `description`, `category`, `area` and `town_city` of that request and passes only those four fields to the AI adapter, so names, phone numbers and any text sent by the client never reach it. It requires `requests:read`.
+`POST /api/ai/suggestions` takes `{"request_id": <integer>}` and nothing else. The server reads the stored `description`, `category`, `area` and `town_city` of that request and passes only those four fields to the AI adapter, so the name, the phone number and any text sent by the client never reach it. Email addresses and phone-number-like numbers typed into the description are replaced with placeholders first. Names and street addresses typed into the description cannot be detected reliably, so no live AI service may be connected until a stronger safeguard is agreed (US10b, US13). It requires `requests:read`.
 
 A successful response (200) has `status: "proposed"`, a notice that the suggestion is unconfirmed, and a `suggestion` with `summary`, `category`, `priority`, `reason`, `support_option`, `missing_information` and `source`. `source` is `recorded_ai_output` for output recorded from a real AI tool and `test_fixture` for a made-up test example, so the two are never confused. The endpoint is read-only: it does not change the request, store the suggestion or write an audit entry. Storing, approving, editing and rejecting suggestions belong to US08b.
 
-The default adapter is `RecordedOutputAdapter`: no paid API and no live model call. Its output is validated before it is returned. Unknown fields, wrong types, unknown categories or priorities and over-long text are rejected with `502 ai_invalid_response`. An adapter failure returns `503 ai_unavailable` without exposing the exception text. A request with no stored description returns `409 request_description_missing`, and an unknown or soft-deleted request returns `404 request_not_found`.
+The default adapter is `RecordedOutputAdapter`: no paid API and no live model call. It returns only correct example outputs, and deliberately unsafe outputs exist only inside tests. Its output is validated before it is returned. Unknown fields, wrong types, unknown categories or priorities and over-long text are rejected with `502 ai_invalid_response`. An adapter failure returns `503 ai_unavailable` without exposing the exception text. A request with no stored description returns `409 request_description_missing`, and an unknown or soft-deleted request returns `404 request_not_found`.
 
 ## Errors, database integrity and privacy
 
