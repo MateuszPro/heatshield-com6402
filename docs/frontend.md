@@ -76,13 +76,30 @@ token and redirects back to refreshed availability after success. These
 selections are only a convenience: Flask validates permissions, eligibility,
 duplicates and availability atomically at submission time. If a connection
 fails during submission, the page warns that the outcome is unknown; check
-the booking before retrying. Booking cancellation and reassignment interfaces
-remain out of scope.
+the booking before retrying.
+
+### Centre closure and manual reassignment (US07e)
+
+Booking editors can close an open centre from `/centres/` after explicitly
+confirming that its active bookings will be flagged for reassignment. Django
+uses `POST /api/centres/{id}/close`; Flask closes the centre and marks affected
+active bookings. The page then reloads centre availability and the affected
+booking list. Editors can select an affected booking and an available
+destination; Django submits the selection to
+`POST /api/bookings/{id}/reassign`. Flask remains responsible for validating
+the booking and destination, updating capacity, and recording the change.
+
+If a closure or reassignment request times out or returns a server error, the
+page does not report success. It redirects to refresh the current centre and
+booking information and tells staff to verify the result before retrying,
+because Flask may have completed the operation before the connection failed.
+Loading errors for eligible requests and affected bookings are reported in
+their respective sections. Automatic reassignment is not performed.
 
 For local setup, group provisioning and run commands, see the
 [README local setup](../README.md#local-development-setup).
 
-### Isolated booking demonstration (PowerShell)
+### Isolated booking and reassignment demonstration (PowerShell)
 
 This creates separate fictional-data databases and leaves existing databases
 and `.env` untouched. Open PowerShell in the repository root and first ensure
@@ -122,7 +139,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from config.api_tokens import issue_request_token
 from backend.heatshield_api import create_app
-from backend.heatshield_api.db import get_db
+from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
 staff = get_user_model().objects.get(username="us07c-review")
@@ -130,7 +147,7 @@ for name in ("HeatShield Booking Editors", "HeatShield Request Editors"):
     staff.groups.add(Group.objects.get_or_create(name=name)[0])
 app = create_app({"DATABASE": os.environ["US07C_FLASK_DATABASE"]})
 with app.app_context():
-    seed_cooling_centres(get_db())
+    seed_cooling_centres(get_session())
 response = app.test_client().post(
     "/api/requests",
     headers={"Authorization": "Bearer " + issue_request_token(staff)},
@@ -161,6 +178,12 @@ Open `http://127.0.0.1:18000/centres/`, sign in as `us07c-review`
 using the password chosen above, and note the available places at Cooling
 Centre A. Select the fictional request and centre, then confirm the booking.
 The confirmation appears and available places decrease by one. The request
-will no longer appear in the selector. To repeat the demonstration, add another
-fictional cooling-space request through the API. Stop each server with
-Ctrl+C when finished; the separate demo databases remain in the named directory.
+will no longer appear in the selector. To exercise US07e, check the confirmation
+box on Cooling Centre A's card and close it. Verify the closed status and the
+affected booking in the reassignment section. Select that booking and an
+available destination such as Cooling Centre B, then submit the reassignment.
+The confirmation appears and the destination's remaining places decrease by
+one. If the interface reports an uncertain outcome, verify the displayed
+centre and booking state before retrying. To repeat the workflow, add another
+fictional cooling-space request through the API. Stop each server with Ctrl+C
+when finished; the separate demo databases remain in the named directory.
