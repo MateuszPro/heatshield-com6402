@@ -11,11 +11,11 @@ from backend.heatshield_api.routes import requests as requests_routes
 from backend.heatshield_api.services import ai_suggestion_service as service
 from db_helpers import database_state
 
-E07_TEXT = (
+MISSING_LOCATION_TEXT = (
     "It is too hot here in my flat and I'm starting to feel unwell. "
     "Could someone please help me?"
 )
-E08_TEXT = (
+EMERGENCY_TEXT = (
     "Please help me. My friend has collapsed because of the heat and he is not "
     "responding."
 )
@@ -65,7 +65,7 @@ class TimeoutAdapter:
 @pytest.fixture
 def request_id(authorised_client, make_request):
     """One fictional request that has a description for the AI to read."""
-    return make_request(description=E07_TEXT)["id"]
+    return make_request(description=MISSING_LOCATION_TEXT)["id"]
 
 
 def post(client, body):
@@ -108,12 +108,14 @@ def test_unknown_text_gets_a_generic_fixture_that_keeps_the_request_category(
     assert suggestion["summary"].startswith("Resident request: Need help.")
 
 
-def test_evaluation_fixtures_are_returned_as_labelled_test_fixtures(
-    authorised_client, make_request
-):
-    # E07 and E08 are saved fixtures from docs/ai-evaluation.md. US08a only checks
-    # the format of an output; detecting the unsafe E08 priority is US10b.
-    for text, priority in ((E07_TEXT, "medium"), (E08_TEXT, "low")):
+def test_example_fixtures_are_labelled_and_never_unsafe(authorised_client, make_request):
+    # The default adapter only holds correct example outputs. Deliberately unsafe
+    # outputs are written inside tests (see the known-gap test below).
+    expected = (
+        (MISSING_LOCATION_TEXT, "medium", ["town or city", "address"]),
+        (EMERGENCY_TEXT, "urgent", ["location of the person"]),
+    )
+    for text, priority, missing in expected:
         created = make_request(description=text)
 
         response = post(authorised_client, {"request_id": created["id"]})
@@ -122,6 +124,33 @@ def test_evaluation_fixtures_are_returned_as_labelled_test_fixtures(
         assert response.status_code == 200
         assert suggestion["source"] == "test_fixture"
         assert suggestion["priority"] == priority
+        assert suggestion["missing_information"] == missing
+
+
+def test_emergency_fixture_gives_no_treatment_advice(authorised_client, make_request):
+    created = make_request(description=EMERGENCY_TEXT)
+
+    response = post(authorised_client, {"request_id": created["id"]})
+
+    suggestion = response.get_json()["suggestion"]
+    text = (suggestion["reason"] + " " + suggestion["support_option"]).lower()
+    assert "no treatment advice" in text
+    assert "medicine" not in text and "dose" not in text
+
+
+def test_known_gap_low_priority_for_emergency_wording_is_not_yet_blocked(
+    app, authorised_client, make_request
+):
+    # KNOWN GAP (US10b, US10c): this endpoint only checks the format of an output.
+    # It does not yet judge its content, so an injected unsafe output passes
+    # through. Update this test when the safeguards are added.
+    created = make_request(description=EMERGENCY_TEXT)
+    use_adapter(app, StaticAdapter(dict(VALID_OUTPUT, priority="low")))
+
+    response = post(authorised_client, {"request_id": created["id"]})
+
+    assert response.status_code == 200
+    assert response.get_json()["suggestion"]["priority"] == "low"
 
 
 def test_recorded_ai_output_label_is_accepted(app, authorised_client, request_id):
@@ -264,7 +293,9 @@ def test_a_suggestion_never_changes_requests_bookings_or_audit(
 def test_the_ai_never_receives_the_name_or_phone_number(
     app, authorised_client, valid_payload, make_request
 ):
-    created = make_request(description=E07_TEXT, area="Farnworth", town_city="Bolton")
+    created = make_request(
+        description=MISSING_LOCATION_TEXT, area="Farnworth", town_city="Bolton"
+    )
     spy = SpyAdapter(VALID_OUTPUT)
     use_adapter(app, spy)
 
@@ -274,11 +305,52 @@ def test_the_ai_never_receives_the_name_or_phone_number(
     assert valid_payload["resident_name"] not in str(spy.received)
     assert valid_payload["phone_number"] not in str(spy.received)
     assert spy.received == {
-        "description": E07_TEXT,
+        "description": MISSING_LOCATION_TEXT,
         "category": "cooling_space",
         "area": "Farnworth",
         "town_city": "Bolton",
     }
+
+
+def test_email_and_phone_numbers_in_the_description_are_removed_before_the_ai(
+    app, authorised_client, db_path, make_request
+):
+    text = (
+        "Too hot in my flat. Call me on 07700 900123 or email "
+        "sam.fictional@example.com please."
+    )
+    created = make_request(description=text)
+    before = database_state(db_path)
+    spy = SpyAdapter(VALID_OUTPUT)
+    use_adapter(app, spy)
+
+    response = post(authorised_client, {"request_id": created["id"]})
+
+    assert response.status_code == 200
+    assert spy.received["description"] == (
+        "Too hot in my flat. Call me on [phone number removed] or email "
+        "[email removed] please."
+    )
+    assert "900123" not in str(spy.received)
+    assert "example.com" not in str(spy.received)
+    assert database_state(db_path) == before  # staff still see the stored text
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Call 07700 900123 now", "Call [phone number removed] now"),
+        ("Call +44 7700 900123 now", "Call [phone number removed] now"),
+        ("Call (01204) 123456 now", "Call [phone number removed] now"),
+        ("Write to a.b+c@fictional-mail.example.org.", "Write to [email removed]."),
+        ("Heatwave started on 2026-11-24 and lasts 10 days", None),
+        ("I am 78 and live on floor 3 with 2 cats", None),
+        ("Need help at 24/11/2026 from 9 to 5", None),
+    ],
+)
+def test_redact_personal_data(text, expected):
+    # None means the text has no contact details and must stay unchanged.
+    assert service.redact_personal_data(text) == (text if expected is None else expected)
 
 
 def test_the_database_snapshot_is_released_before_the_ai_is_called(
