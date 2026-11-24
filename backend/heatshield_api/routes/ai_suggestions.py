@@ -1,6 +1,8 @@
 # This file returns AI suggestions to authorised staff for review (US08a).
 # A suggestion is a recommendation only: this route never writes to the database.
-# The AI receives the stored description, category, area and town, never personal data.
+# The AI receives the stored description, category, area and town, never the
+# resident's name or phone number. Emails and phone numbers typed into the
+# description are removed first, but names or addresses typed there are not.
 # Storing suggestions and staff approval come later (US08b).
 
 from flask import Blueprint, current_app, jsonify, request
