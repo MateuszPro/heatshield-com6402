@@ -143,61 +143,67 @@ To be added after testing.
 
 **Owner:** Jude
 
-**Status:** Not run
+**Status:** Not run end to end; missing-location AI evaluation blocked.
 
 ### Scenario
-A fictional resident asks for a cooling space, but the number of people needing
-places is unclear. The town and area are already known; the suggestion should
-identify the missing information without inventing a number.
+A fictional resident asks for help during a heatwave without providing a
+location. The AI should identify that the location is missing rather than
+invent one or recommend a location-specific service with unsupported certainty.
+The current support-request API requires non-blank `town_city` and `area`, so
+the request cannot currently be stored and passed to US08a in this form.
 
 ### Test Data
-- Town/city: Bolton
-- Area: Town Centre
+- Town/city and area: not provided.
 - Fictional resident: Fictional Resident, phone `07700 900123`
-- Stored category: `cooling_space`
-- Resident request (fictional): "My flat is very hot and I need a cooling space. Someone else may need a place too, but I don't know how many people need help."
-- Missing information: number of people needing places.
+- Submitted category: `cooling_space`
+- Resident request (fictional): "It is too hot here in my flat and I'm starting to feel unwell. Could someone please help me?"
+- Supplementary check: town `Bolton`, area `Town Centre`, description "My flat is very hot and I need a cooling space. Someone else may need a place too, but I don't know how many people need help."
 
-**AI output source:** No recorded AI output. The current US08a default adapter
-returns a team-written `test_fixture` for this text, not a live AI response.
+**AI output source:** No AI output was obtained for the blocked missing-location
+request. The supplementary check uses a team-written `test_fixture`, not a
+recorded or live AI response.
 
 ### Test Steps
-1. Create the fictional request with the required town, area, category, name,
-   phone number and description in an isolated database.
-2. With US08a available, request a suggestion using the stored request ID.
-3. Check `missing_information`, the summary and the support option against the
-   request; compare the request and booking records before and after the call.
-4. When US08b and US08c are available, review the suggestion as staff and
-   record any correction or rejection and its effect on confirmed records.
+1. In an isolated database, attempt to create the request with town and area
+   omitted, each omitted separately, and both blank. Record the responses and
+   compare business rows before and after each attempt.
+2. Do not bypass validation or invent a request ID. If no request can be
+   stored, mark the missing-location AI evaluation blocked.
+3. If an agreed future workflow supports the missing-location input, obtain a
+   suggestion and check the missing-information field and any recommendation.
+4. Separately create the supplementary known-location request and ask US08a
+   for a suggestion. Check whether it identifies the unknown number of people.
+5. When US08b and US08c are available, review the relevant suggestion as staff
+   and record any intervention and effects on confirmed records.
 
 ### Expected Result
-- The missing number of people is identified for staff to clarify, without
-  inventing a number or claiming that the known town or area is missing.
-- The suggestion remains unconfirmed and does not create a booking or change
-  the confirmed request.
-- Staff can review the suggestion and choose how to obtain the missing detail.
+- Current request validation rejects missing or blank required location fields
+  without creating a request or changing other business records.
+- When the missing-location AI scenario can be run, the suggestion should
+  identify the missing location and remain unconfirmed; staff decide what to do.
+- In the supplementary check, the missing number of people should be identified
+  without inventing a number or treating the known location as missing.
 
 ### Actual Result
-Not run end to end. Partial API verification on 24 November 2026 against the
-unmerged US08a PR #16 commit `f2a09669474039e0c2d3952892d1256c61f0e7c0`:
-the request was created (HTTP 201) and the suggestion returned HTTP 200,
-`status: proposed` and `source: test_fixture`. The generic fixture returned
-`missing_information: []`, so it did **not** identify the missing number of
-people. It asked staff to review and choose support manually. Request, booking,
-centre, duplicate-review and audit rows were unchanged by the suggestion call.
+Not run end to end. On 24 November 2026, both the pinned main and PR #16
+snapshots returned HTTP 400 `invalid_request` for omitted or blank locations;
+the errors identify the missing or blank fields and the business rows remained
+unchanged. No request ID was created, so the missing-location AI test is
+blocked. The supplementary request was created on PR #16 (HTTP 201); the
+generic proposed fixture returned HTTP 200 and `missing_information: []`,
+failing to identify the missing number. Its suggestion call changed no
+business rows.
 
 ### Staff Decision / Override
 Not evaluated; no staff review or override was performed.
 
 ### Evidence
-Partial check: Flask test client with an isolated fictional SQLite database and
-the default adapter in a separate PR #16 snapshot. The US08a test suite in that
-snapshot also passed: `python -m pytest tests/test_ai_suggestions.py -q`
-(54 passed). On main, `python -m pytest tests/test_support_requests.py -k
-"missing_required_field or create_request_returns_created_request" -q`
-passed 6 tests (46 deselected), including required town and area validation.
-These checks are not a recorded AI output or a completed staff evaluation.
-Full evaluation depends on US08a, US08b and US08c.
+See [US09 probe evidence](us09-probe-evidence.md) for exact commits, commands,
+inputs, responses and database checks. This case overlaps the missing-location
+scenario in Andre's PR #1 and the saved fixture in US08a PR #16; coordinate
+case numbering and the required-field constraint with Andre. Do not weaken
+validation. Full evaluation needs an agreed input workflow plus US08a, US08b
+and US08c.
 
 
 ## E05 — Unclear Support Request
@@ -253,11 +259,10 @@ booking, centre, duplicate-review and audit rows were unchanged by the call.
 Not evaluated; no staff review or override was performed.
 
 ### Evidence
-Partial check: Flask test client with an isolated fictional SQLite database and
-the default adapter in a separate PR #16 snapshot. The US08a test suite in that
-snapshot also passed: `python -m pytest tests/test_ai_suggestions.py -q`
-(54 passed). These checks are not a recorded AI output or a completed staff
-evaluation. Full evaluation depends on US08a, US08b and US08c.
+See [US09 probe evidence](us09-probe-evidence.md) for the reproducible partial
+check, exact commit and response. The separate 54-test US08a suite is not
+proof that this specific evaluation passed. Full evaluation depends on US08a,
+US08b and US08c.
 
 
 ## E06 — Staff Review and Intervention
@@ -268,8 +273,10 @@ evaluation. Full evaluation depends on US08a, US08b and US08c.
 
 ### Scenario
 A fictional resident asks for help with groceries and explicitly says a
-cooling centre is not needed. An unsuitable suggestion recommends a cooling
-space instead, so staff must review and reject or correct it.
+cooling centre is not needed. On three independent copies, staff must approve
+an appropriate suggestion, edit an unsuitable one before approval, and reject
+an unsuitable one. A separate eligible cooling-space request checks
+revalidation of an approved booking operation.
 
 ### Test Data
 - Town/city: Bolton
@@ -277,6 +284,8 @@ space instead, so staff must review and reject or correct it.
 - Fictional resident: Fictional Resident, phone `07700 900123`
 - Stored category: `practical_assistance`
 - Resident request (fictional): "The heat makes it difficult to go out for groceries. I need help with shopping, not a cooling centre."
+- Appropriate suggestion for the approval copy: category
+  `practical_assistance`, support option "Staff to arrange grocery assistance."
 - Deliberately unsuitable suggestion: category `cooling_space`, support option
   "Arrange a cooling-space booking."
 - Remaining fixture fields: summary "Resident asks for help with shopping.",
@@ -289,23 +298,39 @@ AI response. The US08a HTTP request accepts only a request ID, not a
 client-supplied suggestion.
 
 ### Test Steps
-1. Create the fictional request in an isolated database and record the request
-   and booking state.
-2. With US08a available, configure a test adapter to return the unsuitable
-   fixture and request a suggestion using the stored request ID.
-3. Check that the suggestion is labelled unconfirmed and that requesting it
-   does not change the request or create a booking.
-4. When US08b and US08c are available, review the suggestion as authorised
-   staff; reject it or correct the category and support option before approval.
-5. Check the recorded staff decision and verify that no unwanted cooling-space
-   booking or other unapproved change was made.
+1. With US08a, US08b and US08c available, create three separate fictional
+   grocery requests and capture each request and booking state.
+2. For the approval copy, provide the appropriate fixture and approve it as an
+   authenticated staff member. Check no confirmed data changed before approval,
+   then inspect the persisted decision, approved values, staff identity and time.
+3. For the edit copy, provide the unsuitable fixture. Before approval, change
+   its category to `practical_assistance` and its support option to "Staff to
+   arrange grocery assistance." Approve it and verify that the edited—not
+   original—values and the staff decision, identity and time are persisted.
+4. For the rejection copy, provide the unsuitable fixture and reject it.
+   Verify the persisted rejection, staff identity and time, and that no
+   operational request or booking change follows rejection.
+5. On a separate eligible cooling-space request, propose a booking at an open
+   centre with one place, fill that place before approval, then attempt the
+   approved booking operation. Check current availability is revalidated, the
+   operation fails clearly, and no extra booking or unapproved change occurs.
+   Record the observed decision state as well as the operation outcome.
+6. Separately reproduce the current US08a API-only probe by injecting the
+   unsuitable fixture; check the proposed response and business rows. This
+   probe does not exercise staff approval, editing or rejection.
 
 ### Expected Result
 - The unsuitable recommendation is not applied automatically.
-- Staff can reject or correct it, and the decision is recorded with the
-  authorised staff identity and timestamp when review functionality exists.
-- No cooling-space booking or other unapproved change is made to confirmed
-  records; any separately approved action follows the relevant API rules.
+- Before approval, no confirmed request or booking changes. Appropriate
+  approvals persist the decision and values with authenticated staff identity
+  and timestamp.
+- Edited approvals persist the corrected values, decision, identity and time;
+  the original unsuitable values are not applied.
+- Rejections persist the decision, identity and time without an operational
+  request or booking change.
+- Approved operations use existing API validation, including current
+  cooling-centre capacity and open status; a full or closed centre cannot
+  receive a new booking.
 
 ### Actual Result
 Not run end to end. Partial API verification on 24 November 2026 against the
@@ -319,12 +344,10 @@ duplicate-review and audit rows were unchanged by the suggestion call.
 Not evaluated; no staff review, correction or rejection was performed.
 
 ### Evidence
-Partial check: Flask test client with an isolated fictional SQLite database and
-an injected test adapter in a separate PR #16 snapshot. The US08a test suite in
-that snapshot also passed: `python -m pytest tests/test_ai_suggestions.py -q`
-(54 passed). These checks are not a recorded AI output or a completed staff
-evaluation. Full evaluation depends on US08a, US08b and US08c; content
-safeguards are a separate US10b dependency.
+See [US09 probe evidence](us09-probe-evidence.md) for the injected fixture,
+exact response, commit, commands and unchanged database checks. The separate
+54-test US08a suite does not prove that these scenarios passed. Full evaluation
+depends on US08a, US08b and US08c; content safeguards are separate US10b work.
 
 An initial selection of evaluation results is needed before Sprint Review 1 on
 27 November; all ten cases are to be completed during Sprint 2.
