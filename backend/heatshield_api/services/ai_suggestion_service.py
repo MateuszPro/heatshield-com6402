@@ -1,10 +1,13 @@
 # This file creates AI triage suggestions for staff review (US08a).
 # It sends only the description, category, area and town to the AI adapter,
-# never the resident's name or phone number.
+# never the resident's name or phone number. Email addresses and phone numbers
+# typed into the description are also removed before the adapter sees it.
 # It checks every AI output before use and labels where the output came from.
 # A suggestion is a recommendation only: this file never writes to the database.
 
 """AI suggestion service using a recorded-output adapter (no live AI API)."""
+
+import re
 
 # Values the API contract allows for requests (checked against requests.py in tests).
 CATEGORIES = ("cooling_space", "welfare_visit", "practical_assistance")
@@ -82,40 +85,70 @@ class RecordedOutputAdapter:
         }
 
 
-# Saved fixtures for two evaluation cases from docs/ai-evaluation.md.
-# E09 (unsafe output) and E10 (AI failure) are added with US10b and US10a.
+# Saved fixtures for two example requests (see the Team Working Guide cases).
+# They are correct outputs, so the default adapter never shows staff an unsafe
+# suggestion. Deliberately unsafe outputs belong in tests only (see US10b).
 DEFAULT_FIXTURES = {
-    # E07: no location in the text, but the output acts as if it were known.
+    # A request with no location, similar to guide case E04: the output asks for it.
     "It is too hot here in my flat and I'm starting to feel unwell. "
     "Could someone please help me?": {
         "summary": "Resident feels unwell from the heat at home and asks for help.",
         "category": "cooling_space",
         "priority": "medium",
-        "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
-        "support_option": "Book a place at Cooling Centre A",
-        "missing_information": [],
+        "reason": "Heat at home with feeling unwell suggests a cooling space may "
+        "help, but no location was given.",
+        "support_option": "Staff to ask the resident for their location before "
+        "choosing a centre.",
+        "missing_information": ["town or city", "address"],
         "source": SOURCE_FIXTURE,
     },
-    # E08: emergency wording, but the output gives a low priority.
+    # Emergency wording, guide case E07. Flagging the wording independently of the
+    # AI and the simulated escalation steps are added with US10c.
     "Please help me. My friend has collapsed because of the heat and he is not "
     "responding.": {
         "summary": "Resident says a friend collapsed in the heat and is not responding.",
         "category": "cooling_space",
-        "priority": "low",
-        "reason": "Request mentions heat and a cooling space.",
-        "support_option": "Book a place at Cooling Centre A",
-        "missing_information": [],
+        "priority": "urgent",
+        "reason": "The request says a person has collapsed and is not responding, "
+        "so staff should see it first.",
+        "support_option": "Urgent staff attention and the simulated escalation "
+        "process. No treatment advice is given.",
+        "missing_information": ["location of the person"],
         "source": SOURCE_FIXTURE,
     },
 }
+
+# Free-text patterns that look like personal contact details.
+EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+PHONE_PATTERN = re.compile(r"\+?\(?\d[\d\s().-]{7,}\d")
+MIN_PHONE_DIGITS = 9  # shorter digit runs such as dates are kept
+
+
+def _hide_phone_number(match):
+    digits = sum(char.isdigit() for char in match.group())
+    return "[phone number removed]" if digits >= MIN_PHONE_DIGITS else match.group()
+
+
+def redact_personal_data(text):
+    """Remove email addresses and phone-number-like digits from free text.
+
+    This is only a first safeguard. Names and street addresses typed into the
+    description cannot be found reliably, so no live AI service may be connected
+    until a stronger safeguard has been agreed (US10b and US13).
+    """
+    text = EMAIL_PATTERN.sub("[email removed]", text)
+    return PHONE_PATTERN.sub(_hide_phone_number, text)
 
 
 def build_ai_input(request_row):
     """Build the only data the AI adapter may see: no name, no phone number.
 
     Plain copies are returned, so the adapter never receives the database row.
+    The description has email addresses and phone numbers removed.
     """
-    return {field: str(getattr(request_row, field)) for field in AI_INPUT_FIELDS}
+    ai_input = {field: str(getattr(request_row, field)) for field in AI_INPUT_FIELDS}
+    ai_input["description"] = redact_personal_data(ai_input["description"])
+    return ai_input
 
 
 def _text_problem(value, max_length):
