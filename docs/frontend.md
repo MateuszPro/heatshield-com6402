@@ -62,6 +62,22 @@ Bootstrap 5.3.3 CSS and JavaScript are loaded from jsDelivr with Subresource
 Integrity attributes. Internet access is needed for those assets; the custom
 stylesheet provides only small branding and layout adjustments.
 
+## Support-request dashboard (US07d)
+
+The staff dashboard at `/` uses the existing `GET /api/requests` endpoint with
+a request-scoped `requests:read` token. It displays the current number of
+outstanding requests (`open` and `in_progress`) and completed requests
+(`resolved`); `cancelled` requests are excluded from both totals. The API
+excludes soft-deleted requests. Counts are fetched again on each dashboard
+request, so status changes appear on the next page load.
+
+The dashboard links to the request list filtered by `open`, `in_progress` or
+`resolved` status. Those safe, enumerated status filters are accepted in the
+list URL; search text and location filters remain POST-only. Only staff with
+request-viewer or request-editor access can view dashboard totals. Empty data
+shows zero counts, while permission and API errors are reported without
+displaying partial totals. Advanced statistics and charts are out of scope.
+
 ## Cooling-space bookings
 
 The `/centres/` page displays current Flask centre capacity and availability.

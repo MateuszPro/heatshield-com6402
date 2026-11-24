@@ -1,41 +1,67 @@
-
 {% extends "base.html" %}
 
+{% block title %}Staff Dashboard · HeatShield{% endblock %}
+
 {% block content %}
+<header class="workspace-heading mb-4">
+    <h1 class="h2 mb-1">Staff Dashboard</h1>
+    <p class="text-secondary mb-0">Welcome, {{ request.user.username }}. Review the current support-request workload.</p>
+</header>
 
-<!-- Temporary HeatShield staff home page. -->
-<!-- Django checks staff access before displaying this page. -->
-<!-- Jude can replace this layout with the full dashboard. -->
+{% if dashboard_error %}
+    <div class="alert alert-warning" role="alert">{{ dashboard_error }}</div>
+{% endif %}
 
-<div class="card shadow-sm border-0">
-    <div class="card-body p-4">
-
-        <h1 class="h3">Staff Dashboard</h1>
-
-        <p class="mt-3">
-            Welcome, {{ request.user.username }}.
-        </p>
-
-        <p class="text-muted">
-            You are successfully logged in to HeatShield.
-        </p>
-
-        {% if request.user.is_superuser %}
-            <a href="{% url 'admin:index' %}"
-                class="btn btn-primary mb-3">
-                Manage Staff Accounts
-            </a>
-        {% endif %}
-
-        <form method="post" action="{% url 'logout' %}">
-            {% csrf_token %}
-
-            <button type="submit" class="btn btn-outline-danger">
-                Log out
-            </button>
-        </form>
-
+{% if request_counts %}
+    <div class="row g-3">
+        <section class="col-12 col-md-6" aria-labelledby="outstanding-heading">
+            <div class="card request-card h-100">
+                <div class="card-body d-flex flex-column align-items-start">
+                    <h2 class="h5" id="outstanding-heading">Outstanding requests</h2>
+                    <p class="display-4 fw-semibold mb-2"
+                       aria-label="{{ request_counts.outstanding }} outstanding requests">
+                        {{ request_counts.outstanding }}
+                    </p>
+                    <p class="text-secondary">
+                        Open and in-progress requests. Cancelled requests are excluded.
+                    </p>
+                    <div class="d-flex flex-wrap gap-2 mt-auto">
+                        <a class="btn btn-outline-primary"
+                           href="{% url 'request-list' %}?status=open">View open requests</a>
+                        <a class="btn btn-outline-primary"
+                           href="{% url 'request-list' %}?status=in_progress">View in-progress requests</a>
+                    </div>
+                </div>
+            </div>
+        </section>
+        <section class="col-12 col-md-6" aria-labelledby="completed-heading">
+            <div class="card request-card h-100">
+                <div class="card-body d-flex flex-column align-items-start">
+                    <h2 class="h5" id="completed-heading">Completed requests</h2>
+                    <p class="display-4 fw-semibold mb-2"
+                       aria-label="{{ request_counts.completed }} completed requests">
+                        {{ request_counts.completed }}
+                    </p>
+                    <p class="text-secondary">
+                        Resolved requests. Cancelled requests are excluded.
+                    </p>
+                    <a class="btn btn-outline-primary mt-auto"
+                       href="{% url 'request-list' %}?status=resolved">View resolved requests</a>
+                </div>
+            </div>
+        </section>
     </div>
-</div>
 
+    {% if request_counts.total == 0 %}
+        <div class="alert alert-info mt-4" role="status">
+            No support requests have been created yet.
+        </div>
+    {% endif %}
+{% endif %}
+
+{% if request.user.is_superuser %}
+    <a href="{% url 'admin:index' %}" class="btn btn-primary mt-4">
+        Manage Staff Accounts
+    </a>
+{% endif %}
 {% endblock %}

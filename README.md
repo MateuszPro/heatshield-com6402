@@ -6,7 +6,7 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 
 | Component | Responsibility |
 | --- | --- |
-| Django (`frontend/`) | Staff login, request list and search, request details and status updates, centre availability and booking form |
+| Django (`frontend/`) | Staff login, support-request dashboard, request list and search, request details and status updates, centre availability and booking form |
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre closure and reassignment, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
@@ -100,7 +100,7 @@ python frontend/manage.py runserver 127.0.0.1:8000
 | `http://127.0.0.1:5000/api/health` | Flask health check |
 | `http://127.0.0.1:8000/login/` | Staff login |
 | `http://127.0.0.1:8000/admin/` | Staff administration |
-| `http://127.0.0.1:8000/` | Staff home |
+| `http://127.0.0.1:8000/` | Support-request dashboard with outstanding and completed totals |
 | `http://127.0.0.1:8000/requests/` | Request list, search and filters |
 | `http://127.0.0.1:8000/requests/<id>/` | Request detail and permitted status update |
 | `http://127.0.0.1:8000/centres/` | Centre availability and booking form |

@@ -127,6 +127,32 @@ class RequestInterfaceIntegrationTests(TestCase):
         self.requests.append(outgoing)
         return flask_response(self.flask, outgoing)
 
+    def create_request_with_status(self, resident_name, status):
+        token = issue_request_token(self.editor)
+        created = self.flask.test_client().post(
+            "/api/requests",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "resident_name": resident_name,
+                "phone_number": "07700 900456",
+                "town_city": "Bolton",
+                "area": "Town Centre",
+                "category": "welfare_visit",
+                "priority": "medium",
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        record = created.get_json()
+        if status != "open":
+            updated = self.flask.test_client().patch(
+                f"/api/requests/{record['id']}",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"status": status},
+            )
+            self.assertEqual(updated.status_code, 200)
+            record = updated.get_json()
+        return record
+
     def test_anonymous_and_unauthorised_staff_cannot_view_requests(self):
         response = self.client.get("/requests/")
         self.assertEqual(response.status_code, 302)
@@ -196,6 +222,124 @@ class RequestInterfaceIntegrationTests(TestCase):
             "/api/requests", headers={"Authorization": sent.get_header("Authorization")}
         ).get_json()["results"][0]
         self.assertEqual(current["status"], "in_progress")
+
+    def test_dashboard_counts_statuses_and_links_to_matching_requests(self):
+        in_progress = self.create_request_with_status("Fictional In Progress", "in_progress")
+        resolved = self.create_request_with_status("Fictional Resolved", "resolved")
+        self.create_request_with_status("Fictional Cancelled", "cancelled")
+        self.client.force_login(self.editor)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            dashboard = self.client.get("/")
+            open_requests = self.client.get("/requests/?status=open")
+            active_requests = self.client.get("/requests/?status=in_progress")
+            completed_requests = self.client.get("/requests/?status=resolved")
+
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(dashboard.context["request_counts"], {
+            "outstanding": 2,
+            "completed": 1,
+            "total": 4,
+        })
+        self.assertContains(dashboard, 'href="/requests/?status=open"')
+        self.assertContains(dashboard, 'href="/requests/?status=in_progress"')
+        self.assertContains(dashboard, 'href="/requests/?status=resolved"')
+        self.assertNotContains(dashboard, "Fictional Cancelled")
+        self.assertNotContains(dashboard, "Casey Example")
+        self.assertEqual(
+            [record["id"] for record in open_requests.context["requests"]],
+            [self.record["id"]],
+        )
+        self.assertEqual(
+            [record["id"] for record in active_requests.context["requests"]],
+            [in_progress["id"]],
+        )
+        self.assertEqual(
+            [record["id"] for record in completed_requests.context["requests"]],
+            [resolved["id"]],
+        )
+
+    def test_dashboard_counts_refresh_after_status_change(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            before = self.client.get("/")
+            changed = self.client.post(
+                f"/requests/{self.record['id']}/",
+                {"status": "resolved"},
+            )
+            after = self.client.get("/")
+
+        self.assertEqual(before.context["request_counts"]["outstanding"], 1)
+        self.assertEqual(before.context["request_counts"]["completed"], 0)
+        self.assertEqual(changed.status_code, 302)
+        self.assertEqual(after.context["request_counts"]["outstanding"], 0)
+        self.assertEqual(after.context["request_counts"]["completed"], 1)
+
+    def test_dashboard_shows_zero_counts_when_no_requests_exist(self):
+        deleted = self.flask.test_client().delete(
+            f"/api/requests/{self.record['id']}",
+            headers={"Authorization": f"Bearer {issue_request_token(self.editor)}"},
+        )
+        self.assertEqual(deleted.status_code, 204)
+        self.client.force_login(self.viewer)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["request_counts"], {
+            "outstanding": 0,
+            "completed": 0,
+            "total": 0,
+        })
+        self.assertContains(response, "No support requests have been created yet.")
+
+    def test_dashboard_requires_request_read_permission_without_calling_flask(self):
+        self.client.force_login(self.booking_staff)
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(
+            response,
+            "Request Viewer or Request Editor access is required.",
+            status_code=403,
+        )
+        self.assertNotContains(response, "Outstanding requests", status_code=403)
+        self.assertNotContains(response, 'href="/requests/"', status_code=403)
+        transport.assert_not_called()
+
+    def test_dashboard_api_failure_is_reported_without_upstream_details(self):
+        self.client.force_login(self.viewer)
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=URLError("fictional private network detail"),
+        ):
+            response = self.client.get("/")
+
+        self.assertContains(
+            response,
+            "Support request totals are temporarily unavailable. Refresh and try again.",
+            status_code=503,
+        )
+        self.assertNotContains(
+            response,
+            "fictional private network detail",
+            status_code=503,
+        )
+        self.assertNotContains(response, "Outstanding requests", status_code=503)
+
+    def test_request_list_rejects_invalid_dashboard_status_filter(self):
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            response = self.client.get("/requests/?status=unknown")
+
+        self.assertContains(
+            response,
+            "Choose one valid request status.",
+            status_code=400,
+        )
+        transport.assert_not_called()
 
     def test_flask_authentication_failure_is_reported(self):
         self.flask.config["API_JWT_SECRET"] = "different-test-secret-at-least-32-bytes"

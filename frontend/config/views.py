@@ -39,7 +39,54 @@ ALLOWED_FORM_FIELDS = {"q", "area", *FILTER_FIELDS, "csrfmiddlewaretoken"}
 
 @staff_member_required(login_url="login")
 def home(request):
-    return render(request, "home.html")
+    can_view_requests = request.user.groups.filter(
+        name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
+    ).exists()
+    if not can_view_requests:
+        return render(
+            request,
+            "home.html",
+            {
+                "can_view_requests": False,
+                "dashboard_error": (
+                    "Request Viewer or Request Editor access is required."
+                ),
+            },
+            status=403,
+        )
+
+    try:
+        records = fetch_requests(request.user)
+    except APIError as error:
+        return render(
+            request,
+            "home.html",
+            {
+                "can_view_requests": True,
+                "dashboard_error": (
+                    "Support request totals are temporarily unavailable. "
+                    "Refresh and try again."
+                ),
+            },
+            status=_status_for_api_error(error),
+        )
+
+    outstanding = sum(
+        record["status"] in ("open", "in_progress") for record in records
+    )
+    completed = sum(record["status"] == "resolved" for record in records)
+    return render(
+        request,
+        "home.html",
+        {
+            "can_view_requests": True,
+            "request_counts": {
+                "outstanding": outstanding,
+                "completed": completed,
+                "total": len(records),
+            },
+        },
+    )
 
 
 @staff_member_required(login_url="login")
@@ -246,9 +293,23 @@ def request_list(request):
                     if filters:
                         records = fetch_requests(request.user, filters)
         else:
-            records = fetch_requests(request.user)
-            locations = _known_locations(records, ("town_city", "area"))
-            areas = _known_locations(records, ("area",))
+            status_values = request.GET.getlist("status")
+            if request.GET and (
+                set(request.GET.keys()) != {"status"}
+                or len(status_values) != 1
+                or status_values[0] not in {value for value, _label in STATUSES}
+            ):
+                errors.append("Choose one valid request status.")
+            if not errors:
+                records = fetch_requests(request.user)
+                locations = _known_locations(records, ("town_city", "area"))
+                areas = _known_locations(records, ("area",))
+                if status_values:
+                    filters["status"] = status_values[0]
+                    records = [
+                        record for record in records
+                        if record["status"] == status_values[0]
+                    ]
     except APIError as error:
         api_error = error
         errors.append(error.message)

@@ -63,10 +63,13 @@ def fictional_request():
 
 
 def test_home_displays_staff_dashboard(client):
-    response = client.get("/")
+    with patch("config.views.fetch_requests", return_value=[]):
+        response = client.get("/")
 
     assert response.status_code == 200
     assert b"Staff Dashboard" in response.content
+    assert b"Outstanding requests" in response.content
+    assert b"Completed requests" in response.content
 
 
 def test_request_list_renders_fields_and_bootstrap(client, fictional_request):
