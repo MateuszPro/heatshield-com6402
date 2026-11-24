@@ -5,8 +5,10 @@
 # The tests use fictional accounts and a temporary database.
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
+from unittest.mock import patch
 
 from .forms import CloseCentreForm, ReassignmentForm
 
@@ -90,6 +92,7 @@ class StaffLoginTests(TestCase):
             password="TestPassword123!",
             is_staff=True,
         )
+        cls.staff.groups.add(Group.objects.create(name="HeatShield Request Viewers"))
 
         cls.non_staff = user_model.objects.create_user(
             username="test_resident",
@@ -137,15 +140,15 @@ class StaffLoginTests(TestCase):
     def test_staff_can_log_in(self):
         """Allow an active staff member to log in."""
 
-        response = self.client.post(
-            reverse("login"),
-            {
-                "username": "test_staff",
-                "password": "TestPassword123!",
-            },
-        )
-
-        self.assertRedirects(response, reverse("home"))
+        with patch("config.views.fetch_requests", return_value=[]):
+            response = self.client.post(
+                reverse("login"),
+                {
+                    "username": "test_staff",
+                    "password": "TestPassword123!",
+                },
+            )
+            self.assertRedirects(response, reverse("home"))
         self.assertIn("_auth_user_id", self.client.session)
 
     def test_staff_can_access_home(self):
@@ -153,9 +156,12 @@ class StaffLoginTests(TestCase):
 
         self.client.force_login(self.staff)
 
-        response = self.client.get(reverse("home"))
+        with patch("config.views.fetch_requests", return_value=[]):
+            response = self.client.get(reverse("home"))
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["request_counts"]["outstanding"], 0)
+        self.assertEqual(response.context["request_counts"]["completed"], 0)
 
     def test_non_staff_login_is_rejected(self):
         """Prevent ordinary users from logging into the staff UI."""
