@@ -103,7 +103,7 @@ python frontend/manage.py runserver 127.0.0.1:8000
 | `http://127.0.0.1:8000/` | Support-request dashboard with outstanding and completed totals |
 | `http://127.0.0.1:8000/requests/` | Request list, search and filters |
 | `http://127.0.0.1:8000/requests/<id>/` | Request detail and permitted status update |
-| `http://127.0.0.1:8000/centres/` | Centre availability and booking form |
+| `http://127.0.0.1:8000/centres/` | Centre availability, cooling-space bookings, centre closure and booking reassignment |
 
 The REST API is protected by JWT permissions; opening a protected endpoint directly in a browser without a token returns HTTP 401.
 

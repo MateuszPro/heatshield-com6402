@@ -6,9 +6,76 @@
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.test import Client, TestCase
+from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 from unittest.mock import patch
+
+from .forms import CloseCentreForm, ReassignmentForm
+
+
+class CloseCentreFormTests(SimpleTestCase):
+    def test_form_requires_explicit_confirmation(self):
+        form = CloseCentreForm({"centre_id": "4"})
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["confirm_closure"],
+            ["Confirm the centre closure before continuing."],
+        )
+
+    def test_form_accepts_confirmed_closure(self):
+        form = CloseCentreForm({"centre_id": "4", "confirm_closure": "on"})
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertTrue(form.cleaned_data["confirm_closure"])
+
+
+class ReassignmentFormTests(SimpleTestCase):
+    """Validate the staff-only reassignment selections."""
+
+    def setUp(self):
+        self.bookings = [{
+            "id": 8,
+            "request_id": 12,
+            "centre_name": "Fictional Closed Centre",
+        }]
+        self.centres = [{
+            "id": 4,
+            "name": "Fictional Open Centre",
+            "available_places": 2,
+        }]
+
+    def test_form_accepts_an_affected_booking_and_available_centre(self):
+        form = ReassignmentForm(
+            {"booking_id": "8", "new_centre_id": "4"},
+            bookings=self.bookings,
+            centres=self.centres,
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data, {
+            "booking_id": "8",
+            "new_centre_id": "4",
+        })
+
+    def test_form_rejects_unknown_booking_and_unavailable_centre(self):
+        form = ReassignmentForm(
+            {"booking_id": "999", "new_centre_id": "3"},
+            bookings=self.bookings,
+            centres=self.centres,
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["booking_id"], ["Choose an affected booking."]
+        )
+        self.assertEqual(
+            form.errors["new_centre_id"],
+            [
+                "This centre may be closed, full or no longer available. "
+                "Refresh to see the current destinations."
+            ],
+        )
 
 
 class StaffLoginTests(TestCase):

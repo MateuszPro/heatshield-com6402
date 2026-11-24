@@ -38,10 +38,11 @@
         <strong>Local development only.</strong> Use fictional resident data and do not deploy publicly.
       </div>
       {% for message in messages %}
-        <div class="alert alert-success alert-dismissible fade show" role="status">
+        <div class="alert alert-{{ message.tags }} alert-dismissible fade show"
+             role="{% if 'warning' in message.tags %}alert{% else %}status{% endif %}">
           {{ message }}
           <button type="button" class="btn-close" data-bs-dismiss="alert"
-                  aria-label="Dismiss confirmation"></button>
+                  aria-label="Dismiss message"></button>
         </div>
       {% endfor %}
       {% block content %}{% endblock %}
