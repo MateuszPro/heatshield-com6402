@@ -346,6 +346,14 @@ def test_email_and_phone_numbers_in_the_description_are_removed_before_the_ai(
         ("Heatwave started on 2026-11-24 and lasts 10 days", None),
         ("I am 78 and live on floor 3 with 2 cats", None),
         ("Need help at 24/11/2026 from 9 to 5", None),
+        # A date with an hour is not a phone number.
+        ("Too hot since 2026-11-24 14:30 today", None),
+        ("Too hot since 24-11-2026 09:15 today", None),
+        # A real phone number is still removed, even next to a date.
+        ("Call 0161-496-0123 now", "Call [phone number removed] now"),
+        ("On 2026-11-24 call 07700 900123", "On 2026-11-24 call [phone number removed]"),
+        # Digits shaped like a date but with an impossible month are still removed.
+        ("Call 2026-13-12 09 now", "Call [phone number removed] now"),
     ],
 )
 def test_redact_personal_data(text, expected):
