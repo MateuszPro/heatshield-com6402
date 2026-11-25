@@ -23,12 +23,12 @@ continue manually (E10).
 the staff decision and the database check; planned and executed results are
 kept separate.
 - **Recorded AI outputs** are evaluated separately from fixtures. Andre runs
-one fixed prompt on the E04–E09 request texts, each in a new session with a
-named model, once, and saves the output verbatim with the date, model and
+one fixed prompt on the E04–E09 request texts, each once in a new session,
+and saves the output verbatim with the date, tool, model (where shown) and
 prompt in `docs/ai-recorded-outputs.md`. These are labelled
-`recorded_ai_output` and compared with each case's expected result; initial
-results are due before Sprint Review 1 (Andre, 26 November). Fixtures test how
-the application handles outputs; they are not evidence of AI quality.
+`recorded_ai_output` and compared with each case's expected result. The first
+set was recorded on 25 November. Fixtures test how the application handles
+outputs; they are not evidence of AI quality.
 - **Stale and concurrent decisions:** a suggestion for a request that has
 changed since it was generated, or one already decided by another staff
 member, is not applied (expected 409 conflict), and any booking still goes
