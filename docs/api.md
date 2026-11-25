@@ -24,7 +24,9 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | PATCH | `/api/bookings/{id}` | Cancel a booking | `bookings:write` |
 | POST | `/api/bookings/{id}/reassign` | Move a flagged booking | `bookings:write` |
 | GET | `/api/reports/summary` | JSON or CSV operational counts | Both `requests:read` and `bookings:read` |
-| POST | `/api/ai/suggestions` | Propose an unconfirmed AI suggestion for one request | `requests:read` |
+| POST | `/api/ai/suggestions` | Create and save a pending AI suggestion for one request | `requests:write` |
+| GET | `/api/ai/suggestions` | List saved AI suggestions (filters: `request_id`, `status`) | `requests:read` |
+| GET | `/api/ai/suggestions/{id}` | Read one saved AI suggestion | `requests:read` |
 
 Django calls the Flask API server-side over HTTP/JSON. The configured `HEATSHIELD_FLASK_API_URL` is the server root (for example `http://127.0.0.1:5000`), without the `/api` suffix. The client requires HTTPS except on exact loopback destinations, validates URLs, rejects redirects and applies a five-second timeout.
 
@@ -122,11 +124,13 @@ The two `expected_*` values must be copied exactly from the current request reco
 
 Reports require **both** read permissions. Request totals exclude soft-deleted requests, while booking totals retain historical records. The calculation uses a consistent SQLite read snapshot. Report outputs exclude names, phones, locations, descriptions and individual request or booking IDs. Unsupported filters return HTTP 400.
 
-## AI suggestions — US08a
+## AI suggestions — US08a and US08b
 
-`POST /api/ai/suggestions` takes `{"request_id": <integer>}` and nothing else. The server reads the stored `description`, `category`, `area` and `town_city` of that request and passes only those four fields to the AI adapter, so the name, the phone number and any text sent by the client never reach it. Email addresses typed into the description are replaced with a placeholder first, and so is any run of 7 or more digits (the request API accepts phone numbers of 7 to 15 digits), except a real date with an optional hour and a range of years. Large numbers and reference numbers are therefore hidden too, which errs on the safe side. The `area` and `town_city` fields are sent as stored, without this check. Names and street addresses typed into the description cannot be detected reliably, so no live AI service may be connected until a stronger safeguard is agreed (US10b, US13). It requires `requests:read`.
+`POST /api/ai/suggestions` takes `{"request_id": <integer>}` and nothing else. The server reads the stored `description`, `category`, `area` and `town_city` of that request and passes only those four fields to the AI adapter, so the name, the phone number and any text sent by the client never reach it. Email addresses typed into the description are replaced with a placeholder first, and so is any run of 7 or more digits (the request API accepts phone numbers of 7 to 15 digits), except a real date with an optional hour and a range of years. Large numbers and reference numbers are therefore hidden too, which errs on the safe side. The `area` and `town_city` fields are sent as stored, without this check. Names and street addresses typed into the description cannot be detected reliably, so no live AI service may be connected until a stronger safeguard is agreed (US10b, US13). Since US08b it requires `requests:write`, because the suggestion is saved.
 
-A successful response (200) has `status: "proposed"`, a notice that the suggestion is unconfirmed, and a `suggestion` with `summary`, `category`, `priority`, `reason`, `support_option`, `missing_information` and `source`. `source` is `recorded_ai_output` for output recorded from a real AI tool and `test_fixture` for a made-up test example, so the two are never confused. `category` and `priority` are `null` when the request was not assessed: for an unclear request, or when no saved output exists for its text. `missing_information` then always says what staff must find out, and staff set the category and priority themselves. The endpoint is read-only: it does not change the request, store the suggestion or write an audit entry. Storing, approving, editing and rejecting suggestions belong to US08b.
+A successful response (201, with a `Location` header) is the saved suggestion: `id`, `request_id`, `status: "pending"`, the AI's `summary`, `category`, `priority`, `reason`, `support_option`, `missing_information` and `source`, then `staff_values` (null until staff edit), `created_at`, `created_by` (the verified staff ID) and the review fields `edited_by`, `edited_at`, `reviewed_by`, `reviewed_at`, `rejection_reason` and `booking_id`, which stay null until US08b part 2. `source` is `recorded_ai_output` for output recorded from a real AI tool and `test_fixture` for a made-up test example, so the two are never confused. `category` and `priority` are `null` when the request was not assessed: for an unclear request, or when no saved output exists for its text. `missing_information` then always says what staff must find out, and staff set the category and priority themselves. Saving a suggestion never changes the request, its bookings or the audit history. Only one suggestion per request can be pending: a second request returns `409 suggestion_already_pending` with `error.existing_suggestion_id`, without calling the AI again. A partial unique index enforces the same rule in the database. The request is checked again after the AI call, so a request deleted meanwhile is not given a suggestion. Nothing is saved when the AI fails or its output is invalid.
+
+`GET /api/ai/suggestions` lists saved suggestions newest first, including approved and rejected ones, filtered by `request_id` and `status` (`pending`, `approved`, `rejected`). `GET /api/ai/suggestions/{id}` returns one suggestion or `404 suggestion_not_found`. Suggestions of a soft-deleted request are not listed, and reading one returns `404 request_not_found`. Both require `requests:read`. Staff editing, approval and rejection (US08b part 2) follow the draft contract in PR #23 (`docs/ai-suggestion-review-contract.md`).
 
 The default adapter is `RecordedOutputAdapter`: no paid API and no live model call. It holds correct saved outputs for three example requests (no exact address, an unclear need and emergency wording); any other text gets a "not assessed" fixture. Deliberately unsafe outputs exist only inside tests. Its output is validated before it is returned. Unknown fields, wrong types, unknown categories or priorities and over-long text are rejected with `502 ai_invalid_response`. An adapter failure returns `503 ai_unavailable` without exposing the exception text. A request with no stored description returns `409 request_description_missing`, and an unknown or soft-deleted request returns `404 request_not_found`.
 
@@ -144,7 +148,7 @@ IDs are positive integers within SQLite's signed 64-bit range. SQLAlchemy ORM ow
 
 ## API documentation and validation
 
-`docs/openapi.json` describes the 19 implemented business/health operations. To view read-only Swagger locally:
+`docs/openapi.json` describes the 21 implemented business/health operations. To view read-only Swagger locally:
 
 ```powershell
 $env:HEATSHIELD_API_DOCS = '1'
@@ -162,6 +166,6 @@ python -m pytest tests/test_openapi_contract.py tests/test_api_documentation.py 
 
 - **Jude:** Django uses request and booking endpoints through server-side clients. Django interface updates for request deletion, booking cancellation, centre closure, manual reassignment, duplicate reviews and reporting are owned by the frontend developer. Interface verification includes clear error and no-body HTTP 204 handling.
 - **Mateusz:** Flask booking, centre, audit, schema integrity, duplicate-review and reporting contracts, with associated tests and documentation.
-- **Andre:** AI suggestions and staff review. `POST /api/ai/suggestions` (US08a) returns an unconfirmed suggestion only. Storing, approving, editing and rejecting suggestions (US08b) are not implemented by these endpoints. Any approved resource allocation must use the same validated booking operation. The shared team must agree how approval and booking persistence form one atomic change before implementing that integration.
+- **Andre:** AI suggestions and staff review. `POST /api/ai/suggestions` (US08a, US08b) saves a pending suggestion, and two read endpoints list and show saved suggestions. Approving, editing and rejecting suggestions (US08b part 2) are not implemented yet. Any approved resource allocation must use the same validated booking operation. The shared team must agree how approval and booking persistence form one atomic change before implementing that integration.
 
 All test inputs, API examples and recordings use fictional project data. Keep actual PR, CI, code-review and AI-use evidence in the appropriate assessment artefacts.
