@@ -9,7 +9,7 @@ from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth.views import LoginView, LogoutView
 from django.urls import path
 
-from .views import cooling_centres, home, request_detail, request_list
+from .views import cooling_centres, home, request_create, request_detail, request_list
 
 
 urlpatterns = [
@@ -33,6 +33,7 @@ urlpatterns = [
 
     path("", home, name="home"),
     path("requests/", request_list, name="request-list"),
+    path("requests/new/", request_create, name="request-create"),
     path("requests/<int:request_id>/", request_detail, name="request-detail"),
     path("centres/", cooling_centres, name="centres"),
 ]

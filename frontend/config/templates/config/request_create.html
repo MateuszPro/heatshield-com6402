@@ -1,0 +1,48 @@
+{% extends "config/base.html" %}
+
+{% block title %}New support request · HeatShield{% endblock %}
+
+{% block content %}
+<header class="workspace-heading mb-4">
+  <h1 class="h2 mb-1">New support request</h1>
+  <p class="text-secondary mb-0">Record a resident's needs on their behalf.</p>
+</header>
+
+<section class="card request-card" aria-labelledby="create-heading">
+  <div class="card-body p-4">
+    <h2 class="h5 mb-3" id="create-heading">Request information</h2>
+    {% if error_message %}<div class="alert alert-danger" role="alert">{{ error_message }}</div>{% endif %}
+    {% if form.errors %}
+      <div class="alert alert-danger" role="alert">
+        <h3 class="h6">Check the following fields</h3>
+        <ul class="mb-0">
+          {% for field in form %}
+            {% for error in field.errors %}<li><a href="#{{ field.id_for_label }}">{{ field.label }}: {{ error }}</a></li>{% endfor %}
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+    <form method="post" action="{% url 'request-create' %}" novalidate>
+      {% csrf_token %}
+      <div class="row g-3">
+        {% for field in form %}
+          <div class="{% if field.name == 'description' %}col-12{% else %}col-12 col-md-6{% endif %}">
+            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required %} (optional){% endif %}</label>
+            {{ field }}
+            {% if field.name == 'phone_number' %}<div class="form-text">7 to 15 digits; spaces, brackets, hyphens and a leading + are allowed.</div>{% endif %}
+            {% if field.errors %}
+              <div class="text-danger" id="{{ field.id_for_label }}_error">
+                {% for error in field.errors %}<div>{{ error }}</div>{% endfor %}
+              </div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      <div class="d-flex flex-wrap gap-2 mt-4">
+        <button class="btn btn-primary" type="submit">Create support request</button>
+        <a class="btn btn-outline-secondary" href="{% url 'request-list' %}">Cancel</a>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}

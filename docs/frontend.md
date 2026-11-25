@@ -12,6 +12,7 @@ servers, bypasses proxies for loopback HTTP and rejects redirects.
 The support-request frontend uses:
 
 - `GET /api/requests` to list and filter requests.
+- `POST /api/requests` to create a request.
 - `PATCH /api/requests/<id>` to change a request's status.
 
 For a detail page, Django still retrieves the list response and selects the
@@ -39,6 +40,31 @@ filter is applied, so areas and location suggestions remain available when a
 filtered search returns no results. The detail page's "Back to all requests"
 link resets the filters; browser Back returns to the previous page and may ask
 to resubmit a filtered form.
+
+## Creating support requests (US07f)
+
+The dashboard and request list offer **New support request** to active staff
+in the `HeatShield Request Editors` group. `/requests/new/` enforces this
+membership on both GET and POST; Django superusers also need the group because
+superuser status alone does not grant Flask request permissions. There is no
+resident registration or login.
+
+The form accepts the resident's name, phone, town/city, area, category,
+priority (medium by default), and optional description. It checks required
+fields, choices, lengths and telephone format before sending one authenticated
+`POST /api/requests`. Flask remains authoritative for validation, persistence,
+IDs, status and timestamps. On success Django redirects to the new detail page;
+refreshing that page does not repeat the POST. Form and Flask validation errors
+preserve the entered values. If a timeout, connection failure, unexpected
+response or server error makes the outcome uncertain, staff must check the
+request list before trying again; Django does not automatically retry.
+
+To test locally, use fictional data and the setup in the README. Sign in as an
+active request editor, create a request from either button and confirm the
+detail page, request list and dashboard count. The Cancel link returns to the
+list without saving. A request viewer should not see the buttons and cannot
+open or submit the creation page. Run automated checks with
+`python frontend/manage.py test config` and `python -m pytest tests -q`.
 
 ## Security and integration limitations
 

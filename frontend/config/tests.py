@@ -10,7 +10,51 @@ from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 from unittest.mock import patch
 
-from .forms import CloseCentreForm, ReassignmentForm
+from .forms import CloseCentreForm, ReassignmentForm, SupportRequestForm
+
+
+class SupportRequestFormTests(SimpleTestCase):
+    def setUp(self):
+        self.data = {
+            "resident_name": "Fictional Resident",
+            "phone_number": "+44 (7700) 900-123",
+            "town_city": "Bolton",
+            "area": "Test Ward",
+            "category": "cooling_space",
+            "priority": "medium",
+            "description": "",
+        }
+
+    def test_all_categories_and_priorities_are_accepted(self):
+        for category in ("cooling_space", "welfare_visit", "practical_assistance"):
+            for priority in ("low", "medium", "high", "urgent"):
+                with self.subTest(category=category, priority=priority):
+                    form = SupportRequestForm({**self.data, "category": category, "priority": priority})
+                    self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(SupportRequestForm()["priority"].value(), "medium")
+
+    def test_required_fields_and_invalid_inputs(self):
+        for field in ("resident_name", "phone_number", "town_city", "area", "category", "priority"):
+            with self.subTest(field=field):
+                form = SupportRequestForm({**self.data, field: ""})
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
+        for field, value in (
+            ("phone_number", "07700x900123"),
+            ("phone_number", "123456"),
+            ("phone_number", "1234567890123456"),
+            ("resident_name", "x" * 101),
+            ("town_city", "x" * 101),
+            ("area", "x" * 101),
+            ("description", "x" * 2001),
+            ("description", "bad\x00text"),
+            ("category", "unsupported"),
+            ("priority", "unsupported"),
+        ):
+            with self.subTest(field=field, value=value[:20]):
+                form = SupportRequestForm({**self.data, field: value})
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
 
 
 class CloseCentreFormTests(SimpleTestCase):

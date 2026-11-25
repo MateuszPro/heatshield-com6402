@@ -8,11 +8,14 @@
       <h1 class="h2 mb-1">Support requests</h1>
       <p class="text-secondary mb-0">Review requests and find the right follow-up.</p>
     </div>
-    {% if not errors %}
-      <span class="results-count align-self-start align-self-md-auto">
-        {{ requests|length }} result{{ requests|length|pluralize }}{% if has_filters %} found{% endif %}
-      </span>
-    {% endif %}
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      {% if not errors %}
+        <span class="results-count">{{ requests|length }} result{{ requests|length|pluralize }}{% if has_filters %} found{% endif %}</span>
+      {% endif %}
+      {% if can_create %}
+        <a class="btn btn-primary" href="{% url 'request-create' %}">New support request</a>
+      {% endif %}
+    </div>
   </div>
 
   {% for error in errors %}

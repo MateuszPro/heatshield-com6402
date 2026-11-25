@@ -3,32 +3,25 @@ from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
+from django.views.decorators.http import require_http_methods
 
 from .api import APIError, APIUnavailable, RequestNotFound
-from .api import close_cooling_centre, create_booking
+from .api import close_cooling_centre, create_booking, create_support_request
 from .api import fetch_active_booking_request_ids, fetch_reassignment_bookings
 from .api import fetch_request, fetch_requests, reassign_booking, update_request_status
 from .api_tokens import EDITORS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP
 from .flask_client import FlaskAPIError, get_cooling_centres
-from .forms import BookingForm, CloseCentreForm, ReassignmentForm
-
-
-CATEGORIES = (
-    ("cooling_space", "Cooling space"),
-    ("welfare_visit", "Welfare visit"),
-    ("practical_assistance", "Practical assistance"),
+from .forms import (
+    BookingForm, CloseCentreForm, ReassignmentForm, SupportRequestForm,
+    CATEGORIES, PRIORITIES,
 )
+
+
 STATUSES = (
     ("open", "Open"),
     ("in_progress", "In progress"),
     ("resolved", "Resolved"),
     ("cancelled", "Cancelled"),
-)
-PRIORITIES = (
-    ("low", "Low"),
-    ("medium", "Medium"),
-    ("high", "High"),
-    ("urgent", "Urgent"),
 )
 FILTER_FIELDS = {
     "category": CATEGORIES,
@@ -40,6 +33,7 @@ ALLOWED_FORM_FIELDS = {"q", "area", *FILTER_FIELDS, "csrfmiddlewaretoken"}
 
 @staff_member_required(login_url="login")
 def home(request):
+    can_create = request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists()
     can_view_requests = request.user.groups.filter(
         name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
     ).exists()
@@ -64,6 +58,7 @@ def home(request):
             "home.html",
             {
                 "can_view_requests": True,
+                "can_create": can_create,
                 "dashboard_error": (
                     "Support request totals are temporarily unavailable. "
                     "Refresh and try again."
@@ -81,6 +76,7 @@ def home(request):
         "home.html",
         {
             "can_view_requests": True,
+            "can_create": can_create,
             "request_counts": {
                 "outstanding": outstanding,
                 "completed": completed,
@@ -494,8 +490,53 @@ def request_list(request):
             "errors": errors,
             "has_filters": bool(filters),
             "field_errors": api_error.fields if api_error else {},
+            "can_create": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
         },
         status=error_status or (400 if errors else 200),
+    )
+
+
+@staff_member_required(login_url="login")
+@require_http_methods(["GET", "POST"])
+def request_create(request):
+    if not request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists():
+        raise PermissionDenied("Support request editor access is required.")
+
+    form = SupportRequestForm(request.POST if request.method == "POST" else None)
+    error_message = None
+    status = 200
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                record = create_support_request(request.user, form.cleaned_data)
+            except APIError as error:
+                status = _status_for_api_error(error)
+                if isinstance(error, APIUnavailable) or error.status >= 500 or 300 <= error.status < 400:
+                    error_message = (
+                        "The request could not be confirmed. It may have been saved. "
+                        "Check the support request list before submitting again."
+                    )
+                elif error.status == 400:
+                    if isinstance(error.fields, dict):
+                        for name, message in error.fields.items():
+                            if name in form.fields and isinstance(message, str):
+                                form.add_error(name, message)
+                    error_message = "The API rejected the request. Review the fields and try again."
+                elif error.status in (401, 403):
+                    error_message = "The API did not authorise this request. Contact an administrator."
+                else:
+                    error_message = "The API rejected the request. Check the details before trying again."
+            else:
+                messages.success(request, "Support request created successfully.")
+                return redirect("request-detail", request_id=record["id"])
+        else:
+            status = 400
+        form.mark_invalid_fields()
+
+    return render(
+        request, "config/request_create.html",
+        {"form": form, "error_message": error_message, "can_view_requests": True},
+        status=status,
     )
 
 
