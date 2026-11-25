@@ -17,12 +17,14 @@ Scale: Low / Medium / High.
 | R07 | A booking change is saved but its audit record fails, so there is no record of who made the change. | Low | Medium | Mateusz | Save the booking change and its audit record in the same transaction, so that both succeed or neither is committed. |
 | R08 | The AI service is unavailable or returns an invalid response. | Medium | Medium | Andre | Handle errors and invalid responses. Staff can still create and update requests and bookings manually without AI (US10a). |
 | R09 | The Django interface shows a request update or cooling-space booking as successful even though the Flask API rejected it or failed, leaving staff with incorrect information. | Medium | High | Jude | Check the API status and response before showing success; display clear errors when an operation fails; refresh request or booking information only after a confirmed save; add tests for rejected updates, full or closed centres and API failure. |
+| R10 | Stale or concurrent AI approval: staff approve a suggestion after the request has changed, or two staff members decide on the same suggestion at almost the same time. | Medium | High | Andre | Approval checks that the suggestion is still pending and the request is still current; the second decision is rejected (409); any booking uses the existing booking validation in the same transaction. The exact rules are agreed in the US08b contract (PR #23). |
 
 ## Notes
 
 - R01, R02 and R03 were identified by Mateusz for his part of the project. R04, R05, R06, R07 and R08 were proposed by Andre, and R06 and R07 build on concerns raised by Mateusz.
 - The likelihood, impact and mitigation ratings are the author's first estimate and should be reviewed by the team.
 - R09 was contributed by Jude and concerns incorrect success messages after failed requests or bookings in the Django interface.
+- R10 was added by Andre after Mateusz's review of PR #1, and links to the US08b contract.
 
 ## How to update this document
 
