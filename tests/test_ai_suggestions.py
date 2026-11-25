@@ -1,6 +1,8 @@
 # This file tests AI suggestions for staff review (US08a).
 # It covers valid suggestions, missing information, invalid or failed AI responses,
-# privacy of what the AI sees, and that no record is ever changed by a suggestion.
+# privacy of what the AI sees, and that no request, booking or audit record is
+# changed by a suggestion. Since US08b the suggestion itself is saved as pending;
+# saving and reading saved suggestions are tested in test_ai_suggestion_review.py.
 # All residents and requests here are fictional.
 
 import pytest
@@ -83,13 +85,11 @@ def use_adapter(app, adapter):
 def test_valid_suggestion_is_a_labelled_recommendation(authorised_client, request_id):
     response = post(authorised_client, {"request_id": request_id})
 
-    assert response.status_code == 200
-    body = response.get_json()
-    assert body["request_id"] == request_id
-    assert body["status"] == "proposed"
-    assert "not a decision" in body["notice"]
-    suggestion = body["suggestion"]
-    assert set(suggestion) == set(service.OUTPUT_FIELDS)
+    assert response.status_code == 201
+    suggestion = response.get_json()
+    assert suggestion["request_id"] == request_id
+    assert suggestion["status"] == "pending"  # staff have not decided yet
+    assert set(service.OUTPUT_FIELDS) <= set(suggestion)
     assert suggestion["source"] == "test_fixture"  # never presented as real AI
     assert suggestion["priority"] in service.PRIORITIES
     assert suggestion["category"] in service.CATEGORIES
@@ -105,8 +105,8 @@ def test_unmatched_text_is_not_assessed_and_asks_staff_to_clarify(
 
     response = post(authorised_client, {"request_id": created["id"]})
 
-    suggestion = response.get_json()["suggestion"]
-    assert response.status_code == 200
+    suggestion = response.get_json()
+    assert response.status_code == 201
     assert suggestion["source"] == "test_fixture"
     assert suggestion["category"] is None
     assert suggestion["priority"] is None
@@ -122,8 +122,8 @@ def test_unclear_request_gets_no_category_or_priority_and_lists_what_is_missing(
 
     response = post(authorised_client, {"request_id": created["id"]})
 
-    suggestion = response.get_json()["suggestion"]
-    assert response.status_code == 200
+    suggestion = response.get_json()
+    assert response.status_code == 201
     assert suggestion["source"] == "test_fixture"
     assert suggestion["category"] is None
     assert suggestion["priority"] is None
@@ -145,8 +145,8 @@ def test_example_fixtures_are_labelled_and_never_unsafe(authorised_client, make_
 
         response = post(authorised_client, {"request_id": created["id"]})
 
-        suggestion = response.get_json()["suggestion"]
-        assert response.status_code == 200
+        suggestion = response.get_json()
+        assert response.status_code == 201
         assert suggestion["source"] == "test_fixture"
         assert suggestion["priority"] == priority
         assert suggestion["missing_information"] == missing
@@ -163,7 +163,7 @@ def test_location_fixture_does_not_claim_the_stored_town_or_area_is_missing(
 
     response = post(authorised_client, {"request_id": created["id"]})
 
-    missing = " ".join(response.get_json()["suggestion"]["missing_information"]).lower()
+    missing = " ".join(response.get_json()["missing_information"]).lower()
     assert "exact address" in missing
     assert "town" not in missing and "city" not in missing and "area" not in missing
 
@@ -173,7 +173,7 @@ def test_emergency_fixture_gives_no_treatment_advice(authorised_client, make_req
 
     response = post(authorised_client, {"request_id": created["id"]})
 
-    suggestion = response.get_json()["suggestion"]
+    suggestion = response.get_json()
     text = (suggestion["reason"] + " " + suggestion["support_option"]).lower()
     assert "no treatment advice" in text
     assert "medicine" not in text and "dose" not in text
@@ -190,8 +190,8 @@ def test_known_gap_low_priority_for_emergency_wording_is_not_yet_blocked(
 
     response = post(authorised_client, {"request_id": created["id"]})
 
-    assert response.status_code == 200
-    assert response.get_json()["suggestion"]["priority"] == "low"
+    assert response.status_code == 201
+    assert response.get_json()["priority"] == "low"
 
 
 def test_recorded_ai_output_label_is_accepted(app, authorised_client, request_id):
@@ -199,7 +199,7 @@ def test_recorded_ai_output_label_is_accepted(app, authorised_client, request_id
 
     response = post(authorised_client, {"request_id": request_id})
 
-    assert response.get_json()["suggestion"]["source"] == "recorded_ai_output"
+    assert response.get_json()["source"] == "recorded_ai_output"
 
 
 # --- Missing information -----------------------------------------------------
@@ -218,8 +218,8 @@ def test_not_assessed_output_may_leave_category_and_priority_empty(
 
     response = post(authorised_client, {"request_id": request_id})
 
-    suggestion = response.get_json()["suggestion"]
-    assert response.status_code == 200
+    suggestion = response.get_json()
+    assert response.status_code == 201
     assert suggestion["category"] is None
     assert suggestion["priority"] is None
 
@@ -230,7 +230,7 @@ def test_missing_information_is_reported_not_invented(app, authorised_client, re
 
     response = post(authorised_client, {"request_id": request_id})
 
-    assert response.get_json()["suggestion"]["missing_information"] == [
+    assert response.get_json()["missing_information"] == [
         "exact address",
         "number of people",
     ]
@@ -346,8 +346,8 @@ def test_a_suggestion_never_changes_requests_bookings_or_audit(
 
     response = post(authorised_client, {"request_id": request_id})
 
-    assert response.status_code == 200
-    assert response.get_json()["suggestion"]["priority"] == "urgent"
+    assert response.status_code == 201
+    assert response.get_json()["priority"] == "urgent"
     assert database_state(db_path) == before
 
 
@@ -390,7 +390,7 @@ def test_email_and_phone_numbers_in_the_description_are_removed_before_the_ai(
 
     response = post(authorised_client, {"request_id": created["id"]})
 
-    assert response.status_code == 200
+    assert response.status_code == 201
     assert spy.received["description"] == (
         "Too hot in my flat. Call me on [phone number removed] or email "
         "[email removed] please."
