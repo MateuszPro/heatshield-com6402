@@ -349,6 +349,189 @@ class RequestInterfaceIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertContains(response, "Invalid or expired", status_code=401)
 
+    def test_create_permissions_and_links(self):
+        create_url = reverse("request-create")
+        self.assertEqual(self.client.get(create_url).status_code, 302)
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            self.assertNotContains(self.client.get("/"), "New support request")
+            self.assertNotContains(self.client.get("/requests/"), "New support request")
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            self.assertEqual(self.client.get(create_url).status_code, 403)
+            self.assertEqual(self.client.post(create_url, {}).status_code, 403)
+            transport.assert_not_called()
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            self.assertContains(self.client.get("/"), "New support request")
+            self.assertContains(self.client.get("/requests/"), "New support request")
+        form = self.client.get(create_url)
+        self.assertContains(form, "Create support request")
+        self.assertContains(form, 'href="/requests/"')
+        self.assertContains(form, 'name="csrfmiddlewaretoken"')
+        self.assertEqual(form.context["form"]["priority"].value(), "medium")
+
+    def test_create_for_each_category_persists_and_updates_dashboard(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            before = self.client.get("/")
+            for index, category in enumerate(("cooling_space", "welfare_visit", "practical_assistance")):
+                data = {
+                    "resident_name": f"Fictional Resident {index}",
+                    "phone_number": "07700 900456",
+                    "town_city": "Bolton",
+                    "area": "Town Centre",
+                    "category": category,
+                    "priority": "medium",
+                    "description": "Fictional details" if index == 0 else "",
+                }
+                response = self.client.post(reverse("request-create"), data)
+                self.assertEqual(response.status_code, 302)
+                self.assertRegex(response["Location"], r"^/requests/\d+/$")
+                detail = self.client.get(response["Location"])
+                self.assertContains(detail, "Support request created successfully.")
+                self.assertContains(detail, data["resident_name"])
+                self.client.get(response["Location"])
+            listing = self.client.get("/requests/")
+            after = self.client.get("/")
+        self.assertEqual(after.context["request_counts"]["outstanding"], before.context["request_counts"]["outstanding"] + 3)
+        self.assertContains(listing, "Fictional Resident 2")
+        post_calls = [req for req in self.requests if req.get_method() == "POST"]
+        self.assertEqual(len(post_calls), 3)
+        claims = jwt.decode(
+            post_calls[0].get_header("Authorization").removeprefix("Bearer "),
+            settings.HEATSHIELD_API_JWT_SECRET,
+            algorithms=["HS256"], issuer="heatshield-django", audience="heatshield-flask",
+        )
+        self.assertEqual(claims["permissions"], ["requests:read", "requests:write"])
+        stored = self.flask.test_client().get(
+            "/api/requests", headers={"Authorization": f"Bearer {issue_request_token(self.editor)}"}
+        ).get_json()["results"]
+        self.assertEqual(len(stored), 4)
+        self.assertEqual([row["category"] for row in stored[1:]], ["cooling_space", "welfare_visit", "practical_assistance"])
+        self.assertTrue(all(row["status"] == "open" and row["priority"] == "medium" for row in stored[1:]))
+        self.assertEqual(stored[1]["description"], "Fictional details")
+        self.assertIsNone(stored[2]["description"])
+        self.assertTrue(all(row["created_at"] and row["updated_at"] for row in stored[1:]))
+
+    def test_administrator_needs_editor_group_and_can_create(self):
+        user = get_user_model().objects.create_superuser(username="fictional_admin", password="example-pass")
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(reverse("request-create")).status_code, 403)
+        user.groups.add(Group.objects.get(name="HeatShield Request Editors"))
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post(reverse("request-create"), {
+                "resident_name": "Fictional Admin Request", "phone_number": "07700 900456",
+                "town_city": "Bolton", "area": "Town Centre", "category": "welfare_visit",
+                "priority": "high", "description": "",
+            })
+        self.assertEqual(response.status_code, 302)
+
+    def test_create_errors_preserve_input_without_retries(self):
+        self.client.force_login(self.editor)
+        data = {
+            "resident_name": "Fictional Resident", "phone_number": "07700 900456",
+            "town_city": "Bolton", "area": "Town Centre", "category": "welfare_visit",
+            "priority": "medium", "description": "Fictional details",
+        }
+        with patch("config.views.create_support_request") as create:
+            response = self.client.post(reverse("request-create"), {**data, "phone_number": "bad"})
+        self.assertContains(response, "Enter a valid phone number", status_code=400)
+        self.assertContains(response, 'value="Fictional Resident"', status_code=400)
+        create.assert_not_called()
+        for error, code, message in (
+            (APIError("invalid_request", "invalid", 400, {"phone_number": "Rejected by Flask"}), 400, "Rejected by Flask"),
+            (APIError("forbidden", "forbidden", 403), 403, "did not authorise"),
+            (APIError("unauthenticated", "unauthenticated", 401), 401, "did not authorise"),
+            (APIUnavailable(), 503, "It may have been saved"),
+            (APIError("invalid_api_response", "invalid", 502), 502, "It may have been saved"),
+            (APIError("redirect", "unexpected", 302), 502, "It may have been saved"),
+        ):
+            with self.subTest(code=code, message=message):
+                with patch("config.views.create_support_request", side_effect=error) as create:
+                    response = self.client.post(reverse("request-create"), data)
+                self.assertContains(response, message, status_code=code)
+                self.assertContains(response, 'value="Fictional Resident"', status_code=code)
+                self.assertContains(response, "Fictional details", status_code=code)
+                create.assert_called_once()
+
+    def test_create_shows_flask_field_errors_from_http_response(self):
+        self.client.force_login(self.editor)
+        data = {
+            "resident_name": "Fictional Resident", "phone_number": "07700 900456",
+            "town_city": "Bolton", "area": "Town Centre", "category": "welfare_visit",
+            "priority": "medium", "description": "",
+        }
+        error_body = json.dumps({
+            "error": {"code": "invalid_request", "message": "Invalid", "fields": {
+                "area": "Flask rejected this area."
+            }}
+        }).encode()
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=HTTPError("http://127.0.0.1:5000/api/requests", 400, "Bad request", {}, BytesIO(error_body)),
+        ) as transport:
+            response = self.client.post(reverse("request-create"), data)
+        self.assertContains(response, "Flask rejected this area.", status_code=400)
+        self.assertContains(response, 'value="Town Centre"', status_code=400)
+        transport.assert_called_once()
+
+    def test_create_timeout_after_flask_commit_is_not_retried(self):
+        self.client.force_login(self.editor)
+        data = {
+            "resident_name": "Fictional Timeout", "phone_number": "07700 900456",
+            "town_city": "Bolton", "area": "Town Centre", "category": "cooling_space",
+            "priority": "medium", "description": "",
+        }
+        calls = []
+
+        def commit_then_timeout(outgoing, timeout):
+            calls.append(outgoing)
+            flask_response(self.flask, outgoing)
+            raise TimeoutError("simulated lost response")
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=commit_then_timeout):
+            response = self.client.post(reverse("request-create"), data)
+        self.assertContains(response, "It may have been saved", status_code=503)
+        self.assertContains(response, "Check the support request list", status_code=503)
+        self.assertEqual(len(calls), 1)
+        records = self.flask.test_client().get(
+            "/api/requests", headers={"Authorization": f"Bearer {issue_request_token(self.editor)}"}
+        ).get_json()["results"]
+        self.assertEqual(sum(r["resident_name"] == "Fictional Timeout" for r in records), 1)
+
+    def test_create_requires_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.editor)
+        with patch("config.views.create_support_request") as create:
+            response = client.post(reverse("request-create"), {})
+        self.assertEqual(response.status_code, 403)
+        create.assert_not_called()
+
+    def test_create_from_filtered_paginated_list(self):
+        for index in range(10):
+            self.create_request_with_status(f"Fictional Resident {index}", "open")
+        self.client.force_login(self.editor)
+        data = {
+            "resident_name": "Fictional New Resident", "phone_number": "07700 900456",
+            "town_city": "Bolton", "area": "Town Centre", "category": "welfare_visit",
+            "priority": "medium", "description": "Fictional new details",
+        }
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            first = self.client.post("/requests/", {"q": "Bolton", "category": "welfare_visit"})
+            self.assertContains(first, "Showing 1–10 of 11")
+            self.assertContains(first, "New support request")
+            view = first.context["view_key"]
+            second = self.client.get("/requests/", {"page": 2, "view": view})
+            self.assertContains(second, "Showing 11–11 of 11")
+            self.assertContains(second, "New support request")
+            self.assertEqual(second.context["filters"]["q"], "Bolton")
+            created = self.client.post(reverse("request-create"), data)
+            detail = self.client.get(created["Location"])
+            self.assertContains(detail, "Fictional new details")
+            refreshed = self.client.get("/requests/", {"page": 2, "view": view})
+        self.assertContains(refreshed, "Showing 11–12 of 12")
+        self.assertContains(refreshed, "Fictional New Resident")
+
     def test_details_show_description_and_london_timestamps(self):
         from backend.heatshield_api.db import get_session, transaction
         from backend.heatshield_api.models import SupportRequest

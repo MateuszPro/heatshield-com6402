@@ -6,6 +6,9 @@
 <header class="workspace-heading mb-4">
     <h1 class="h2 mb-1">Staff Dashboard</h1>
     <p class="text-secondary mb-0">Welcome, {{ request.user.username }}. Review the current support-request workload.</p>
+    {% if can_create %}
+        <a class="btn btn-primary mt-3" href="{% url 'request-create' %}">New support request</a>
+    {% endif %}
 </header>
 
 {% if dashboard_error %}

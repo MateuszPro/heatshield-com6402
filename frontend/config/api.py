@@ -137,6 +137,16 @@ def fetch_request(user, request_id):
     raise RequestNotFound()
 
 
+def create_support_request(user, values):
+    payload = request_json(user, "/api/requests", method="POST", payload=values)
+    record = _validated_request(payload)
+    if record["id"] <= 0 or record["status"] != "open":
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return record
+
+
 def update_request_status(user, request_id, status):
     payload = request_json(
         user,
