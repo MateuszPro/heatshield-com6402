@@ -219,9 +219,10 @@ def test_metadata_alone_reproduces_the_application_schema(tmp_path):
     assert metadata_path.read_bytes() == before
 
 
-def test_five_models_and_all_columns_are_created(protected_database):
+def test_all_models_and_columns_are_created(protected_database):
     assert set(Base.metadata.tables) == {
         'support_requests', 'cooling_centres', 'bookings', 'audit_logs', 'duplicate_reviews',
+        'ai_suggestions',
     }
     for table in Base.metadata.sorted_tables:
         columns = protected_database.execute(f'PRAGMA table_info("{table.name}")').fetchall()
