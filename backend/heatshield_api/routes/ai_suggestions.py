@@ -1,28 +1,35 @@
-# This file returns AI suggestions to authorised staff for review (US08a).
-# A suggestion is a recommendation only: this route never writes to the database.
+# This file creates and shows AI suggestions for staff review (US08a, US08b).
+# A suggestion is a recommendation only. It is saved as "pending" so staff can
+# review it, but saving it never changes the support request, its bookings or
+# the audit history. Only one suggestion per request can be pending at a time.
 # The AI receives the stored description, category, area and town, never the
 # resident's name or phone number. Emails and phone numbers typed into the
 # description are removed first, but names or addresses typed there are not.
-# Storing suggestions and staff approval come later (US08b).
+# Staff editing, approval and rejection follow in US08b part 2.
 
-from flask import Blueprint, current_app, jsonify, request
+import json
+
+from flask import Blueprint, current_app, g, jsonify, request
+from sqlalchemy import select
 
 from ..auth import require_permission
 from ..db import get_session, transaction
+from ..models import AiSuggestion, SupportRequest
 from ..services.ai_suggestion_service import (
-    NOTICE,
     AiUnavailableError,
     InvalidAiResponseError,
     RecordedOutputAdapter,
     build_ai_input,
     generate_suggestion,
 )
-from .requests import error_response, find_request, request_not_found
-from .validation import is_valid_id
+from .requests import choices_message, error_response, find_request, request_not_found, utc_now
+from .validation import is_valid_id, parse_path_id
 
 ai_suggestions_bp = Blueprint("ai_suggestions", __name__)
 
 ACCEPTED_FIELDS = ("request_id",)
+STATUSES = ("pending", "approved", "rejected")
+LIST_PARAMETERS = ("request_id", "status")
 
 
 def validate_body(data):
@@ -43,8 +50,58 @@ def validate_body(data):
     return request_id, problems
 
 
+def as_response(row):
+    """Return the API representation of a saved suggestion."""
+    staff = {
+        "category": row.staff_category,
+        "priority": row.staff_priority,
+        "support_option": row.staff_support_option,
+    }
+    return {
+        "id": row.id,
+        "request_id": row.request_id,
+        "status": row.status,
+        "source": row.source,
+        "summary": row.summary,
+        "category": row.category,
+        "priority": row.priority,
+        "reason": row.reason,
+        "support_option": row.support_option,
+        "missing_information": json.loads(row.missing_information),
+        # Null until staff edit something, so "not edited" is easy to see.
+        "staff_values": staff if any(value is not None for value in staff.values()) else None,
+        "created_at": row.created_at,
+        "created_by": row.created_by,
+        "edited_by": row.edited_by,
+        "edited_at": row.edited_at,
+        "reviewed_by": row.reviewed_by,
+        "reviewed_at": row.reviewed_at,
+        "rejection_reason": row.rejection_reason,
+        "booking_id": row.booking_id,
+    }
+
+
+def find_pending(session, request_id):
+    return session.scalar(select(AiSuggestion).where(
+        AiSuggestion.request_id == request_id, AiSuggestion.status == "pending",
+    ))
+
+
+def already_pending(existing):
+    return jsonify({"error": {
+        "code": "suggestion_already_pending",
+        "message": "This request already has a pending AI suggestion. "
+                   "Review it before asking for another.",
+        "existing_suggestion_id": existing.id,
+    }}), 409
+
+
+def suggestion_not_found():
+    return error_response("AI suggestion not found.", None, 404, "suggestion_not_found")
+
+
 @ai_suggestions_bp.post("/api/ai/suggestions")
-@require_permission("requests:read")
+@require_permission("requests:write")
 def create_ai_suggestion():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -67,6 +124,9 @@ def create_ai_suggestion():
                 status=409,
                 code="request_description_missing",
             )
+        existing = find_pending(session, request_id)
+        if existing is not None:
+            return already_pending(existing)
         ai_input = build_ai_input(row)
 
     # The database snapshot is released before the AI is called, so a slow AI
@@ -89,9 +149,92 @@ def create_ai_suggestion():
             code="ai_invalid_response",
         )
 
-    return jsonify({
-        "request_id": request_id,
-        "status": "proposed",
-        "notice": NOTICE,
-        "suggestion": suggestion,
-    })
+    # Check again under the write lock (BEGIN IMMEDIATE), which no other writer
+    # can enter: the request may have been deleted, or another suggestion saved,
+    # while the AI was running. The database index is a last safeguard.
+    with transaction(session, write=True):
+        if find_request(session, str(request_id)) is None:
+            return request_not_found()
+        existing = find_pending(session, request_id)
+        if existing is not None:
+            return already_pending(existing)
+        saved = AiSuggestion(
+            request_id=request_id,
+            status="pending",
+            source=suggestion["source"],
+            summary=suggestion["summary"],
+            category=suggestion["category"],
+            priority=suggestion["priority"],
+            reason=suggestion["reason"],
+            support_option=suggestion["support_option"],
+            missing_information=json.dumps(suggestion["missing_information"]),
+            created_at=utc_now(),
+            created_by=g.staff_user_id,
+        )
+        session.add(saved)
+        session.flush()
+        body = as_response(saved)
+
+    response = jsonify(body)
+    response.status_code = 201
+    response.headers["Location"] = f"/api/ai/suggestions/{body['id']}"
+    return response
+
+
+@ai_suggestions_bp.get("/api/ai/suggestions")
+@require_permission("requests:read")
+def list_ai_suggestions():
+    problems = {}
+    conditions = [SupportRequest.deleted_at.is_(None)]
+
+    for name in request.args:
+        if name not in LIST_PARAMETERS:
+            problems[name] = "This parameter is not accepted."
+        elif len(request.args.getlist(name)) > 1:
+            problems[name] = "Supply this parameter only once."
+
+    if "request_id" in request.args and "request_id" not in problems:
+        request_id = parse_path_id(request.args["request_id"].strip())
+        if request_id is None:
+            problems["request_id"] = "Must be a positive whole number."
+        else:
+            conditions.append(AiSuggestion.request_id == request_id)
+
+    if "status" in request.args and "status" not in problems:
+        status = request.args["status"].strip()
+        if status not in STATUSES:
+            problems["status"] = choices_message(STATUSES)
+        else:
+            conditions.append(AiSuggestion.status == status)
+
+    if problems:
+        return error_response("Some search or filter parameters are invalid.", problems)
+
+    session = get_session()
+    with transaction(session, write=False):
+        rows = session.scalars(
+            select(AiSuggestion)
+            .join(SupportRequest, AiSuggestion.request_id == SupportRequest.id)
+            .where(*conditions)
+            .order_by(AiSuggestion.id.desc())
+        )
+        results = [as_response(row) for row in rows]
+    return jsonify({"count": len(results), "results": results})
+
+
+@ai_suggestions_bp.get("/api/ai/suggestions/<suggestion_id>")
+@require_permission("requests:read")
+def get_ai_suggestion(suggestion_id):
+    parsed_id = parse_path_id(suggestion_id)
+    if parsed_id is None:
+        return suggestion_not_found()
+
+    session = get_session()
+    with transaction(session, write=False):
+        row = session.get(AiSuggestion, parsed_id)
+        if row is None:
+            return suggestion_not_found()
+        # A suggestion of a deleted request is hidden with its request.
+        if find_request(session, str(row.request_id)) is None:
+            return request_not_found()
+        return jsonify(as_response(row))
