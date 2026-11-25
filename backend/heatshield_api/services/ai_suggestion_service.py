@@ -37,6 +37,8 @@ OUTPUT_FIELDS = (
     "missing_information",
     "source",
 )
+# Fields that may be empty (None) when the request was not assessed.
+NULLABLE_FIELDS = ("category", "priority")
 
 NOTICE = (
     "AI suggestion for staff review. It is a recommendation, not a decision, "
@@ -248,7 +250,7 @@ def validate_output(raw):
         ("source", SOURCES),
     ):
         # Category and priority may be empty (None) when the request was not assessed.
-        if raw[field] is None and field != "source":
+        if raw[field] is None and field in NULLABLE_FIELDS:
             continue
         if raw[field] not in choices:  # also rejects non-text values
             problems[field] = "Must be one of: " + ", ".join(choices) + "."
