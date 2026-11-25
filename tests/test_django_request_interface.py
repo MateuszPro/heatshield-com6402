@@ -39,6 +39,7 @@ def staff_authentication():
 
     staff.groups.filter.side_effect = group_filter
     with (
+        override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies"),
         patch("django.contrib.auth.middleware.get_user", return_value=staff),
         patch("config.api.issue_request_token", return_value="test-token"),
     ):
