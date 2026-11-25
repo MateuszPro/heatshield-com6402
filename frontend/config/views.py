@@ -1,14 +1,22 @@
 
+from collections import Counter
+from datetime import timezone as datetime_timezone
+from secrets import token_urlsafe
+from zoneinfo import ZoneInfo
+
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.shortcuts import redirect, render
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from .api import APIError, APIUnavailable, RequestNotFound
 from .api import close_cooling_centre, create_booking
-from .api import fetch_active_booking_request_ids, fetch_reassignment_bookings
+from .api import fetch_active_booking_request_ids, fetch_active_bookings, fetch_reassignment_bookings
 from .api import fetch_request, fetch_requests, reassign_booking, update_request_status
-from .api_tokens import EDITORS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP
+from .api_tokens import EDITORS_GROUP, VIEWERS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP
 from .flask_client import FlaskAPIError, get_cooling_centres
 from .forms import BookingForm, CloseCentreForm, ReassignmentForm
 
@@ -36,6 +44,16 @@ FILTER_FIELDS = {
     "priority": PRIORITIES,
 }
 ALLOWED_FORM_FIELDS = {"q", "area", *FILTER_FIELDS, "csrfmiddlewaretoken"}
+
+
+def _remember_filters(request, filters):
+    if not filters:
+        return ""
+    saved = request.session.get("request_list_views", {})
+    key = token_urlsafe(16)
+    saved[key] = filters
+    request.session["request_list_views"] = dict(list(saved.items())[-20:])
+    return key
 
 
 @staff_member_required(login_url="login")
@@ -260,6 +278,21 @@ def cooling_centres(request):
                 "Refresh and choose from the current options."
             )
 
+    occupancy_error = None
+    try:
+        counts = Counter(booking["centre_id"] for booking in fetch_active_bookings(request.user))
+        centres = [
+            {
+                **centre,
+                "active_count": counts[centre["id"]],
+                "occupancy_percent": min(100, round(counts[centre["id"]] * 100 / centre["capacity"]))
+                if centre["capacity"] else 0,
+            }
+            for centre in centres
+        ]
+    except APIError:
+        occupancy_error = "Active booking counts are temporarily unavailable."
+
     requests = None
     requests_unavailable = False
     if can_book and can_view_requests:
@@ -289,6 +322,7 @@ def cooling_centres(request):
          "management_error": management_error,
          "eligible_requests_error": eligible_requests_error,
          "affected_bookings_error": affected_bookings_error,
+         "occupancy_error": occupancy_error,
          "can_view_requests": can_view_requests, "can_manage_bookings": can_book,
          "available_centres": available, "eligible_requests": requests,
          "affected_bookings": affected_bookings,
@@ -401,6 +435,18 @@ def _display_request(record):
     return record
 
 
+def _uk_timestamp(value):
+    try:
+        parsed = parse_datetime(value)
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        return None
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed, datetime_timezone.utc)
+    return parsed.astimezone(ZoneInfo("Europe/London"))
+
+
 def _require_request_access(user):
     if not user.groups.filter(
         name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
@@ -418,6 +464,7 @@ def request_list(request):
     api_error = None
     locations = []
     areas = []
+    view_key = ""
 
     try:
         if request.method == "POST":
@@ -448,24 +495,41 @@ def request_list(request):
                         filters["area"] = area
                     if filters:
                         records = fetch_requests(request.user, filters)
+                    view_key = _remember_filters(request, filters)
         else:
             status_values = request.GET.getlist("status")
-            if request.GET and (
-                set(request.GET.keys()) != {"status"}
-                or len(status_values) != 1
-                or status_values[0] not in {value for value, _label in STATUSES}
+            page_values = request.GET.getlist("page")
+            view_values = request.GET.getlist("view")
+            if (
+                set(request.GET.keys()) - {"status", "page", "view"}
+                or len(status_values) > 1
+                or len(page_values) > 1
+                or len(view_values) > 1
+                or (status_values and view_values)
+                or (view_values and not page_values)
+                or status_values and status_values[0] not in {value for value, _label in STATUSES}
             ):
                 errors.append("Choose one valid request status.")
+            if view_values:
+                view_key = view_values[0]
+                filters = request.session.get("request_list_views", {}).get(view_key)
+                if filters is None:
+                    errors.append("These filters have expired. Apply them again.")
+                    filters = {}
             if not errors:
                 records = fetch_requests(request.user)
                 locations = _known_locations(records, ("town_city", "area"))
                 areas = _known_locations(records, ("area",))
                 if status_values:
                     filters["status"] = status_values[0]
+                    view_key = _remember_filters(request, filters)
                     records = [
                         record for record in records
                         if record["status"] == status_values[0]
                     ]
+                elif view_values:
+                    if filters:
+                        records = fetch_requests(request.user, filters)
     except APIError as error:
         api_error = error
         errors.append(error.message)
@@ -479,12 +543,17 @@ def request_list(request):
     if not areas:
         areas = _known_locations(records, ("area",))
     records = [_display_request(record) for record in records]
+    paginator = Paginator(records, 10)
+    page = paginator.get_page(request.GET.get("page") if request.method == "GET" else 1)
 
     return render(
         request,
         "config/request_list.html",
         {
-            "requests": records,
+            "requests": page.object_list,
+            "page": page,
+            "page_range": paginator.get_elided_page_range(page.number, on_each_side=1, on_ends=1),
+            "view_key": view_key,
             "filters": filters,
             "categories": CATEGORIES,
             "statuses": STATUSES,
@@ -529,6 +598,17 @@ def request_detail(request, request_id):
         )
 
     record = _display_request(record)
+    record["created_display"] = _uk_timestamp(record["created_at"])
+    record["updated_display"] = _uk_timestamp(record["updated_at"])
+    booking_context = {}
+    if request.user.groups.filter(name__in=(VIEWERS_GROUP, EDITORS_GROUP)).exists():
+        booking_context["can_view_bookings"] = True
+        try:
+            bookings = fetch_active_bookings(request.user, request_id)
+            centres = get_cooling_centres(request.user) if bookings else []
+            booking_context["bookings"] = _annotate_reassignment_bookings(bookings, centres)
+        except (APIError, FlaskAPIError):
+            booking_context["booking_error"] = "Booking information is temporarily unavailable."
     if request.method == "POST":
         status = request.POST.get("status", "")
         if status not in {choice[0] for choice in STATUSES}:
@@ -542,6 +622,7 @@ def request_detail(request, request_id):
                     "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
                     "categories": CATEGORIES,
                     "statuses": STATUSES,
+                    **booking_context,
                 },
                 status=400,
             )
@@ -559,6 +640,7 @@ def request_detail(request, request_id):
                     "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
                     "categories": CATEGORIES,
                     "statuses": STATUSES,
+                    **booking_context,
                 },
                 status=_status_for_api_error(error),
             )
@@ -573,5 +655,6 @@ def request_detail(request, request_id):
             "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
             "categories": CATEGORIES,
             "statuses": STATUSES,
+            **booking_context,
         },
     )

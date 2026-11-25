@@ -349,6 +349,70 @@ class RequestInterfaceIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertContains(response, "Invalid or expired", status_code=401)
 
+    def test_details_show_description_and_london_timestamps(self):
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import SupportRequest
+
+        with self.flask.app_context():
+            with transaction(get_session()):
+                record = get_session().get(SupportRequest, self.record["id"])
+                record.description = "Fictional support details"
+                record.created_at = "2026-07-25T13:41:00Z"
+                record.updated_at = "2026-11-25T14:41:00Z"
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.get(f"/requests/{self.record['id']}/")
+        self.assertContains(response, "Fictional support details")
+        self.assertContains(response, "25 July 2026, 14:41")
+        self.assertContains(response, "25 November 2026, 14:41")
+        self.assertNotContains(response, "Active cooling-space booking")
+        self.assertFalse(any(urlsplit(req.full_url).path == "/api/bookings" for req in self.requests))
+
+    def test_details_empty_description_and_invalid_timestamp(self):
+        record = {**self.record, "description": None, "created_at": "not-a-date"}
+        self.client.force_login(self.viewer)
+        with patch("config.views.fetch_request", return_value=record):
+            response = self.client.get(f"/requests/{record['id']}/")
+        self.assertContains(response, "No description provided.")
+        self.assertContains(response, "Unavailable")
+
+    def test_pagination_preserves_private_filters_and_resets_on_new_search(self):
+        for index in range(22):
+            self.create_request_with_status(f"Fictional Resident {index}", "open")
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            first = self.client.post("/requests/", {"q": "Bolton", "category": "welfare_visit", "status": "open"})
+            view = first.context["view_key"]
+            second = self.client.get("/requests/", {"page": 2, "view": view})
+            invalid = self.client.get("/requests/", {"page": "invalid", "view": view})
+            beyond = self.client.get("/requests/", {"page": 999, "view": view})
+            reset = self.client.post("/requests/?page=3", {"priority": "high"})
+            old_page = self.client.get("/requests/", {"page": 2, "view": view})
+        self.assertContains(first, "Showing 1–10 of 23")
+        self.assertContains(first, f'href="?page=2&amp;view={view}"')
+        self.assertNotContains(first, "?q=Bolton")
+        self.assertEqual(len(second.context["requests"]), 10)
+        self.assertEqual(second.context["filters"], {"q": "Bolton", "category": "welfare_visit", "status": "open"})
+        self.assertContains(second, "Showing 11–20 of 23")
+        self.assertEqual(invalid.context["page"].number, 1)
+        self.assertEqual(beyond.context["page"].number, 3)
+        self.assertEqual(reset.context["page"].number, 1)
+        self.assertContains(reset, "Showing 1–1 of 1")
+        self.assertContains(old_page, "Showing 11–20 of 23")
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            response = self.client.get("/requests/?q=Casey")
+        self.assertEqual(response.status_code, 400)
+        transport.assert_not_called()
+        expired = self.client.get("/requests/?page=2&view=unknown")
+        self.assertContains(expired, "These filters have expired.", status_code=400)
+
+    def test_pagination_empty_filtered_results(self):
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post("/requests/", {"category": "cooling_space"})
+        self.assertContains(response, "0 results")
+        self.assertContains(response, "No support requests match these filters")
+
 
 @override_settings(
     HEATSHIELD_API_JWT_SECRET="test-only-integration-secret-123456789",
@@ -427,6 +491,62 @@ class BookingInterfaceIntegrationTests(TestCase):
                 get_session().add(CoolingCentre(
                     id=4, name="Centre Destination", capacity=capacity, is_open=True,
                 ))
+
+    def test_booking_details_and_occupancy_include_closed_centre(self):
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import CoolingCentre
+
+        with self.flask.app_context():
+            with transaction(get_session()):
+                centre = get_session().get(CoolingCentre, 1)
+                centre.area = "Fictional Ward"
+                centre.opening_hours = "09:00-17:00"
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            empty = self.client.get(f"/requests/{self.records[0]['id']}/")
+        self.assertContains(empty, "No active cooling-space booking.")
+        self.book_and_close_source_centre()
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            detail = self.client.get(f"/requests/{self.records[0]['id']}/")
+            centres = self.client.get("/centres/")
+        self.assertContains(detail, "Booking #1")
+        self.assertContains(detail, "Centre A")
+        self.assertContains(detail, "This booking needs reassignment.")
+        self.assertContains(centres, "Area: Fictional Ward")
+        self.assertContains(centres, "Opening hours: 09:00-17:00")
+        self.assertContains(centres, "Fully booked")
+        self.assertContains(centres, "Active bookings: 1")
+        self.assertContains(centres, 'aria-label="Occupancy at Centre A" aria-valuenow="100"')
+        self.assertContains(centres, "Closed")
+
+    def test_booking_count_error_is_not_shown_as_zero(self):
+        self.client.force_login(self.viewer)
+        with (
+            patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport),
+            patch("config.views.fetch_active_bookings", side_effect=APIUnavailable()),
+        ):
+            response = self.client.get("/centres/")
+        self.assertContains(response, "Active booking counts are temporarily unavailable.")
+        self.assertNotContains(response, "Active bookings: 0")
+
+    def test_booking_viewer_can_read_booking_but_error_is_not_empty_state(self):
+        self.viewer.groups.add(Group.objects.get(name="HeatShield Request Viewers"))
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            booked = self.client.post("/centres/", {"request_id": self.records[0]["id"], "centre_id": 1})
+        self.assertEqual(booked.status_code, 302)
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            detail = self.client.get(f"/requests/{self.records[0]['id']}/")
+        self.assertContains(detail, "Booking #1")
+        self.assertContains(detail, "Centre A")
+        with (
+            patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport),
+            patch("config.views.fetch_active_bookings", side_effect=APIUnavailable()),
+        ):
+            error = self.client.get(f"/requests/{self.records[0]['id']}/")
+        self.assertContains(error, "Booking information is temporarily unavailable.")
+        self.assertNotContains(error, "No active cooling-space booking.")
 
     def book_and_close_source_centre(self):
         self.client.force_login(self.editor)
@@ -1200,6 +1320,7 @@ class DjangoFlaskIntegrationTests(TestCase):
             side_effect=[
                 BytesIO(json.dumps(sample_centres).encode("utf-8")),
                 BytesIO(b"[]"),
+                BytesIO(b"[]"),
             ],
         ) as mocked_api:
 
@@ -1244,7 +1365,7 @@ class DjangoFlaskIntegrationTests(TestCase):
 
         with patch(
             "urllib.request.OpenerDirector.open",
-            side_effect=[BytesIO(b"[]"), BytesIO(b"[]")],
+            side_effect=[BytesIO(b"[]"), BytesIO(b"[]"), BytesIO(b"[]")],
         ) as mocked_api:
 
             response = self.client.get(reverse("centres"))
@@ -1334,10 +1455,10 @@ class DjangoFlaskIntegrationTests(TestCase):
             response = self.client.get(reverse("centres"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
         self.assertEqual(
             [urlsplit(call[0].full_url).path for call in calls],
-            ["/api/centres", "/api/bookings"],
+            ["/api/centres", "/api/bookings", "/api/bookings"],
         )
         token = calls[0][0].get_header("Authorization").removeprefix("Bearer ")
         claims = jwt.decode(
