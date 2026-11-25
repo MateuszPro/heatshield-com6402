@@ -40,12 +40,6 @@ OUTPUT_FIELDS = (
 # Fields that may be empty (None) when the request was not assessed.
 NULLABLE_FIELDS = ("category", "priority")
 
-NOTICE = (
-    "AI suggestion for staff review. It is a recommendation, not a decision, "
-    "and it has not changed any request or booking. Priority is for organising "
-    "support, not a medical assessment."
-)
-
 
 class AiUnavailableError(Exception):
     """The AI adapter failed or timed out."""
