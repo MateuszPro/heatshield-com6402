@@ -10,10 +10,10 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre closure and reassignment, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
-| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 19 implemented API operations |
+| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 21 implemented API operations |
 | GitHub Actions | Python 3.12 dependency, backend and Django test checks |
 
-Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. `POST /api/ai/suggestions` (US08a) returns an unconfirmed AI suggestion for staff review from saved test fixtures, with no live AI service; it never changes a request or booking. Storing, approving, editing and rejecting suggestions (US08b) and the AI evaluation workflow are not implemented yet.
+Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. `POST /api/ai/suggestions` (US08a, US08b) saves an AI suggestion as pending for staff review, from saved test fixtures with no live AI service; it never changes a request or booking. `GET /api/ai/suggestions` and `GET /api/ai/suggestions/{id}` list and show saved suggestions. Approving, editing and rejecting suggestions (US08b part 2) and the AI evaluation workflow are not implemented yet.
 
 The application is an educational prototype using **fictional information only**. It is not an emergency-response or clinical decision-making system.
 
@@ -182,8 +182,15 @@ python -m scripts.stamp_current_schema --database PATH_TO_EXISTING_FLASK_SQLITE_
 ```
 
 It verifies the exact business schema, database integrity and foreign keys
-before writing only the baseline revision marker. An unknown or incomplete
+before writing only the latest revision marker. An unknown or incomplete
 schema is rejected. Do not use Alembic `stamp` directly to bypass verification.
+
+**A Flask database created before US08b (five tables, no `ai_suggestions`):**
+if it already has an `alembic_version` table, back it up and run
+`python -m alembic -c alembic.ini upgrade head`, which adds only the
+`ai_suggestions` table (`hs_0002`). An older database without `alembic_version`
+is rejected at startup as incomplete; because all local data is fictional,
+create a new empty database with the commands above instead.
 
 **Future schema change:** update `models.py`, then create and inspect a versioned
 migration (including any required data backfill and preservation of constraints):
