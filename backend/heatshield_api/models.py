@@ -1,8 +1,8 @@
 
 """Defines the SQLAlchemy models used by the Flask API.
 
-The five models represent support requests, cooling centres,
-bookings, audit records and duplicate reviews.
+The six models represent support requests, cooling centres,
+bookings, audit records, duplicate reviews and saved AI suggestions.
 Relationships connect related records through foreign keys.
 Database constraints help prevent invalid or inconsistent data.
 Django staff accounts are stored in a separate database.
@@ -50,7 +50,7 @@ def optional_text(value, field, max_length):
 
 
 class Base(DeclarativeBase):
-    """Shared metadata for the five existing business entities."""
+    """Shared metadata for the business entities."""
 
     def as_dict(self):
         """Serialize mapped scalar columns only; never traverse relationships."""
@@ -196,6 +196,55 @@ class DuplicateReview(Base):
     created_at: Mapped[str] = mapped_column(Text)
     request_low: Mapped[SupportRequest] = relationship(foreign_keys=[request_id_low], back_populates='reviews_as_low')
     request_high: Mapped[SupportRequest] = relationship(foreign_keys=[request_id_high], back_populates='reviews_as_high')
+
+
+class AiSuggestion(Base):
+    """An AI suggestion saved for staff review (US08b).
+
+    The AI's values are never changed after saving; staff edits are kept in the
+    staff_* columns. Only one suggestion per request can be pending at a time.
+    """
+
+    __tablename__ = 'ai_suggestions'
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')"),
+        CheckConstraint("source IN ('recorded_ai_output', 'test_fixture')"),
+        CheckConstraint("category IS NULL OR category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"),
+        CheckConstraint("priority IS NULL OR priority IN ('low', 'medium', 'high', 'urgent')"),
+        CheckConstraint("staff_category IS NULL OR staff_category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"),
+        CheckConstraint("staff_priority IS NULL OR staff_priority IN ('low', 'medium', 'high', 'urgent')"),
+        CheckConstraint('length(trim(summary)) > 0'),
+        CheckConstraint('length(trim(reason)) > 0'),
+        CheckConstraint('length(trim(support_option)) > 0'),
+        CheckConstraint('length(trim(created_by)) > 0'),
+        CheckConstraint('length(trim(created_at)) > 0'),
+        Index('idx_ai_suggestions_one_pending_per_request', 'request_id', unique=True,
+              sqlite_where=text("status = 'pending'")),
+        Index('idx_ai_suggestions_request', 'request_id', 'id'),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey('support_requests.id'))
+    status: Mapped[str] = mapped_column(Text, default='pending', server_default='pending')
+    source: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(Text, nullable=True)
+    priority: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason: Mapped[str] = mapped_column(Text)
+    support_option: Mapped[str] = mapped_column(Text)
+    # A JSON list of text items, as returned by the AI.
+    missing_information: Mapped[str] = mapped_column(Text)
+    staff_category: Mapped[str | None] = mapped_column(Text, nullable=True)
+    staff_priority: Mapped[str | None] = mapped_column(Text, nullable=True)
+    staff_support_option: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(Text)
+    edited_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    edited_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    booking_id: Mapped[int | None] = mapped_column(ForeignKey('bookings.id'), nullable=True)
 
 
 # SQLite triggers are the small schema feature ordinary ORM constraints cannot
