@@ -33,7 +33,11 @@ def staff_authentication():
     staff.is_active = True
     staff.is_staff = True
     staff.is_superuser = False
-    staff.groups.filter.return_value.exists.return_value = True
+    def group_filter(**kwargs):
+        names = {kwargs["name"]} if "name" in kwargs else set(kwargs["name__in"])
+        return Mock(exists=Mock(return_value="HeatShield Request Editors" in names))
+
+    staff.groups.filter.side_effect = group_filter
     with (
         patch("django.contrib.auth.middleware.get_user", return_value=staff),
         patch("config.api.issue_request_token", return_value="test-token"),
