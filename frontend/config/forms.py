@@ -59,6 +59,47 @@ class SupportRequestForm(forms.Form):
                 })
 
 
+class SuggestionEditForm(forms.Form):
+    category = forms.ChoiceField(
+        label="Suggested category", choices=(("", "Not assessed"), *CATEGORIES)
+    )
+    priority = forms.ChoiceField(
+        label="Suggested operational priority", choices=(("", "Not assessed"), *PRIORITIES)
+    )
+    support_option = forms.CharField(label="Suggested support option", max_length=200)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs["class"] = (
+                "form-select" if isinstance(field.widget, forms.Select) else "form-control"
+            )
+
+
+class SuggestionApprovalForm(forms.Form):
+    centre_id = forms.IntegerField(label="Cooling centre", min_value=1, required=False)
+    confirm = forms.BooleanField(
+        label="I confirm I have reviewed this suggestion and want to approve it."
+    )
+
+    def __init__(self, *args, centres, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["centre_id"].widget = forms.Select(
+            attrs={"class": "form-select"},
+            choices=[("", "Approve without a booking")] + [
+                (centre["id"], f"{centre['name']} - {centre['available_places']} places")
+                for centre in centres
+            ],
+        )
+
+
+class SuggestionRejectionForm(forms.Form):
+    reason = forms.CharField(
+        label="Reason for rejection", min_length=1, max_length=500,
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
+    )
+
+
 class BookingForm(forms.Form):
     request_id = forms.IntegerField(label="Support request")
     centre_id = forms.IntegerField(label="Cooling centre")

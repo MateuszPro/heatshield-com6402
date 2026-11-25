@@ -75,6 +75,62 @@ list without saving. A request viewer should not see the buttons and cannot
 open or submit the creation page. Run automated checks with
 `python frontend/manage.py test config` and `python -m pytest tests -q`.
 
+## AI-assisted triage (US08c, provisional)
+
+The request detail page keeps the original request separate from the AI review
+section. A suggestion is a recommendation, not a medical assessment or an
+approved decision. The interface displays its source as either recorded AI
+output or a team-written test fixture; missing category or priority is shown
+as "Not assessed". A missing description prevents generation.
+
+The review API is not yet available on main. The interface is disabled by
+default (`HEATSHIELD_AI_REVIEW_ENABLED` is false) and leaves manual request
+and booking workflows available. Do not enable it against the current
+non-persistent US08a proposal. Enable it only after US08b's final contract,
+permissions and transactional behaviour have been confirmed and tested.
+
+The provisional client requests all suggestions with
+`GET /api/ai/suggestions?request_id=<id>`, retaining the API's newest-first
+order. It expects either an array or an object with a `results` array, and a
+full suggestion object on individual retrieval and editing. The review history
+shows each suggestion's status, reviewer, review time and rejection reason;
+its original values and staff amendments can be expanded separately.
+Reviewed suggestions are read-only. A duplicate response is resolved by
+finding the pending suggestion in the list and retrieving it by ID.
+
+The provisional object keeps original values at the top level, and stores
+edits in nullable `staff_values`, with `edited_by` and `edited_at` alongside
+it. For each editable field, a non-null staff value takes precedence; an
+absent or null staff value falls back to the original. The effective category
+and priority are shown before approval and used for booking eligibility.
+The object layout, null semantics, list envelope, duplicate conflict identifier,
+decision responses, error codes, review metadata and rejection-reason field
+name must be reconciled with Andre's final API before enabling the interface.
+
+Request viewers can read suggestions. Request editors can generate, edit,
+approve and reject them. Approval requires explicit confirmation, and an
+unassessed category or priority must be explicitly saved first. Booking with
+approval additionally requires booking-editor membership. The form offers
+currently open centres with available places or approval without a booking;
+Flask remains responsible for final validation and atomic changes.
+
+Failed or unavailable AI reads do not disable manual actions. Write failures
+with uncertain outcomes are never retried automatically: further AI actions
+in that session are blocked until the latest suggestion state can be retrieved.
+If an edit, approval or rejection receives a successful write response but
+the updated state cannot be confirmed, the interface distinguishes that from
+a rejected write and asks staff to refresh and verify the suggestion, request
+and booking status before acting again. Edit confirmation also checks that
+the returned staff values match the submitted amendments.
+Staff must check the refreshed request and booking information before acting
+again. Connection failures can leave a request in flight, so a refresh alone
+cannot guarantee that a delayed server operation will never finish.
+
+Run the provisional mocked API tests with
+`python frontend/manage.py test config.tests_ai_review`. These tests do not
+demonstrate Flask integration or a live AI service. Once US08b is available,
+reconcile its contract and run end-to-end tests with isolated fictional data.
+
 ## Security and integration limitations
 
 The pages require active Django staff and the `HeatShield Request Viewers` or

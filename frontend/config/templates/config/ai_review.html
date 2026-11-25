@@ -1,0 +1,114 @@
+{% load tz %}
+<section class="card request-card mt-4" aria-labelledby="ai-review-heading">
+  <div class="card-body p-4">
+    <h2 class="h5" id="ai-review-heading">AI-assisted triage</h2>
+    <p>Suggestions are recommendations for staff review, not confirmed decisions or medical assessments.</p>
+    {% if not ai_enabled %}
+      <p class="text-secondary mb-0">AI review is not available until the review API is ready. Continue managing this request manually.</p>
+    {% elif ai_error %}
+      <p class="text-danger mb-0" role="alert">{{ ai_error }}</p>
+    {% else %}
+      {% if ai_refreshed %}
+        <p class="alert alert-warning">The latest available review state has been retrieved. Check the suggestion, request and booking before another action.</p>
+      {% endif %}
+      {% if ai_suggestion %}
+        {% if ai_pending and ai_pending.id != ai_suggestion.id %}
+          <p><a href="?suggestion={{ ai_pending.id }}">View the pending suggestion</a></p>
+        {% endif %}
+        <dl class="row details-list">
+          <dt class="col-sm-4">Review status</dt>
+          <dd class="col-sm-8">{{ ai_suggestion.status|title }}</dd>
+          {% if ai_suggestion.status != "pending" %}
+            <dt class="col-sm-4">Reviewed by</dt>
+            <dd class="col-sm-8">{{ ai_suggestion.reviewed_by|default_if_none:"Unavailable" }}</dd>
+            <dt class="col-sm-4">Reviewed at</dt>
+            <dd class="col-sm-8">{{ ai_display.reviewed|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
+            {% if can_view_bookings and ai_suggestion.booking_id %}<dt class="col-sm-4">Booking</dt><dd class="col-sm-8">#{{ ai_suggestion.booking_id }}</dd>{% endif %}
+            {% if ai_suggestion.rejection_reason %}<dt class="col-sm-4">Rejection reason</dt><dd class="col-sm-8">{{ ai_suggestion.rejection_reason|linebreaksbr }}</dd>{% endif %}
+          {% endif %}
+        </dl>
+        <h3 class="h6">Suggestion details</h3>
+        {% include "config/ai_suggestion_values.html" with item=ai_display %}
+        {% if ai_can_edit and ai_suggestion.status == "pending" %}
+          <hr>
+          <h3 class="h6">Edit suggestion</h3>
+          <p class="small text-secondary">Save a category and priority before approval. Editing does not approve the suggestion.</p>
+          <form method="post" action="{% url 'suggestion-action' record.id %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="edit">
+            <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
+            {% for field in ai_edit_form %}
+              <div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>
+            {% endfor %}
+            <button type="submit" class="btn btn-outline-primary">Save edits</button>
+          </form>
+          <hr>
+          <h3 class="h6">Approve suggestion</h3>
+          {% if ai_centres_error %}<p class="text-warning" role="alert">{{ ai_centres_error }}</p>{% endif %}
+          <form method="post" action="{% url 'suggestion-action' record.id %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="approve">
+            <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
+            {% if ai_can_book %}
+              <div class="mb-3"><label class="form-label" for="{{ ai_approve_form.centre_id.id_for_label }}">{{ ai_approve_form.centre_id.label }}</label>{{ ai_approve_form.centre_id }}</div>
+              <p class="small text-secondary">Availability is rechecked by Flask when approving.</p>
+            {% else %}
+              <p class="small text-secondary">Approval will not create a booking.</p>
+            {% endif %}
+            <div class="form-check mb-3">{{ ai_approve_form.confirm }} <label class="form-check-label" for="{{ ai_approve_form.confirm.id_for_label }}">{{ ai_approve_form.confirm.label }}</label></div>
+            <button type="submit" class="btn btn-primary">Approve suggestion</button>
+          </form>
+          <hr>
+          <h3 class="h6">Reject suggestion</h3>
+          <form method="post" action="{% url 'suggestion-action' record.id %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="reject">
+            <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
+            <div class="mb-3"><label class="form-label" for="{{ ai_reject_form.reason.id_for_label }}">{{ ai_reject_form.reason.label }}</label>{{ ai_reject_form.reason }}</div>
+            <button type="submit" class="btn btn-outline-danger">Reject suggestion</button>
+          </form>
+        {% endif %}
+      {% else %}
+        <p>No suggestion is awaiting review.</p>
+      {% endif %}
+      {% if ai_can_edit and not ai_pending %}
+        {% if record.description %}
+          <form method="post" action="{% url 'suggestion-action' record.id %}">
+            {% csrf_token %}<input type="hidden" name="action" value="generate">
+            <button type="submit" class="btn btn-outline-primary">Generate AI suggestion</button>
+          </form>
+        {% else %}
+          <p class="text-secondary mb-0">A request description is required before generating a suggestion.</p>
+        {% endif %}
+      {% endif %}
+      <hr>
+      <h3 class="h6">Review history</h3>
+      {% for item in ai_history %}
+        <section class="border rounded p-3 mb-3" aria-label="Suggestion {{ item.data.id }} review history">
+          <p><strong>Suggestion #{{ item.data.id }}: {{ item.data.status|title }}</strong></p>
+          <dl class="row details-list">
+            <dt class="col-sm-4">Reviewed by</dt>
+            <dd class="col-sm-8">{{ item.data.reviewed_by|default_if_none:"Not reviewed" }}</dd>
+            <dt class="col-sm-4">Reviewed at</dt>
+            <dd class="col-sm-8">{{ item.reviewed|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Not reviewed" }}</dd>
+            {% if item.data.status == "rejected" %}
+              <dt class="col-sm-4">Rejection reason</dt>
+              <dd class="col-sm-8">{{ item.data.rejection_reason|default:"Unavailable"|linebreaksbr }}</dd>
+            {% endif %}
+            {% if can_view_bookings and item.data.booking_id %}
+              <dt class="col-sm-4">Booking</dt>
+              <dd class="col-sm-8">#{{ item.data.booking_id }}</dd>
+            {% endif %}
+          </dl>
+          <details>
+            <summary>View original suggestion and staff amendments</summary>
+            <div class="mt-3">{% include "config/ai_suggestion_values.html" with item=item %}</div>
+          </details>
+          <p class="mb-0 mt-3"><a href="?suggestion={{ item.data.id }}">View suggestion #{{ item.data.id }}</a></p>
+        </section>
+      {% empty %}
+        <p>No review history is available.</p>
+      {% endfor %}
+    {% endif %}
+  </div>
+</section>

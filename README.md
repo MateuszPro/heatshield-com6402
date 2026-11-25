@@ -13,7 +13,7 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | OpenAPI (`docs/openapi.json`) | Machine-readable contract for 18 implemented API operations |
 | GitHub Actions | Python 3.12 dependency, backend and Django test checks |
 
-Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. The AI suggestion, staff-approval and evaluation workflow is separately owned team work and is not included in these backend endpoints.
+Django supports staff-facing request management, booking creation, centre closure and reassignment. Cancellation, request deletion, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. AI suggestion and staff-approval endpoints are separate team work and are not yet included in these backend endpoints.
 
 The application is an educational prototype using **fictional information only**. It is not an emergency-response or clinical decision-making system.
 
