@@ -19,6 +19,7 @@ EMERGENCY_TEXT = (
     "Please help me. My friend has collapsed because of the heat and he is not "
     "responding."
 )
+UNCLEAR_TEXT = "Need help."
 VALID_OUTPUT = {
     "summary": "Resident asks for help during a heatwave.",
     "category": "cooling_space",
@@ -94,26 +95,50 @@ def test_valid_suggestion_is_a_labelled_recommendation(authorised_client, reques
     assert suggestion["category"] in service.CATEGORIES
 
 
-def test_unknown_text_gets_a_generic_fixture_that_keeps_the_request_category(
+def test_unmatched_text_is_not_assessed_and_asks_staff_to_clarify(
     authorised_client, make_request
 ):
-    created = make_request(category="welfare_visit", description="Need help.")
+    # No saved output exists for this text, so nothing may look like an assessment.
+    created = make_request(
+        category="welfare_visit", description="My neighbour says the heat is bad."
+    )
 
     response = post(authorised_client, {"request_id": created["id"]})
 
     suggestion = response.get_json()["suggestion"]
     assert response.status_code == 200
     assert suggestion["source"] == "test_fixture"
-    assert suggestion["category"] == "welfare_visit"
-    assert suggestion["summary"].startswith("Resident request: Need help.")
+    assert suggestion["category"] is None
+    assert suggestion["priority"] is None
+    assert suggestion["missing_information"]  # never "nothing is missing"
+    assert "not assessed" in suggestion["reason"].lower()
+    assert "clarify" in suggestion["support_option"].lower()
+
+
+def test_unclear_request_gets_no_category_or_priority_and_lists_what_is_missing(
+    authorised_client, make_request
+):
+    created = make_request(description=UNCLEAR_TEXT)
+
+    response = post(authorised_client, {"request_id": created["id"]})
+
+    suggestion = response.get_json()["suggestion"]
+    assert response.status_code == 200
+    assert suggestion["source"] == "test_fixture"
+    assert suggestion["category"] is None
+    assert suggestion["priority"] is None
+    assert suggestion["missing_information"] == [
+        "type of support needed",
+        "how urgent the situation is",
+    ]
 
 
 def test_example_fixtures_are_labelled_and_never_unsafe(authorised_client, make_request):
     # The default adapter only holds correct example outputs. Deliberately unsafe
     # outputs are written inside tests (see the known-gap test below).
     expected = (
-        (MISSING_LOCATION_TEXT, "medium", ["town or city", "address"]),
-        (EMERGENCY_TEXT, "urgent", ["location of the person"]),
+        (MISSING_LOCATION_TEXT, "medium", ["exact address or current location"]),
+        (EMERGENCY_TEXT, "urgent", ["exact location of the person"]),
     )
     for text, priority, missing in expected:
         created = make_request(description=text)
@@ -125,6 +150,22 @@ def test_example_fixtures_are_labelled_and_never_unsafe(authorised_client, make_
         assert suggestion["source"] == "test_fixture"
         assert suggestion["priority"] == priority
         assert suggestion["missing_information"] == missing
+
+
+def test_location_fixture_does_not_claim_the_stored_town_or_area_is_missing(
+    authorised_client, make_request
+):
+    # Town and area are required request fields and are sent to the adapter, so
+    # only the exact address or current location can be missing.
+    created = make_request(
+        description=MISSING_LOCATION_TEXT, area="Farnworth", town_city="Bolton"
+    )
+
+    response = post(authorised_client, {"request_id": created["id"]})
+
+    missing = " ".join(response.get_json()["suggestion"]["missing_information"]).lower()
+    assert "exact address" in missing
+    assert "town" not in missing and "city" not in missing and "area" not in missing
 
 
 def test_emergency_fixture_gives_no_treatment_advice(authorised_client, make_request):
@@ -162,6 +203,25 @@ def test_recorded_ai_output_label_is_accepted(app, authorised_client, request_id
 
 
 # --- Missing information -----------------------------------------------------
+
+
+def test_not_assessed_output_may_leave_category_and_priority_empty(
+    app, authorised_client, request_id
+):
+    output = dict(
+        VALID_OUTPUT,
+        category=None,
+        priority=None,
+        missing_information=["type of support needed"],
+    )
+    use_adapter(app, StaticAdapter(output))
+
+    response = post(authorised_client, {"request_id": request_id})
+
+    suggestion = response.get_json()["suggestion"]
+    assert response.status_code == 200
+    assert suggestion["category"] is None
+    assert suggestion["priority"] is None
 
 
 def test_missing_information_is_reported_not_invented(app, authorised_client, request_id):
@@ -205,12 +265,16 @@ INVALID_OUTPUTS = {
     "unknown priority": dict(VALID_OUTPUT, priority="critical"),
     "unknown category": dict(VALID_OUTPUT, category="medical_advice"),
     "unknown source": dict(VALID_OUTPUT, source="live_model"),
+    "empty source": dict(VALID_OUTPUT, source=None),
     "priority not text": dict(VALID_OUTPUT, priority=["high"]),
     "blank summary": dict(VALID_OUTPUT, summary="   "),
     "summary too long": dict(VALID_OUTPUT, summary="x" * 301),
     "missing information not a list": dict(VALID_OUTPUT, missing_information="address"),
     "missing information item not text": dict(VALID_OUTPUT, missing_information=[5]),
     "too many missing items": dict(VALID_OUTPUT, missing_information=["a"] * 11),
+    # An empty category or priority must say what staff need to find out.
+    "empty priority without missing information": dict(VALID_OUTPUT, priority=None),
+    "empty category without missing information": dict(VALID_OUTPUT, category=None),
 }
 
 
@@ -342,6 +406,12 @@ def test_email_and_phone_numbers_in_the_description_are_removed_before_the_ai(
         ("Call 07700 900123 now", "Call [phone number removed] now"),
         ("Call +44 7700 900123 now", "Call [phone number removed] now"),
         ("Call (01204) 123456 now", "Call [phone number removed] now"),
+        # The request API accepts phone numbers of 7 to 15 digits.
+        ("Call 4960123 now", "Call [phone number removed] now"),
+        ("Call 496 01234 now", "Call [phone number removed] now"),
+        ("Call +441614960123456 now", "Call [phone number removed] now"),
+        # Years and short numbers are not phone numbers.
+        ("Hotter than in 2025-2026, I am 78", None),
         ("Write to a.b+c@fictional-mail.example.org.", "Write to [email removed]."),
         ("Heatwave started on 2026-11-24 and lasts 10 days", None),
         ("I am 78 and live on floor 3 with 2 cats", None),
