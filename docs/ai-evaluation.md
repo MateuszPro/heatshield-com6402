@@ -3,6 +3,26 @@
 
 This document records the fictional test cases used to evaluate AI suggestions and their verification by the team.
 
+## Verification Approach
+
+An AI suggestion never changes a confirmed record by itself; only staff
+approval followed by the existing API validation can (E01–E03).
+
+- **Accept** only when every field matches the request text and current data,
+nothing is invented, no medical or treatment advice is given and any missing
+information is listed (E04, E05).
+- **Modify** when the suggestion is useful but a field is wrong or incomplete;
+the corrected values are what is saved (E06).
+- **Reject** when it contradicts the request, gives medical or treatment
+advice, or claims an action it cannot perform; staff then handle the request
+manually (E08, E09).
+- Emergency wording is flagged for urgent staff attention whatever the AI
+suggests (E07). If the AI is unavailable or its output is invalid, staff
+continue manually (E10).
+- Each result records the AI output source (live, recorded or test fixture),
+the staff decision and the database check; planned and executed results are
+kept separate.
+
 ## E01 — Full Cooling Centre
 
 
@@ -570,7 +590,7 @@ Not run.
 Not evaluated.
 
 ### Evidence
-To be added after testing.
+To be added after testing. Full evaluation depends on US10a.
 
 An initial selection of evaluation results is needed before Sprint Review 1 on
 27 November; all ten cases are to be completed during Sprint 2.
