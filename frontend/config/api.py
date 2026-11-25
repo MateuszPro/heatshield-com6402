@@ -108,6 +108,10 @@ def _validated_request(record):
         raise APIError(
             "invalid_api_response", "Unexpected response from the Flask API.", 502
         )
+    if record.get("description") is not None and not isinstance(record["description"], str):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
     return record
 
 
@@ -205,6 +209,23 @@ def _validated_booking(record):
             "invalid_api_response", "Unexpected response from the Flask API.", 502
         )
     return record
+
+
+def fetch_active_bookings(user, request_id=None):
+    params = {"request_id": request_id} if request_id is not None else None
+    payload = request_json(
+        user, "/api/bookings", params=params, token_issuer=issue_booking_token
+    )
+    if not isinstance(payload, list):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    bookings = [_validated_booking(record) for record in payload]
+    if request_id is not None and any(b["request_id"] != request_id for b in bookings):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return [booking for booking in bookings if booking["status"] == "active"]
 
 
 def fetch_reassignment_bookings(user):

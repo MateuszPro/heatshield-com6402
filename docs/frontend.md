@@ -17,12 +17,18 @@ The support-request frontend uses:
 
 For a detail page, Django still retrieves the list response and selects the
 requested ID. Flask now also provides protected `GET /api/requests/<id>`;
-adopting that endpoint in the interface remains a separate change. Agree any
-pagination requirement before the dataset grows.
+adopting that endpoint in the interface remains a separate change. The detail
+page displays the description and converts timestamps to Europe/London time.
+Staff with booking-viewer or booking-editor access also see active bookings
+and their centres, using `GET /api/bookings?request_id=<id>` and
+`GET /api/centres`. Missing booking access never grants access to booking data;
+loading failures are shown rather than treated as empty bookings.
 
 The request list uses a table on larger screens and stacked request cards on
 smaller screens. Both layouts show the same status and priority labels.
 Keyboard users can use the skip link to reach the main content.
+Results are paginated in Django after fetching the existing Flask response,
+with ten requests per page. Pagination is not a backend data-volume limit.
 
 For form searches and filters, Django sends the supported
 `q`, `category`, `status`, `priority` and `area` parameters to Flask and renders
@@ -39,7 +45,10 @@ Filter choices are drawn from the unfiltered request list even after another
 filter is applied, so areas and location suggestions remain available when a
 filtered search returns no results. The detail page's "Back to all requests"
 link resets the filters; browser Back returns to the previous page and may ask
-to resubmit a filtered form.
+to resubmit a filtered form. Pagination links contain an opaque identifier;
+the associated filters stay in the staff session, not the URL. Recent filtered
+views are retained separately, so another tab can apply different filters.
+An expired filtered view must be applied again.
 
 ## Creating support requests (US07f)
 
@@ -108,6 +117,11 @@ displaying partial totals. Advanced statistics and charts are out of scope.
 ## Cooling-space bookings
 
 The `/centres/` page displays current Flask centre capacity and availability.
+Area and opening hours show "Not provided" when the API returns no value.
+Active booking counts and occupancy are calculated from the bookings API, not
+from available places (which is always zero for closed centres). Centre and
+booking data are separate API reads and may briefly differ if bookings change
+between them; a failed booking read displays an unavailable message.
 Booking editors can submit a request and an open centre with available places.
 With request-viewer or request-editor access, staff can select from cooling-space
 requests that are open or in progress and do not already have an active booking.

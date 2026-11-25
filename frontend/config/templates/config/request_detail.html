@@ -1,4 +1,5 @@
 {% extends "config/base.html" %}
+{% load tz %}
 
 {% block title %}Request details · HeatShield{% endblock %}
 
@@ -47,20 +48,39 @@
               <dd class="col-sm-8">{% include "config/request_badges.html" with item=record badge_type="status" only %}</dd>
               <dt class="col-sm-4">Priority</dt>
               <dd class="col-sm-8">{% include "config/request_badges.html" with item=record badge_type="priority" only %}</dd>
+              <dt class="col-sm-4">Description</dt>
+              <dd class="col-sm-8">{{ record.description|default:"No description provided."|linebreaksbr }}</dd>
               <dt class="col-sm-4">Created</dt>
-              <dd class="col-sm-8">{{ record.created_at }}</dd>
+              <dd class="col-sm-8">{{ record.created_display|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
               <dt class="col-sm-4">Last updated</dt>
-              <dd class="col-sm-8 mb-0">{{ record.updated_at }}</dd>
+              <dd class="col-sm-8 mb-0">{{ record.updated_display|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
             </dl>
           </div>
         </section>
+        {% if can_view_bookings %}
+        <section class="card request-card mt-4" aria-labelledby="bookings-heading">
+          <div class="card-body p-4">
+            <h2 class="h5" id="bookings-heading">Active cooling-space booking</h2>
+            {% if booking_error %}
+              <p class="text-danger mb-0" role="alert">{{ booking_error }}</p>
+            {% else %}
+              {% for booking in bookings %}
+                <p class="mb-1">Booking #{{ booking.id }} · {{ booking.centre_name }}</p>
+                {% if booking.needs_reassignment %}<p class="mb-0">This booking needs reassignment.</p>{% endif %}
+              {% empty %}
+                <p class="text-secondary mb-0">No active cooling-space booking.</p>
+              {% endfor %}
+            {% endif %}
+          </div>
+        </section>
+        {% endif %}
       </div>
       <div class="col-12 col-lg-4">
         {% if can_edit %}
         <section class="card filter-card" aria-labelledby="update-heading">
           <div class="card-body p-4">
             <h2 class="h5 mb-2" id="update-heading">Update status</h2>
-            <p class="text-secondary small" id="status-help">Status values are provisional and need team confirmation.</p>
+            <p class="text-secondary small" id="status-help">Only open or in-progress requests can be booked. A request with an active booking cannot be resolved or cancelled until that booking is cancelled.</p>
             <form method="post" action="{% url 'request-detail' record.id %}">
               {% csrf_token %}
               <label class="form-label" for="status">New status</label>

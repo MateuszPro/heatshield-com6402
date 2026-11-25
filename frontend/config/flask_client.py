@@ -113,6 +113,12 @@ def get_cooling_centres(user):
         or type(centre.get("is_open")) is not bool
         or centre["capacity"] < 0
         or centre["available_places"] < 0
+        or centre["available_places"] > centre["capacity"]
+        or (not centre["is_open"] and centre["available_places"] != 0)
+        or any(
+            centre.get(field) is not None and not isinstance(centre[field], str)
+            for field in ("area", "opening_hours")
+        )
         for centre in centres
     ):
         raise FlaskAPIError("Unexpected response from the Flask API.")
