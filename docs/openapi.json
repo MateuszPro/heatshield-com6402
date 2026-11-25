@@ -3063,22 +3063,26 @@
           },
           "category": {
             "type": "string",
+            "nullable": true,
             "enum": [
               "cooling_space",
               "welfare_visit",
-              "practical_assistance"
+              "practical_assistance",
+              null
             ],
-            "description": "Category suggested by the AI. It does not change the stored request."
+            "description": "Category suggested by the AI, or null when the request was not assessed (staff then set it). It does not change the stored request."
           },
           "priority": {
             "type": "string",
+            "nullable": true,
             "enum": [
               "low",
               "medium",
               "high",
-              "urgent"
+              "urgent",
+              null
             ],
-            "description": "Operational priority for organising support, not a medical assessment. It does not change the stored request."
+            "description": "Operational priority for organising support, not a medical assessment, or null when the request was not assessed (staff then set it). It does not change the stored request."
           },
           "reason": {
             "type": "string",
@@ -3100,7 +3104,7 @@
               "minLength": 1,
               "maxLength": 100
             },
-            "description": "Information the request does not contain. Empty when nothing is missing."
+            "description": "Information staff still need to find out. Never empty when category or priority is null."
           },
           "source": {
             "type": "string",
