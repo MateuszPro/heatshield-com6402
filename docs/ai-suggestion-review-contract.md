@@ -69,14 +69,14 @@ Query: `request_id` (optional), `status` (optional: `pending`, `approved`, `reje
 
 ## GET /api/ai/suggestions/{id}
 
-- `200` with the suggestion object; `404 suggestion_not_found`.
+- `200` with the suggestion object; `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted.
 
 ## PATCH /api/ai/suggestions/{id}
 
 Body: a non-empty subset of `{"category", "priority", "support_option"}`. Values use the same rules as AI output (category and priority from the request API's lists; support option 1–200 characters). `null` clears that staff value, so the AI's value applies again **(added)**.
 
 - `200` with the full updated suggestion object; `edited_by` and `edited_at` are set.
-- `400` invalid body or unknown field; `404 suggestion_not_found`; `409 suggestion_not_pending`.
+- `400` invalid body or unknown field; `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`.
 
 ## POST /api/ai/suggestions/{id}/approve
 
@@ -89,7 +89,7 @@ Body: `{}` or `{"centre_id": 2}`.
 5. Steps 3 and 4 run in one transaction. If the booking fails, nothing changes: the request keeps its values and the suggestion stays pending.
 
 - `200` with the suggestion object (`status: "approved"`, `reviewed_by`, `reviewed_at`, and `booking_id` when a booking was made).
-- `404 suggestion_not_found`; `409 suggestion_not_pending`; `409 suggestion_not_ready`.
+- `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`; `409 suggestion_not_ready`.
 - Booking errors as from `POST /api/bookings`: `404 centre_not_found`, `409 centre_closed`, `409 centre_full`, `409 duplicate_active_booking`, `409 request_not_cooling_space`, `409 request_not_bookable` **(added: the exact list, taken from the current OpenAPI contract)**.
 - `403` when `centre_id` is sent without `bookings:write`.
 - The decision, staff user and time are saved on the suggestion (`reviewed_by`, `reviewed_at`). How the existing audit service records the change to the request, and whether it can include the suggestion ID, is still to be confirmed.
@@ -99,7 +99,7 @@ Body: `{}` or `{"centre_id": 2}`.
 Body: `{"reason": "Resident already has a booking."}`. The reason is required, trimmed, 1–500 characters.
 
 - `200` with the suggestion object (`status: "rejected"`, `rejection_reason`, `reviewed_by`, `reviewed_at`). The request is not changed.
-- `400` missing or invalid reason; `404 suggestion_not_found`; `409 suggestion_not_pending`.
+- `400` missing or invalid reason; `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`.
 - The decision, staff user and time are saved on the suggestion. Whether the audit service should also record rejections is still to be confirmed.
 
 ## Manual work without the AI
