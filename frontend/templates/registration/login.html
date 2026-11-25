@@ -1,0 +1,74 @@
+
+{% extends "base.html" %}
+
+{% block content %}
+
+<!-- Staff login page using Bootstrap. -->
+<!-- Django handles authentication and CSRF protection. -->
+
+<div class="row justify-content-center">
+    <div class="col-12 col-md-7 col-lg-5">
+
+        <div class="card shadow-sm border-0">
+            <div class="card-body p-4">
+
+                <h1 class="h3 mb-3">Staff Login</h1>
+
+                <p class="text-muted">
+                    Sign in to access HeatShield.
+                </p>
+
+                {% if form.errors %}
+                    <div class="alert alert-danger" role="alert">
+                        Invalid credentials or staff access is not allowed.
+                    </div>
+                {% endif %}
+
+                <form method="post">
+                    {% csrf_token %}
+
+                    <div class="mb-3">
+                        <label for="id_username" class="form-label">
+                            Username
+                        </label>
+                        <input
+                            type="text"
+                            name="username"
+                            id="id_username"
+                            class="form-control"
+                            autocomplete="username"
+                            required
+                            autofocus
+                        >
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="id_password" class="form-label">
+                            Password
+                        </label>
+                        <input
+                            type="password"
+                            name="password"
+                            id="id_password"
+                            class="form-control"
+                            autocomplete="current-password"
+                            required
+                        >
+                    </div>
+
+                    {% if next %}
+                        <input type="hidden" name="next" value="{{ next }}">
+                    {% endif %}
+
+                    <button type="submit" class="btn btn-primary w-100">
+                        Sign in
+                    </button>
+                </form>
+
+            </div>
+        </div>
+
+    </div>
+</div>
+
+{% endblock %}

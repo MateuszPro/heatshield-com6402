@@ -218,3 +218,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private analysis notes (not part of the shared project)
+/docs/test-suite-review.md

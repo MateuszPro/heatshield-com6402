@@ -1,0 +1,246 @@
+# Django support request interface
+
+## Local frontend and API integration
+
+The Django pages are served at `/requests/` (list, search and filters) and
+`/requests/<id>/` (request details and status update). `/` is the staff
+dashboard. Django's `config.api` service uses Python's standard-library
+`urllib` to exchange JSON with Flask at `HEATSHIELD_FLASK_API_URL` (default
+`http://127.0.0.1:5000`). The shared URL validation requires HTTPS for remote
+servers, bypasses proxies for loopback HTTP and rejects redirects.
+
+The support-request frontend uses:
+
+- `GET /api/requests` to list and filter requests.
+- `POST /api/requests` to create a request.
+- `PATCH /api/requests/<id>` to change a request's status.
+
+For a detail page, Django still retrieves the list response and selects the
+requested ID. Flask now also provides protected `GET /api/requests/<id>`;
+adopting that endpoint in the interface remains a separate change. The detail
+page displays the description and converts timestamps to Europe/London time.
+Staff with booking-viewer or booking-editor access also see active bookings
+and their centres, using `GET /api/bookings?request_id=<id>` and
+`GET /api/centres`. Missing booking access never grants access to booking data;
+loading failures are shown rather than treated as empty bookings.
+
+The request list uses a table on larger screens and stacked request cards on
+smaller screens. Both layouts show the same status and priority labels.
+Keyboard users can use the skip link to reach the main content.
+Results are paginated in Django after fetching the existing Flask response,
+with ten requests per page. Pagination is not a backend data-volume limit.
+
+For form searches and filters, Django sends the supported
+`q`, `category`, `status`, `priority` and `area` parameters to Flask and renders
+the returned results. The interface search form itself uses POST, keeping
+search input out of the browser URL. The search box suggests known town/city
+and area values; before forwarding `q`, Django checks the unfiltered records
+and forwards only a canonical known location (an exact match or a unique
+partial match), even when that location contains digits or also appears in a
+resident's name. Area filters are selected from known areas. Arbitrary search
+text that does not resolve to a known location is not forwarded to Flask.
+Flask searches location fields, not resident names or telephone numbers. Area
+filters remain supported as required by US05.
+Filter choices are drawn from the unfiltered request list even after another
+filter is applied, so areas and location suggestions remain available when a
+filtered search returns no results. The detail page's "Back to all requests"
+link resets the filters; browser Back returns to the previous page and may ask
+to resubmit a filtered form. Pagination links contain an opaque identifier;
+the associated filters stay in the staff session, not the URL. Recent filtered
+views are retained separately, so another tab can apply different filters.
+An expired filtered view must be applied again.
+
+## Creating support requests (US07f)
+
+The dashboard and request list offer **New support request** to active staff
+in the `HeatShield Request Editors` group. `/requests/new/` enforces this
+membership on both GET and POST; Django superusers also need the group because
+superuser status alone does not grant Flask request permissions. There is no
+resident registration or login.
+
+The form accepts the resident's name, phone, town/city, area, category,
+priority (medium by default), and optional description. It checks required
+fields, choices, lengths and telephone format before sending one authenticated
+`POST /api/requests`. Flask remains authoritative for validation, persistence,
+IDs, status and timestamps. On success Django redirects to the new detail page;
+refreshing that page does not repeat the POST. Form and Flask validation errors
+preserve the entered values. If a timeout, connection failure, unexpected
+response or server error makes the outcome uncertain, staff must check the
+request list before trying again; Django does not automatically retry.
+
+To test locally, use fictional data and the setup in the README. Sign in as an
+active request editor, create a request from either button and confirm the
+detail page, request list and dashboard count. The Cancel link returns to the
+list without saving. A request viewer should not see the buttons and cannot
+open or submit the creation page. Run automated checks with
+`python frontend/manage.py test config` and `python -m pytest tests -q`.
+
+## Security and integration limitations
+
+The pages require active Django staff and the `HeatShield Request Viewers` or
+`HeatShield Request Editors` group. Django issues short-lived request-scoped
+tokens with the authenticated staff ID. Flask verifies `requests:read` for
+listing and `requests:write` for updates, including manually submitted forms.
+Editors receive both permissions; viewers receive read access only.
+
+Resident information is displayed on both list and detail pages. Keep the
+applications bound to loopback for local development, use fictional data only,
+and do not treat these development settings as production-ready.
+
+Actual status changes now persist a US06b audit event with the verified staff
+identity in the same transaction as the request update. Audit failure rolls
+both back; no-op or rejected updates create no success event. Existing booking
+restrictions remain enforced by Flask. The statuses `open`, `in_progress`,
+`resolved` and `cancelled` remain subject to wider team agreement.
+
+Bootstrap 5.3.3 CSS and JavaScript are loaded from jsDelivr with Subresource
+Integrity attributes. Internet access is needed for those assets; the custom
+stylesheet provides only small branding and layout adjustments.
+
+## Support-request dashboard (US07d)
+
+The staff dashboard at `/` uses the existing `GET /api/requests` endpoint with
+a request-scoped `requests:read` token. It displays the current number of
+outstanding requests (`open` and `in_progress`) and completed requests
+(`resolved`); `cancelled` requests are excluded from both totals. The API
+excludes soft-deleted requests. Counts are fetched again on each dashboard
+request, so status changes appear on the next page load.
+
+The dashboard links to the request list filtered by `open`, `in_progress` or
+`resolved` status. Those safe, enumerated status filters are accepted in the
+list URL and applied to the fetched request list in Django; search text and
+location filters remain POST-only. Only staff with
+request-viewer or request-editor access can view dashboard totals. Empty data
+shows zero counts, while permission and API errors are reported without
+displaying partial totals. Advanced statistics and charts are out of scope.
+
+## Cooling-space bookings
+
+The `/centres/` page displays current Flask centre capacity and availability.
+Area and opening hours show "Not provided" when the API returns no value.
+Active booking counts and occupancy are calculated from the bookings API, not
+from available places (which is always zero for closed centres). Centre and
+booking data are separate API reads and may briefly differ if bookings change
+between them; a failed booking read displays an unavailable message.
+Booking editors can submit a request and an open centre with available places.
+With request-viewer or request-editor access, staff can select from cooling-space
+requests that are open or in progress and do not already have an active booking.
+Booking-only editors instead enter a request ID; they are not given access to
+request details. Booking viewers can see centres but cannot submit bookings.
+
+Django sends the two IDs to `POST /api/bookings` using a booking-scoped staff
+token and redirects back to refreshed availability after success. These
+selections are only a convenience: Flask validates permissions, eligibility,
+duplicates and availability atomically at submission time. If a connection
+fails during submission, the page warns that the outcome is unknown; check
+the booking before retrying.
+
+### Centre closure and manual reassignment (US07e)
+
+Booking editors can close an open centre from `/centres/` after explicitly
+confirming that its active bookings will be flagged for reassignment. Django
+uses `POST /api/centres/{id}/close`; Flask closes the centre and marks affected
+active bookings. The page then reloads centre availability and the affected
+booking list. Editors can select an affected booking and an available
+destination; Django submits the selection to
+`POST /api/bookings/{id}/reassign`. Flask remains responsible for validating
+the booking and destination, updating capacity, and recording the change.
+
+If a closure or reassignment request times out or returns a server error, the
+page does not report success. It redirects to refresh the current centre and
+booking information and tells staff to verify the result before retrying,
+because Flask may have completed the operation before the connection failed.
+Loading errors for eligible requests and affected bookings are reported in
+their respective sections. Automatic reassignment is not performed.
+
+For local setup, group provisioning and run commands, see the
+[README local setup](../README.md#local-development-setup).
+
+### Isolated booking and reassignment demonstration (PowerShell)
+
+This creates separate fictional-data databases and leaves existing databases
+and `.env` untouched. Open PowerShell in the repository root and first ensure
+ports 15000 and 18000 are free; if either is occupied, do not stop an
+unrelated process:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+Get-NetTCPConnection -State Listen -LocalPort 15000,18000 -ErrorAction SilentlyContinue
+```
+
+If the port check shows no listeners, run the following in the same terminal.
+It refuses to reuse an existing demonstration directory. Keep the existing
+`.env` file: Django and Flask load it automatically.
+
+```powershell
+$demo = Join-Path (Get-Location) 'instance\us07c-review'
+if (Test-Path $demo) { throw "Demo directory exists; choose a new path rather than overwrite it." }
+New-Item -ItemType Directory -Path $demo | Out-Null
+$env:DJANGO_DATABASE_PATH = Join-Path $demo 'django.sqlite3'
+$env:US07C_FLASK_DATABASE = Join-Path $demo 'flask.sqlite3'
+$env:HEATSHIELD_FLASK_API_URL = 'http://127.0.0.1:15000'
+$env:DJANGO_DEBUG = 'true'
+python frontend\manage.py migrate
+if ($LASTEXITCODE -ne 0) { throw "Django migration failed." }
+python frontend\manage.py createsuperuser --username us07c-review
+if ($LASTEXITCODE -ne 0) { throw "Staff account creation failed." }
+
+@'
+import os
+import sys
+sys.path.insert(0, "frontend")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+import django
+django.setup()
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from config.api_tokens import issue_request_token
+from backend.heatshield_api import create_app
+from backend.heatshield_api.db import get_session
+from backend.heatshield_api.seed import seed_cooling_centres
+
+staff = get_user_model().objects.get(username="us07c-review")
+for name in ("HeatShield Booking Editors", "HeatShield Request Editors"):
+    staff.groups.add(Group.objects.get_or_create(name=name)[0])
+app = create_app({"DATABASE": os.environ["US07C_FLASK_DATABASE"]})
+with app.app_context():
+    seed_cooling_centres(get_session())
+response = app.test_client().post(
+    "/api/requests",
+    headers={"Authorization": "Bearer " + issue_request_token(staff)},
+    json={"resident_name": "Fictional Resident", "phone_number": "07700 900123",
+          "town_city": "Bolton", "area": "Town Centre",
+          "category": "cooling_space", "priority": "high"},
+)
+if response.status_code != 201:
+    raise RuntimeError(f"Creating the fictional request failed: HTTP {response.status_code}")
+print("Fictional request and centres are ready.")
+'@ | python -
+if ($LASTEXITCODE -ne 0) { throw "Demo data setup failed." }
+python -c "import os; from backend.heatshield_api import create_app; create_app({'DATABASE': os.environ['US07C_FLASK_DATABASE']}).run(host='127.0.0.1', port=15000)"
+```
+
+Leave Flask running and start Django in a **second** PowerShell terminal opened
+in the repository root:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+$env:DJANGO_DATABASE_PATH = Join-Path (Get-Location) 'instance\us07c-review\django.sqlite3'
+$env:HEATSHIELD_FLASK_API_URL = 'http://127.0.0.1:15000'
+$env:DJANGO_DEBUG = 'true'
+python frontend\manage.py runserver 127.0.0.1:18000
+```
+
+Open `http://127.0.0.1:18000/centres/`, sign in as `us07c-review`
+using the password chosen above, and note the available places at Cooling
+Centre A. Select the fictional request and centre, then confirm the booking.
+The confirmation appears and available places decrease by one. The request
+will no longer appear in the selector. To exercise US07e, check the confirmation
+box on Cooling Centre A's card and close it. Verify the closed status and the
+affected booking in the reassignment section. Select that booking and an
+available destination such as Cooling Centre B, then submit the reassignment.
+The confirmation appears and the destination's remaining places decrease by
+one. If the interface reports an uncertain outcome, verify the displayed
+centre and booking state before retrying. To repeat the workflow, add another
+fictional cooling-space request through the API. Stop each server with Ctrl+C
+when finished; the separate demo databases remain in the named directory.

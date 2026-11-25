@@ -1,0 +1,74 @@
+
+# Activate the Python virtual environment.
+# Uses the project's installed libraries and dependencies.
+source .venv/Scripts/activate
+
+
+# Start the Flask REST API with Swagger UI enabled.
+# Runs the backend server and makes the API documentation available.
+HEATSHIELD_API_DOCS=1 python -m flask --app backend.heatshield_api:create_app --debug run --no-reload --host 127.0.0.1 --port 5000
+
+
+# Open Swagger UI in the browser.
+# Shows API endpoints, request parameters, permissions and responses.
+# The documentation is read-only and cannot execute API requests.
+python -m webbrowser http://127.0.0.1:5000/api/docs/
+
+
+# Start the Django frontend (use a separate terminal).
+# Runs the staff interface, which communicates with the Flask API.
+python frontend/manage.py runserver 127.0.0.1:8000
+
+
+# TEST 1 - SQLAlchemy Models and Relationships
+# Checks that related database records can be saved and retrieved.
+# Verifies that relationships work across separate database sessions.
+python -m pytest tests/test_sqlalchemy_models.py::test_relationships_round_trip_through_independent_sessions -v
+
+
+# TEST 2 - Concurrent Booking Protection
+# Simulates two booking attempts competing for the last available place.
+# Verifies that only one succeeds, preventing overbooking.
+python -m pytest tests/test_booking_integrity.py::test_competing_bookings_cannot_overbook -v
+
+
+# TEST 3 - Centre Closure and Booking Reassignment
+# Tests the complete API workflow for closing a cooling centre.
+# Checks that affected bookings can be manually reassigned
+# without losing booking information or exceeding capacity.
+python -m pytest tests/test_centre_operations.py::test_complete_closure_and_reassignment_api_journey -v
+
+
+# TEST 4 - Audit Logging and Transaction Rollback
+# Simulates a database failure while recording an audit event.
+# Verifies that the booking is also rolled back.
+# Prevents changes being saved without the required audit history.
+python -m pytest tests/test_booking_audit.py::test_failed_audit_insert_rolls_back_new_booking -v
+
+
+# TEST 5 - JWT Authentication Security
+# Tests a JWT token with an invalid cryptographic signature.
+# Verifies that Flask rejects the token and denies protected access.
+# Prevents unauthorised users from accessing booking operations.
+python -m pytest tests/test_booking_access.py::test_invalid_token_signature_is_rejected -v
+
+
+# COMPLETE BACKEND TEST SUITE
+# Runs all pytest tests covering Flask APIs, SQLAlchemy,
+# booking rules, concurrency, authentication, audit records,
+# duplicate detection, reporting and database integrity.
+python -m pytest tests -q
+
+
+# COMPLETE DJANGO TEST SUITE
+# Runs frontend tests covering Django functionality
+# and its integration with the Flask backend.
+python frontend/manage.py test frontend -v 1
+
+# TEST 6 - Alembic Migration and Data Preservation
+# Simulates adding a database column and checks that existing fictional
+# records remain unchanged. Uses a temporary test database.
+python -m pytest tests/test_alembic_migrations.py::test_future_nullable_column_upgrade_preserves_existing_data -v
+
+# List Alembic migration revisions without changing any database.
+python -m alembic history

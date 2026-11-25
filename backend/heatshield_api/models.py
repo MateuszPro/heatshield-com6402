@@ -1,0 +1,208 @@
+
+"""Defines the SQLAlchemy models used by the Flask API.
+
+The five models represent support requests, cooling centres,
+bookings, audit records and duplicate reviews.
+Relationships connect related records through foreign keys.
+Database constraints help prevent invalid or inconsistent data.
+Django staff accounts are stored in a separate database.
+"""
+
+
+
+
+from __future__ import annotations
+
+import re
+
+from sqlalchemy import Boolean, CheckConstraint, DDL, ForeignKey, Index, Integer, Text, UniqueConstraint, event, text
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
+
+from .sqlite_integrity import AUDIT_HISTORY_TRIGGERS, DUPLICATE_REVIEW_HISTORY_TRIGGERS
+
+
+class SQLiteBoolean(Boolean):
+    """Combine Python boolean conversion with SQLite INTEGER storage."""
+
+
+@compiles(SQLiteBoolean, 'sqlite')
+def compile_sqlite_boolean(_type, _compiler, **_kwargs):
+    return 'INTEGER'
+
+
+def optional_text(value, field, max_length):
+    """Normalise optional prose without accepting non-text or embedded NULs."""
+    if value is None:
+        return None
+    if type(value) is not str:
+        raise ValueError(f'{field} must be text or null.')
+    value = value.strip()
+    if len(value) > max_length:
+        raise ValueError(f'{field} must be {max_length} characters or fewer.')
+    if '\x00' in value:
+        raise ValueError(f'{field} must not contain null characters.')
+    try:
+        value.encode('utf-8')
+    except UnicodeEncodeError:
+        raise ValueError(f'{field} must contain valid Unicode text.') from None
+    return value or None
+
+
+class Base(DeclarativeBase):
+    """Shared metadata for the five existing business entities."""
+
+    def as_dict(self):
+        """Serialize mapped scalar columns only; never traverse relationships."""
+        return {column.key: getattr(self, column.key) for column in self.__table__.columns}
+
+
+# SQLAlchemy needs non-null primary-key metadata for generated ORM identities.
+# SQLite generates an ID when an insert supplies a NULL INTEGER PRIMARY KEY.
+class SupportRequest(Base):
+    __tablename__ = 'support_requests'
+    __table_args__ = (
+        CheckConstraint("category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"),
+        CheckConstraint("description IS NULL OR (typeof(description) = 'text' AND length(description) <= 2000 AND instr(description, char(0)) = 0)"),
+        {'sqlite_autoincrement': True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resident_name: Mapped[str] = mapped_column(Text)
+    phone_number: Mapped[str] = mapped_column(Text)
+    town_city: Mapped[str] = mapped_column(Text)
+    area: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default='open', server_default='open')
+    priority: Mapped[str] = mapped_column(Text, default='medium', server_default='medium')
+    created_at: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deleted_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    bookings: Mapped[list[Booking]] = relationship(back_populates='request', passive_deletes='all')
+    reviews_as_low: Mapped[list[DuplicateReview]] = relationship(
+        foreign_keys='DuplicateReview.request_id_low', back_populates='request_low', passive_deletes='all',
+    )
+    reviews_as_high: Mapped[list[DuplicateReview]] = relationship(
+        foreign_keys='DuplicateReview.request_id_high', back_populates='request_high', passive_deletes='all',
+    )
+
+    @validates('description')
+    def validate_description(self, key, value):
+        return optional_text(value, key, 2000)
+
+    def as_dict(self):
+        """Keep the internal deletion marker out of ordinary request responses."""
+        values = super().as_dict()
+        values.pop('deleted_at')
+        return values
+
+
+class CoolingCentre(Base):
+    __tablename__ = 'cooling_centres'
+    __table_args__ = (
+        CheckConstraint('length(trim(name)) > 0'),
+        CheckConstraint('capacity >= 0'),
+        CheckConstraint('is_open IN (0, 1)'),
+        CheckConstraint("area IS NULL OR (typeof(area) = 'text' AND length(area) <= 100 AND instr(area, char(0)) = 0)"),
+        CheckConstraint("opening_hours IS NULL OR (typeof(opening_hours) = 'text' AND length(opening_hours) = 11 AND opening_hours GLOB '[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9]' AND substr(opening_hours, 1, 2) <= '23' AND substr(opening_hours, 7, 2) <= '23')"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    capacity: Mapped[int] = mapped_column(Integer)
+    is_open: Mapped[bool] = mapped_column(SQLiteBoolean, default=True, server_default=text('1'))
+    area: Mapped[str | None] = mapped_column(Text, nullable=True)
+    opening_hours: Mapped[str | None] = mapped_column(Text, nullable=True)
+    bookings: Mapped[list[Booking]] = relationship(back_populates='centre', passive_deletes='all')
+
+    @validates('area')
+    def validate_area(self, key, value):
+        return optional_text(value, key, 100)
+
+    @validates('opening_hours')
+    def validate_opening_hours(self, key, value):
+        value = optional_text(value, key, 11)
+        if value is not None and re.fullmatch(
+            r'(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]', value,
+        ) is None:
+            raise ValueError('opening_hours must use HH:MM-HH:MM with valid 24-hour times.')
+        return value
+
+
+class Booking(Base):
+    __tablename__ = 'bookings'
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'cancelled')"),
+        CheckConstraint('needs_reassignment IN (0, 1)'),
+        Index('idx_bookings_one_active_per_request', 'request_id', unique=True,
+              sqlite_where=text("status = 'active'")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey('support_requests.id'))
+    centre_id: Mapped[int] = mapped_column(ForeignKey('cooling_centres.id'))
+    status: Mapped[str] = mapped_column(Text, default='active', server_default='active')
+    needs_reassignment: Mapped[bool] = mapped_column(SQLiteBoolean, default=False, server_default=text('0'))
+    created_at: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(Text)
+    request: Mapped[SupportRequest] = relationship(back_populates='bookings')
+    centre: Mapped[CoolingCentre] = relationship(back_populates='bookings')
+
+
+class AuditLog(Base):
+    __tablename__ = 'audit_logs'
+    __table_args__ = (
+        CheckConstraint('length(trim(action)) > 0'),
+        CheckConstraint('length(trim(entity_type)) > 0'),
+        CheckConstraint('entity_id > 0'),
+        CheckConstraint('length(trim(staff_user_id)) > 0'),
+        CheckConstraint('length(trim(created_at)) > 0'),
+        Index('idx_audit_logs_entity', 'entity_type', 'entity_id', 'id'),
+        Index('idx_audit_logs_staff', 'staff_user_id', 'id'),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    action: Mapped[str] = mapped_column(Text)
+    entity_type: Mapped[str] = mapped_column(Text)
+    entity_id: Mapped[int] = mapped_column(Integer)
+    staff_user_id: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text)
+    before_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    after_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class DuplicateReview(Base):
+    __tablename__ = 'duplicate_reviews'
+    __table_args__ = (
+        CheckConstraint('length(version_low) > 0'),
+        CheckConstraint('length(version_high) > 0'),
+        CheckConstraint("decision IN ('accepted', 'rejected')"),
+        CheckConstraint('length(trim(staff_user_id)) > 0'),
+        CheckConstraint('length(trim(created_at)) > 0'),
+        CheckConstraint('request_id_low > 0 AND request_id_low < request_id_high'),
+        UniqueConstraint('request_id_low', 'request_id_high', 'version_low', 'version_high'),
+        Index('idx_duplicate_reviews_high', 'request_id_high', 'id'),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id_low: Mapped[int] = mapped_column(ForeignKey('support_requests.id'))
+    request_id_high: Mapped[int] = mapped_column(ForeignKey('support_requests.id'))
+    version_low: Mapped[str] = mapped_column(Text)
+    version_high: Mapped[str] = mapped_column(Text)
+    decision: Mapped[str] = mapped_column(Text)
+    staff_user_id: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(Text)
+    request_low: Mapped[SupportRequest] = relationship(foreign_keys=[request_id_low], back_populates='reviews_as_low')
+    request_high: Mapped[SupportRequest] = relationship(foreign_keys=[request_id_high], back_populates='reviews_as_high')
+
+
+# SQLite triggers are the small schema feature ordinary ORM constraints cannot
+# express. Their SQL has one definition in sqlite_integrity.py.
+for history_table, statements in (
+    (AuditLog.__table__, AUDIT_HISTORY_TRIGGERS),
+    (DuplicateReview.__table__, DUPLICATE_REVIEW_HISTORY_TRIGGERS),
+):
+    for statement in statements:
+        event.listen(history_table, 'after_create', DDL(statement).execute_if(dialect='sqlite'))

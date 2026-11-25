@@ -1,0 +1,260 @@
+# These tests keep the OpenAPI contract aligned with the existing Flask API.
+# Examples and real responses use fictional data in the shared temporary database.
+# Business-rule tests remain in their existing suites; these checks detect schema drift.
+
+import inspect
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import jwt
+import pytest
+from openapi_schema_validator import OAS30Validator, oas30_format_checker
+from openapi_spec_validator import OpenAPIV30SpecValidator
+
+from backend.heatshield_api.db import get_session
+from backend.heatshield_api.seed import seed_cooling_centres
+
+
+METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+
+
+@pytest.fixture(scope="module")
+def specification():
+    path = Path(__file__).resolve().parents[1] / "docs" / "openapi.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def resolve(specification, value):
+    """Resolve a document-local JSON pointer without a network request."""
+    while isinstance(value, dict) and "$ref" in value:
+        reference = value["$ref"]
+        assert reference.startswith("#/"), reference
+        value = specification
+        for part in reference[2:].split("/"):
+            value = value[part.replace("~1", "/").replace("~0", "~")]
+    return value
+
+
+def expanded_schema(specification, value):
+    """Expand this contract's non-recursive local schemas for instance validation."""
+    value = resolve(specification, value)
+    if isinstance(value, dict):
+        return {key: expanded_schema(specification, child) for key, child in value.items()}
+    if isinstance(value, list):
+        return [expanded_schema(specification, child) for child in value]
+    return value
+
+
+def validate_value(specification, schema, value):
+    OAS30Validator(
+        expanded_schema(specification, schema), format_checker=oas30_format_checker
+    ).validate(value)
+
+
+def dictionaries(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from dictionaries(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from dictionaries(child)
+
+
+def assert_response(specification, path, method, response, status):
+    """Validate an observed body, media type and documented response headers."""
+    assert response.status_code == status, response.get_data(as_text=True)
+    documented = resolve(specification, specification["paths"][path][method]["responses"][str(status)])
+    if status == 204:
+        assert "content" not in documented
+        assert response.get_data() == b""
+        return None
+    media = documented["content"][response.mimetype]
+    body = response.get_json() if response.is_json else response.get_data(as_text=True)
+    validate_value(specification, media["schema"], body)
+    for name, header in documented.get("headers", {}).items():
+        header = resolve(specification, header)
+        # For example, the report's download header applies to CSV, not JSON.
+        if name in response.headers:
+            validate_value(specification, header["schema"], response.headers[name])
+        else:
+            assert not header.get("required", False)
+    return body
+
+
+def test_openapi_is_valid_and_all_references_are_local(specification):
+    assert specification["openapi"] == "3.0.3"
+    for value in dictionaries(specification):
+        if "$ref" in value:
+            resolve(specification, value)
+    OpenAPIV30SpecValidator(specification).validate()
+
+
+def test_documented_operations_match_routes_permissions_and_path_parameters(app, specification):
+    documented = {
+        (path, method)
+        for path, item in specification["paths"].items()
+        for method in item if method in METHODS
+    }
+    actual = set()
+    bearer = specification["security"]
+    assert len(bearer) == 1
+    scheme_name, scopes = next(iter(bearer[0].items()))
+    scheme = specification["components"]["securitySchemes"][scheme_name]
+    assert (scheme["type"], scheme["scheme"], scheme["bearerFormat"]) == ("http", "bearer", "JWT")
+    assert scopes == []  # Existing custom JWT permissions are not OAuth scopes.
+
+    for rule in app.url_map.iter_rules():
+        if rule.endpoint == "static" or rule.endpoint.startswith("documentation."):
+            continue
+        path = re.sub(r"<(?:(?:[^:<>]+):)?([^<>]+)>", r"{\1}", rule.rule)
+        permissions = []
+        view = app.view_functions[rule.endpoint]
+        while hasattr(view, "__wrapped__"):
+            closure = inspect.getclosurevars(view).nonlocals
+            if "permission" in closure:
+                permissions.append(closure["permission"])
+            view = view.__wrapped__
+        for method in rule.methods - {"HEAD", "OPTIONS"}:
+            method = method.lower()
+            actual.add((path, method))
+            operation = specification["paths"][path][method]
+            assert sorted(operation["x-required-permissions"]) == sorted(permissions)
+            assert operation.get("security", bearer) == (bearer if permissions else [])
+            parameters = specification["paths"][path].get("parameters", []) + operation.get("parameters", [])
+            path_parameters = [resolve(specification, parameter) for parameter in parameters]
+            path_parameters = [parameter for parameter in path_parameters if parameter["in"] == "path"]
+            assert {parameter["name"] for parameter in path_parameters} == rule.arguments
+            assert all(parameter["required"] for parameter in path_parameters)
+            if permissions:
+                assert {"401", "403", "503"} <= operation["responses"].keys()
+    assert actual == documented
+
+
+def test_documented_examples_match_their_schemas(specification):
+    checked = 0
+    for value in dictionaries(specification):
+        if "schema" in value:
+            examples = [value["example"]] if "example" in value else []
+            for example in value.get("examples", {}).values():
+                examples.append(resolve(specification, example)["value"])
+            for example in examples:
+                validate_value(specification, value["schema"], example)
+                checked += 1
+    for schema in specification["components"]["schemas"].values():
+        for value in dictionaries(schema):
+            if "example" in value:
+                validate_value(specification, value, value["example"])
+                checked += 1
+    assert checked > 0
+
+
+def test_real_success_responses_match_every_documented_operation(
+    app, authorised_client, valid_payload, specification
+):
+    """Exercise each representation once, including review replay and CSV output."""
+    with app.app_context():
+        seed_cooling_centres(get_session())
+    covered = set()
+
+    def call(path, method="get", *, identifiers=None, status=200, **options):
+        actual_path = path.format(**(identifiers or {}))
+        response = authorised_client.open(actual_path, method=method.upper(), **options)
+        body = assert_response(specification, path, method, response, status)
+        covered.add((path, method))
+        return body
+
+    call("/api/health")
+    source = call("/api/requests", "post", json={
+        **valid_payload, "description": "Fictional resident needs a quiet seat."
+    }, status=201)
+    assert source["description"] == "Fictional resident needs a quiet seat."
+    candidate = call("/api/requests", "post", json={**valid_payload, "area": "Fictional Ward"}, status=201)
+    identifiers = {"request_id": source["id"]}
+    call("/api/requests")
+    call("/api/requests/{request_id}", identifiers=identifiers)
+    source = call("/api/requests/{request_id}", "patch", identifiers=identifiers, json={"priority": "high"})
+    call("/api/requests/{request_id}/duplicate-candidates", identifiers=identifiers)
+    decision = {
+        "candidate_request_id": candidate["id"], "decision": "accepted",
+        "expected_request_updated_at": source["updated_at"],
+        "expected_candidate_updated_at": candidate["updated_at"],
+    }
+    review_path = "/api/requests/{request_id}/duplicate-reviews"
+    call(review_path, "post", identifiers=identifiers, json=decision, status=201)
+    call(review_path, "post", identifiers=identifiers, json=decision)
+    call(review_path, identifiers=identifiers)
+
+    centres = call("/api/centres")
+    assert all({"area", "opening_hours"} <= centre.keys() for centre in centres)
+    first, second = [centre for centre in centres if centre["is_open"]]
+    detail = call("/api/centres/{centre_id}", identifiers={"centre_id": first["id"]})
+    assert detail == first
+    booking = call(
+        "/api/bookings", "post", status=201,
+        json={"request_id": source["id"], "centre_id": first["id"]},
+    )
+    call("/api/bookings")
+    call("/api/bookings/{booking_id}", identifiers={"booking_id": booking["id"]})
+    call("/api/centres/{centre_id}/close", "post", identifiers={"centre_id": first["id"]})
+    call("/api/reports/summary")
+    call("/api/reports/summary", query_string={"format": "csv"})
+    call(
+        "/api/bookings/{booking_id}/reassign", "post",
+        identifiers={"booking_id": booking["id"]}, json={"new_centre_id": second["id"]},
+    )
+    call(
+        "/api/bookings/{booking_id}", "patch",
+        identifiers={"booking_id": booking["id"]}, json={"status": "cancelled"},
+    )
+    call("/api/requests/{request_id}", "delete", identifiers=identifiers, status=204)
+    expected = {
+        (path, method) for path, item in specification["paths"].items()
+        for method in item if method in METHODS
+    }
+    assert covered == expected
+
+
+def test_observed_error_bodies_match_documented_statuses(
+    app, authorised_client, auth_headers, valid_payload, specification
+):
+    """Check the shared error representation without repeating business-rule matrices."""
+    path = "/api/requests"
+    assert_response(specification, path, "get", app.test_client().get(path), 401)
+    now = datetime.now(timezone.utc)
+    token = jwt.encode({
+        "sub": "documentation-viewer", "permissions": [],
+        "iss": app.config["API_JWT_ISSUER"], "aud": app.config["API_JWT_AUDIENCE"],
+        "iat": now, "exp": now + timedelta(minutes=5),
+    }, app.config["API_JWT_SECRET"], algorithm="HS256")
+    denied = app.test_client().get(path, headers={"Authorization": f"Bearer {token}"})
+    assert_response(specification, path, "get", denied, 403)
+    assert_response(specification, path, "post", authorised_client.post(path, json={}), 400)
+
+    detail = "/api/requests/{request_id}"
+    assert_response(specification, detail, "get", authorised_client.get("/api/requests/999"), 404)
+    assert_response(specification, detail, "get", authorised_client.get("/api/requests/not-an-id"), 400)
+    assert_response(specification, detail, "delete", authorised_client.delete("/api/requests/not-an-id"), 400)
+    assert_response(specification, detail, "delete", authorised_client.delete("/api/requests/999"), 404)
+    centre_detail = "/api/centres/{centre_id}"
+    assert_response(specification, centre_detail, "get", authorised_client.get("/api/centres/not-an-id"), 400)
+    assert_response(specification, centre_detail, "get", authorised_client.get("/api/centres/999"), 404)
+    invalid_update = authorised_client.patch("/api/requests/not-an-id", json={"priority": "high"})
+    assert_response(specification, detail, "patch", invalid_update, 404)
+    unmatched_booking = app.test_client().get("/api/bookings/not-an-id")
+    assert_response(specification, "/api/bookings/{booking_id}", "get", unmatched_booking, 404)
+
+    source = authorised_client.post(path, json=valid_payload).get_json()
+    candidate = authorised_client.post(path, json=valid_payload).get_json()
+    review_path = "/api/requests/{request_id}/duplicate-reviews"
+    stale = authorised_client.post(review_path.format(request_id=source["id"]), json={
+        "candidate_request_id": candidate["id"], "decision": "rejected",
+        "expected_request_updated_at": "opaque-old-version",
+        "expected_candidate_updated_at": candidate["updated_at"],
+    })
+    assert_response(specification, review_path, "post", stale, 409)
+    app.config["API_JWT_SECRET"] = None
+    unavailable = app.test_client().get(path, headers=auth_headers)
+    assert_response(specification, path, "get", unavailable, 503)

@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+
+{% block title %}Cooling centres · HeatShield{% endblock %}
+
+{% block content %}
+<div class="workspace-heading d-flex flex-column flex-sm-row justify-content-between gap-3 mb-4">
+    <div>
+        <h1 class="h2 mb-1">Cooling centres</h1>
+        <p class="text-secondary mb-0">Review availability and allocate cooling spaces.</p>
+    </div>
+    {% if can_view_requests %}
+        <a class="btn btn-outline-primary align-self-start" href="{% url 'request-list' %}">Support requests</a>
+    {% endif %}
+</div>
+
+{% if booking_error %}
+    <div class="alert alert-danger" role="alert">{{ booking_error }}</div>
+{% endif %}
+{% if management_error %}
+    <div class="alert alert-danger" role="alert">{{ management_error }}</div>
+{% endif %}
+{% if error %}
+    <div class="alert alert-warning" role="alert">{{ error }}</div>
+{% else %}
+    <div class="row g-4">
+        <section class="col-12 col-lg-7" aria-labelledby="centres-heading">
+            <h2 class="h4 mb-3" id="centres-heading">Centre availability</h2>
+            <div class="row g-3">
+                {% for centre in centres %}
+                    <div class="col-12 col-sm-6">
+                        <article class="card request-card h-100">
+                            <div class="card-body">
+                                <h3 class="h5">{{ centre.name }}</h3>
+                                <span class="request-badge {% if not centre.is_open %}status-cancelled{% elif not centre.available_places %}status-in_progress{% else %}status-open{% endif %}">
+                                    {% if not centre.is_open %}Closed{% elif not centre.available_places %}Fully booked{% else %}Open{% endif %}
+                                </span>
+                                <p class="mt-3 mb-1">Area: {{ centre.area|default:"Not provided" }}</p>
+                                <p class="mb-1">Opening hours: {{ centre.opening_hours|default:"Not provided" }}</p>
+                                <p class="mb-1">Capacity: {{ centre.capacity }}</p>
+                                <p class="mb-1">Available places: {{ centre.available_places }}</p>
+                                {% if occupancy_error %}
+                                    <p class="text-secondary mb-0">{{ occupancy_error }}</p>
+                                {% else %}
+                                    <p class="mb-1">Active bookings: {{ centre.active_count }}</p>
+                                    <div class="progress" role="progressbar" aria-label="Occupancy at {{ centre.name }}" aria-valuenow="{{ centre.occupancy_percent }}" aria-valuemin="0" aria-valuemax="100">
+                                        <div class="progress-bar" style="width: {{ centre.occupancy_percent }}%"></div>
+                                    </div>
+                                    <span class="small text-secondary">{{ centre.occupancy_percent }}% occupied</span>
+                                {% endif %}
+                                {% if can_manage_bookings and centre.is_open %}
+                                    <form method="post" action="{% url 'centres' %}" class="mt-3">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="close_centre">
+                                        <input type="hidden" name="centre_id" value="{{ centre.id }}">
+                                        <div class="form-check text-start mb-3">
+                                            <input class="form-check-input" type="checkbox"
+                                                name="confirm_closure" value="on"
+                                                id="confirm-close-{{ centre.id }}" required>
+                                            <label class="form-check-label" for="confirm-close-{{ centre.id }}">
+                                                I understand closing {{ centre.name }} flags active bookings for reassignment.
+                                            </label>
+                                        </div>
+                                        <button class="btn btn-outline-danger w-100" type="submit"
+                                            aria-label="Close {{ centre.name }}">
+                                            Close centre
+                                        </button>
+                                    </form>
+                                {% endif %}
+                            </div>
+                        </article>
+                    </div>
+                {% empty %}
+                    <div class="col-12"><p>No cooling centres have been added yet.</p></div>
+                {% endfor %}
+            </div>
+        </section>
+        {% if form or eligible_requests_error %}
+        <section class="col-12 col-lg-5" aria-labelledby="booking-heading">
+            <div class="card filter-card">
+                <div class="card-body">
+                    <h2 class="h4" id="booking-heading">Book a cooling space</h2>
+                    <p class="text-secondary">Flask checks availability and request eligibility when you submit.</p>
+                    {% if eligible_requests_error %}
+                        <div class="alert alert-warning" role="alert">{{ eligible_requests_error }}</div>
+                    {% elif can_view_requests and not eligible_requests %}
+                        <p>No eligible unbooked cooling-space requests are available.</p>
+                    {% endif %}
+                    {% if not available_centres %}
+                        <p>No open cooling centres currently have places available.</p>
+                    {% endif %}
+                    {% if form %}
+                    <form method="post" action="{% url 'centres' %}">
+                        {% csrf_token %}
+                        {% for field in form %}
+                            <div class="mb-3">
+                                <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                {{ field }}
+                                {% if field.name == "request_id" and not can_view_requests %}
+                                    <div class="form-text">Enter a support request ID. Request details require request-viewer access.</div>
+                                {% endif %}
+                                {% if field.errors %}
+                                    <div class="text-danger" id="{{ field.id_for_label }}_error" role="alert">
+                                        {% for error in field.errors %}{{ error }}{% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        {% endfor %}
+                        <button class="btn btn-primary w-100" type="submit"
+                            {% if not available_centres or can_view_requests and not eligible_requests %}disabled{% endif %}>
+                            Confirm booking
+                        </button>
+                        <input type="hidden" name="action" value="create_booking">
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+        </section>
+        {% endif %}
+    </div>
+
+    <div class="row g-4 mt-1">
+        <section class="col-12" aria-labelledby="reassignment-heading">
+            <div class="card filter-card">
+                <div class="card-body">
+                    <h2 class="h4" id="reassignment-heading">Bookings needing reassignment</h2>
+                    <p class="text-secondary">
+                        Active bookings at closed centres remain unchanged until an authorised staff member moves them.
+                    </p>
+                    {% if affected_bookings_error %}
+                        <div class="alert alert-warning" role="alert">{{ affected_bookings_error }}</div>
+                    {% endif %}
+                    {% if affected_bookings %}
+                        <div class="row g-3">
+                            {% for booking in affected_bookings %}
+                                <div class="col-12 col-md-6">
+                                    <article class="card request-card h-100">
+                                        <div class="card-body">
+                                            <h3 class="h5 mb-2">Booking #{{ booking.id }}</h3>
+                                            <p class="mb-1">Request #{{ booking.request_id }}</p>
+                                            <p class="mb-0">Current centre: {{ booking.centre_name }}</p>
+                                        </div>
+                                    </article>
+                                </div>
+                            {% endfor %}
+                        </div>
+                        {% if can_manage_bookings %}
+                            {% if available_centres or reassignment_form.errors %}
+                                <form method="post" action="{% url 'centres' %}" class="mt-4">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="reassign_booking">
+                                    {% for field in reassignment_form %}
+                                        <div class="mb-3">
+                                            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                            {{ field }}
+                                            {% if field.errors %}
+                                                <div class="text-danger" id="{{ field.id_for_label }}_error" role="alert">
+                                                    {% for error in field.errors %}{{ error }}{% endfor %}
+                                                </div>
+                                            {% endif %}
+                                        </div>
+                                    {% endfor %}
+                                    <button class="btn btn-primary w-100" type="submit">Reassign booking</button>
+                                </form>
+                            {% else %}
+                                <p class="mt-3 mb-0">No open cooling centres currently have places available.</p>
+                            {% endif %}
+                        {% endif %}
+                    {% elif affected_bookings_error %}
+                        <p class="mb-0">Reassignment information is unavailable until the Flask API responds.</p>
+                    {% else %}
+                        <p class="mb-0">No active bookings currently need reassignment.</p>
+                    {% endif %}
+                </div>
+            </div>
+        </section>
+    </div>
+{% endif %}
+{% endblock %}

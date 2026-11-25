@@ -1,0 +1,158 @@
+# HeatShield — Flask API and integration
+
+This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openapi.json) is the canonical machine-readable request/response contract, including fictional examples, error responses and the exact schema for each operation. The [architecture guide](architecture.md) describes the application boundaries.
+
+## Endpoints
+
+| Method | Path | Purpose | Permission |
+| --- | --- | --- | --- |
+| GET | `/api/health` | Health check | Public |
+| GET | `/api/requests` | List and filter support requests | `requests:read` |
+| POST | `/api/requests` | Create a support request | `requests:write` |
+| GET | `/api/requests/{id}` | Read one request | `requests:read` |
+| PATCH | `/api/requests/{id}` | Update a request | `requests:write` |
+| DELETE | `/api/requests/{id}` | Soft-delete a request | `requests:write` |
+| GET | `/api/requests/{id}/duplicate-candidates` | List possible duplicates | `requests:read` |
+| GET | `/api/requests/{id}/duplicate-reviews` | Read duplicate-review history | `requests:read` |
+| POST | `/api/requests/{id}/duplicate-reviews` | Record a staff duplicate decision | `requests:write` |
+| GET | `/api/centres` | List centres and availability | `bookings:read` |
+| GET | `/api/centres/{id}` | Read centre availability | `bookings:read` |
+| POST | `/api/centres/{id}/close` | Close centre and flag active bookings | `bookings:write` |
+| GET | `/api/bookings` | List bookings | `bookings:read` |
+| POST | `/api/bookings` | Create a booking | `bookings:write` |
+| GET | `/api/bookings/{id}` | Read a booking | `bookings:read` |
+| PATCH | `/api/bookings/{id}` | Cancel a booking | `bookings:write` |
+| POST | `/api/bookings/{id}/reassign` | Move a flagged booking | `bookings:write` |
+| GET | `/api/reports/summary` | JSON or CSV operational counts | Both `requests:read` and `bookings:read` |
+
+Django calls the Flask API server-side over HTTP/JSON. The configured `HEATSHIELD_FLASK_API_URL` is the server root (for example `http://127.0.0.1:5000`), without the `/api` suffix. The client requires HTTPS except on exact loopback destinations, validates URLs, rejects redirects and applies a five-second timeout.
+
+## Authentication and authorisation
+
+Django issues staff JWTs signed with the shared `HEATSHIELD_API_JWT_SECRET`. Flask verifies HS256 signature, issuer `heatshield-django`, audience `heatshield-flask`, expiry, subject and permissions. Tokens last five minutes. Account activation, staff status and explicit Django group membership determine whether a token can be issued.
+
+| Django group | Permission claims |
+| --- | --- |
+| `HeatShield Request Viewers` | `requests:read` |
+| `HeatShield Request Editors` | `requests:read`, `requests:write` |
+| `HeatShield Booking Viewers` | `bookings:read` |
+| `HeatShield Booking Editors` | `bookings:read`, `bookings:write` |
+
+Combined membership grants permissions across both resources. An account does not receive these claims merely because it is a Django superuser. The server uses the verified JWT subject for audit attribution, never a staff ID supplied in JSON. Protected routes return `401 unauthenticated` for missing/invalid tokens and `403 forbidden` for insufficient permissions.
+
+## Support requests
+
+`POST /api/requests` requires these fields:
+
+| Field | Type and rules |
+| --- | --- |
+| `resident_name` | Required nonblank text, maximum 100 characters |
+| `phone_number` | Required text, 7–15 digits, optional leading `+` and allowed spaces/brackets/hyphens |
+| `town_city` | Required nonblank text, maximum 100 characters |
+| `area` | Required nonblank text, maximum 100 characters |
+| `category` | `cooling_space`, `welfare_visit`, `practical_assistance` |
+| `priority` | Optional: `low`, `medium` (default), `high`, `urgent` |
+| `description` | Optional text or `null`, trimmed, maximum 2,000 characters |
+
+The server supplies `id`, `status` (`open` at creation), `created_at` and `updated_at`. The supported status values are `open`, `in_progress`, `resolved` and `cancelled`.
+
+```json
+{
+  "resident_name": "Test Resident",
+  "phone_number": "07700 900123",
+  "town_city": "Bolton",
+  "area": "Town Centre",
+  "category": "cooling_space",
+  "priority": "high",
+  "description": "Fictional cooling-space request."
+}
+```
+
+Creation returns HTTP 201 with a `Location` header. `PATCH /api/requests/{id}` accepts a non-empty subset of approved request fields, including `status`, and returns the complete updated request. Unknown fields, internal timestamps and client-provided staff identities are rejected. Changes are validated together; no part of an invalid update is applied. A genuine update advances `updated_at`; an identical update preserves it.
+
+`GET /api/requests` accepts `q`, `area`, `category`, `status` and `priority`. `q` searches town/city and area, not resident names or telephone numbers. Normal request reads exclude soft-deleted rows. `DELETE /api/requests/{id}` sets a server-controlled `deleted_at` marker, records a staff-attributed audit event and returns HTTP 204 with no response body. It does not delete booking or duplicate-review history.
+
+A request with an active booking cannot be deleted, changed from `cooling_space`, or marked `resolved`/`cancelled`; the API returns HTTP 409 `active_booking_conflict`. Cancel its booking first. Request creation does not produce an audit event; genuine request updates and deletion do.
+
+## Cooling centres and bookings
+
+Centres expose `id`, `name`, `area`, `opening_hours`, `capacity`, `is_open` and `available_places`. Capacity is derived from **active** bookings. Closed centres report zero available places. Opening hours are informational; `is_open` determines whether a new booking may be saved.
+
+Create a booking with:
+
+```json
+{"request_id": 1, "centre_id": 2}
+```
+
+The request must be visible, categorised as `cooling_space` and have status `open` or `in_progress`. The centre must exist, be open and have a free place. The request must not already have an active booking. The service checks all conditions during its SQLite write transaction. Successful creation returns HTTP 201 and a `Location` header. Insufficient capacity, closed centres, duplicate active bookings and ineligible requests produce an appropriate HTTP 409 error; unknown resources produce 404.
+
+`GET /api/bookings` accepts `request_id`, `centre_id` and `needs_reassignment=true|false` filters. `PATCH /api/bookings/{id}` accepts **exactly** `{"status":"cancelled"}`. Cancellation frees the place, preserves the historical booking row and does not automatically change request status. Repeated cancellation does not write a second audit event.
+
+`POST /api/centres/{id}/close` accepts no body or `{}`. It closes the centre and marks affected active bookings with `needs_reassignment=true`. Repeated closure is idempotent.
+
+`POST /api/bookings/{id}/reassign` accepts **exactly**:
+
+```json
+{"new_centre_id": 2}
+```
+
+Only active flagged bookings may be moved, and the destination must be a different, open centre with sufficient free capacity. The operation preserves the booking ID, validates the request and destination again, clears the flag and commits with its audit event. A failed reassignment leaves the booking and history unchanged. Automatic reallocation and dated recurring sessions are not part of this API.
+
+## Possible duplicate requests — US11
+
+Duplicate detection flags review candidates; it never automatically merges or deletes requests. Candidates must be distinct visible requests, both in `open`/`in_progress`, with identical category and exact matches of normalised resident name, phone and town/city. Names and towns use NFC normalisation, Unicode case folding and whitespace normalisation. Phone comparison removes spaces, brackets and hyphens only; international prefixes and leading zeroes remain significant. No fuzzy matching or telephone country-code inference is applied.
+
+A staff decision is submitted as:
+
+```json
+{
+  "candidate_request_id": 2,
+  "decision": "accepted",
+  "expected_request_updated_at": "2026-11-23T10:00:00.000Z",
+  "expected_candidate_updated_at": "2026-11-23T10:01:00.000Z"
+}
+```
+
+The two `expected_*` values must be copied exactly from the current request records. Before saving, the service rechecks both requests, their versions and any review for the same canonical pair/version combination. Decisions are immutable; replay of the same decision returns the recorded result, a conflicting decision returns 409, and outdated versions return 409 `stale_review`. Updates can produce a new candidate only when the requests still match. Audit and review history contain no resident-identifying fields.
+
+## Operational reporting — US15
+
+`GET /api/reports/summary` defaults to JSON. `?format=csv` returns a downloadable `heatshield-summary.csv` with the fixed columns `metric,category,count`. Both representations contain request totals and counts by request status/category, booking totals and active reassignment counts.
+
+Reports require **both** read permissions. Request totals exclude soft-deleted requests, while booking totals retain historical records. The calculation uses a consistent SQLite read snapshot. Report outputs exclude names, phones, locations, descriptions and individual request or booking IDs. Unsupported filters return HTTP 400.
+
+## Errors, database integrity and privacy
+
+Handled API and authorisation errors use the JSON structure:
+
+```json
+{"error": {"code": "centre_full", "message": "No places are available at this centre."}}
+```
+
+Validation errors may include an `error.fields` object. Common statuses are `400` for invalid input, `401` for authentication failures, `403` for insufficient permissions, `404` for missing records, and `409` for conflicts. Unmatched URLs and unsupported HTTP methods use Flask's default behaviour; they do not have a guaranteed JSON error envelope.
+
+IDs are positive integers within SQLite's signed 64-bit range. SQLAlchemy ORM owns the Flask business schema. `db.py` provides application-context sessions and a transaction helper. Write operations acquire SQLite `BEGIN IMMEDIATE` before validation; read snapshots use explicit `BEGIN`. Foreign keys, database checks and a partial unique active-booking index support application validation. Audit records and duplicate reviews are immutable through SQLite triggers. Protected operations never require real resident data, and review or report output must not disclose resident-identifying information.
+
+## API documentation and validation
+
+`docs/openapi.json` describes the 18 implemented business/health operations. To view read-only Swagger locally:
+
+```powershell
+$env:HEATSHIELD_API_DOCS = '1'
+python -m flask --app backend.heatshield_api:create_app run --debug --no-reload --host 127.0.0.1 --port 5000
+```
+
+Open `http://127.0.0.1:5000/api/docs/`. `/api/openapi.json` serves the specification. Both routes require explicit opt-in and Flask debug/testing mode. Swagger cannot send API requests or accept tokens. The interface loads versioned assets from a CDN.
+
+```powershell
+python -m openapi_spec_validator docs/openapi.json
+python -m pytest tests/test_openapi_contract.py tests/test_api_documentation.py -v
+```
+
+## Team integration boundaries
+
+- **Jude:** Django uses request and booking endpoints through server-side clients. Django interface updates for request deletion, booking cancellation, centre closure, manual reassignment, duplicate reviews and reporting are owned by the frontend developer. Interface verification includes clear error and no-body HTTP 204 handling.
+- **Mateusz:** Flask booking, centre, audit, schema integrity, duplicate-review and reporting contracts, with associated tests and documentation.
+- **Andre:** AI suggestions and staff review. Any approved resource allocation must use the same validated booking operation; the AI workflow is not implemented by these endpoints. The shared team must agree how approval and booking persistence form one atomic change before implementing that integration.
+
+All test inputs, API examples and recordings use fictional project data. Keep actual PR, CI, code-review and AI-use evidence in the appropriate assessment artefacts.

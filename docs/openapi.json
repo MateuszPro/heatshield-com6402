@@ -1,0 +1,2924 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "HeatShield Flask API",
+    "version": "0.4",
+    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. AI suggestion and approval operations are managed separately from this API contract."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Same Flask origin; local development normally uses http://127.0.0.1:5000."
+    }
+  ],
+  "security": [
+    {
+      "StaffBearer": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Health"
+    },
+    {
+      "name": "Requests"
+    },
+    {
+      "name": "Centres"
+    },
+    {
+      "name": "Bookings"
+    },
+    {
+      "name": "Duplicate reviews"
+    },
+    {
+      "name": "Reports"
+    }
+  ],
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "getHealth",
+        "tags": [
+          "Health"
+        ],
+        "summary": "Read API health",
+        "description": "Public liveness response. Does not prove database or external-service availability.",
+        "x-required-permissions": [],
+        "responses": {
+          "200": {
+            "description": "API process is responding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                },
+                "example": {
+                  "status": "ok"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/requests": {
+      "get": {
+        "operationId": "listRequests",
+        "tags": [
+          "Requests"
+        ],
+        "summary": "List, search and filter support requests",
+        "description": "Requires `requests:read`. Returns all matching requests ordered by ID; no pagination. Filters combine with AND. Unknown/repeated query keys, blank values, NUL characters and invalid choices return 400; free-text length limits apply after trimming. All results and count exclude soft-deleted requests; there is no include-deleted parameter.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching requests, including an empty results array.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestList"
+                },
+                "example": {
+                  "count": 1,
+                  "results": [
+                    {
+                      "id": 12,
+                      "resident_name": "Fictional Resident",
+                      "phone_number": "07700 900123",
+                      "town_city": "Bolton",
+                      "area": "Fictional Ward",
+                      "category": "cooling_space",
+                      "status": "open",
+                      "priority": "medium",
+                      "created_at": "2026-11-22T10:00:00.123Z",
+                      "updated_at": "2026-11-22T10:00:00.123Z",
+                      "description": null
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid, unknown or repeated search/filter parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive NFC-normalised substring of town_city or area only. Names/phones are not searched. Trimmed text must be nonblank and at most 100 characters.",
+            "schema": {
+              "$ref": "#/components/schemas/TrimmedText"
+            },
+            "example": "Bolton"
+          },
+          {
+            "name": "area",
+            "in": "query",
+            "required": false,
+            "description": "Exact area after NFC normalisation and casefolding; combines with all other filters using AND.",
+            "schema": {
+              "$ref": "#/components/schemas/TrimmedText"
+            },
+            "example": "Fictional Ward"
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "description": "Exact category filter after trimming.",
+            "schema": {
+              "$ref": "#/components/schemas/CategoryInput"
+            },
+            "example": "cooling_space"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Exact status filter after trimming.",
+            "schema": {
+              "$ref": "#/components/schemas/StatusInput"
+            },
+            "example": "open"
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "required": false,
+            "description": "Exact priority filter after trimming.",
+            "schema": {
+              "$ref": "#/components/schemas/PriorityInput"
+            },
+            "example": "medium"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createRequest",
+        "tags": [
+          "Requests"
+        ],
+        "summary": "Create a support request",
+        "description": "Requires `requests:write`. Creates an open request. Strings are trimmed before validation; default priority is medium. Creation is not audited by the current implementation. Optional description is private validated text; absent values are null. Internal deleted_at is server-managed, defaults to null and cannot be supplied or returned.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "responses": {
+          "201": {
+            "description": "Request created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportRequest"
+                },
+                "example": {
+                  "id": 12,
+                  "resident_name": "Fictional Resident",
+                  "phone_number": "07700 900123",
+                  "town_city": "Bolton",
+                  "area": "Fictional Ward",
+                  "category": "cooling_space",
+                  "status": "open",
+                  "priority": "medium",
+                  "created_at": "2026-11-22T10:00:00.123Z",
+                  "updated_at": "2026-11-22T10:00:00.123Z",
+                  "description": null
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Relative URL of the created request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "/api/requests/12"
+              }
+            }
+          },
+          "400": {
+            "description": "Body must be a JSON object with valid allowed fields. Field errors are included where relevant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some fields are missing or invalid.",
+                        "fields": {
+                          "phone_number": "Must be a valid phone number with 7 to 15 digits."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRequest"
+              },
+              "example": {
+                "resident_name": "Fictional Resident",
+                "phone_number": "07700 900123",
+                "town_city": "Bolton",
+                "area": "Fictional Ward",
+                "category": "cooling_space"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/requests/{request_id}": {
+      "get": {
+        "operationId": "getRequest",
+        "tags": [
+          "Requests"
+        ],
+        "summary": "Retrieve one support request",
+        "description": "Requires `requests:read`. Returns the non-deleted request representation without changing it; a deleted request is treated as missing. Internal deleted_at is omitted. Private response uses Cache-Control: no-store.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing support request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportRequest"
+                },
+                "example": {
+                  "id": 12,
+                  "resident_name": "Fictional Resident",
+                  "phone_number": "07700 900123",
+                  "town_city": "Bolton",
+                  "area": "Fictional Ward",
+                  "category": "cooling_space",
+                  "status": "open",
+                  "priority": "medium",
+                  "created_at": "2026-11-22T10:00:00.123Z",
+                  "updated_at": "2026-11-22T10:00:00.123Z",
+                  "description": null
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed, zero or out-of-range request ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No non-deleted request exists with that valid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text; leading zeroes are allowed. GET and DELETE reject invalid values with JSON 400; PATCH preserves JSON 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updateRequest",
+        "tags": [
+          "Requests"
+        ],
+        "summary": "Update allowed support-request fields",
+        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable. Optional description can be updated or cleared; auditing records only its field name. Deleted requests return 404 and cannot be updated. Internal deleted_at cannot be supplied.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated request, or the unchanged request for a no-op.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportRequest"
+                },
+                "example": {
+                  "id": 12,
+                  "resident_name": "Fictional Resident",
+                  "phone_number": "07700 900123",
+                  "town_city": "Bolton",
+                  "area": "Fictional Ward",
+                  "category": "cooling_space",
+                  "status": "open",
+                  "priority": "high",
+                  "created_at": "2026-11-22T10:00:00.123Z",
+                  "updated_at": "2026-11-22T10:01:00.000Z",
+                  "description": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid/empty body, unsupported field or invalid value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Missing or deleted request, or invalid path ID including malformed, zero or out-of-range values. PATCH intentionally retains its existing 404 contract.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An active booking prevents the requested category/status change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "active_booking_conflict": {
+                    "value": {
+                      "error": {
+                        "code": "active_booking_conflict",
+                        "message": "Cancel the active booking before changing its request category or closing the request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text; leading zeroes are allowed. GET and DELETE reject invalid values with JSON 400; PATCH preserves JSON 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRequest"
+              },
+              "example": {
+                "priority": "high"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRequest",
+        "tags": [
+          "Requests"
+        ],
+        "summary": "Soft-delete a support request",
+        "description": "Requires `requests:write`. Under BEGIN IMMEDIATE, re-reads the request and rejects any active booking without cancelling it. Sets an internal server-generated deleted_at and records one staff-attributed request.deleted event in the same transaction. Audit details contain only the deletion timestamp; audit failure rolls back deletion. The original request and booking/review history remain stored. Deleted requests disappear from ordinary retrieval, lists, searches, updates, duplicate candidates and review-history responses, and cannot receive new bookings. Repeating deletion returns 404 without another successful audit event. Deletion is separate from cancelled status. Send no request body; success has no response body.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text; leading zeroes are allowed. GET and DELETE reject invalid values with JSON 400; PATCH preserves JSON 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Request soft-deleted successfully. No response body."
+          },
+          "400": {
+            "description": "Malformed, zero or out-of-range request ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No non-deleted request exists with that valid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request has an active booking; cancel it separately before deleting the request. No changes are saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "active_booking_conflict",
+                    "message": "Cancel the active booking before deleting its support request."
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
+      }
+    },
+    "/api/requests/{request_id}/duplicate-candidates": {
+      "get": {
+        "operationId": "listDuplicateCandidates",
+        "tags": [
+          "Duplicate reviews"
+        ],
+        "summary": "List pending exact possible duplicates",
+        "description": "Requires `requests:read`. Both requests must be open/in_progress, have identical category, and nonblank matching normalised name/phone/town. Names/towns use NFC, casefold and collapsed whitespace; phones remove only ASCII spaces, parentheses and hyphens, preserving leading zeroes and international + prefixes. Area/bookings do not determine identity. No fuzzy or AI matching. One snapshot supplies source, candidates and review status. Candidates are ID-ordered and exclude pairs already reviewed at both current versions; a still-matching pair reappears only after a genuine edit. Deleted requests cannot be sources or candidates.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "IDs and opaque versions only; candidates may be empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateCandidates"
+                },
+                "example": {
+                  "request_id": 12,
+                  "request_updated_at": "2026-11-22T10:00:00.123Z",
+                  "candidates": [
+                    {
+                      "id": 18,
+                      "updated_at": "2026-11-22T10:02:00.456Z"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source request is missing or deleted; review submissions also reject a missing or deleted candidate, including retries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as decimal text; leading zeroes are allowed. GET rejects invalid values with JSON 400; PATCH preserves JSON 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          }
+        ]
+      }
+    },
+    "/api/requests/{request_id}/duplicate-reviews": {
+      "get": {
+        "operationId": "listDuplicateReviews",
+        "tags": [
+          "Duplicate reviews"
+        ],
+        "summary": "Read immutable review history",
+        "description": "Requires `requests:read`. Returns decisions involving this request in either pair order, ordered by review ID. Both current versions are read in one snapshot to derive is_current. Deleted sources return 404. Pairs with any deleted member are omitted from this response while their immutable stored history is retained. No resident details are included.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Current and historical reviews; reviews may be empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateReviewHistory"
+                },
+                "example": {
+                  "request_id": 12,
+                  "request_updated_at": "2026-11-22T10:00:00.123Z",
+                  "reviews": [
+                    {
+                      "id": 4,
+                      "request_id_low": 12,
+                      "request_id_high": 18,
+                      "version_low": "2026-11-22T10:00:00.123Z",
+                      "version_high": "2026-11-22T10:02:00.456Z",
+                      "decision": "accepted",
+                      "staff_user_id": "fictional-staff-7",
+                      "created_at": "2026-11-22T10:03:00.000Z",
+                      "is_current": true
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source request is missing or deleted; review submissions also reject a missing or deleted candidate, including retries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as decimal text; leading zeroes are allowed. GET rejects invalid values with JSON 400; PATCH preserves JSON 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createDuplicateReview",
+        "tags": [
+          "Duplicate reviews"
+        ],
+        "summary": "Accept or reject an exact possible duplicate",
+        "description": "Requires `requests:write`. Under BEGIN IMMEDIATE, both requests and existing reviews are re-read. IDs and versions are canonicalised together. Missing or deleted members return 404 before replay. For two non-deleted members, same-decision current/historical replay returns the original row without writes, before stale/eligibility checks. Opposite same-version decisions conflict. New decisions require both current versions and current matching eligibility. Review and one audit event commit together. Acceptance never changes requests/bookings. Decisions cannot be overwritten; future correction needs a separate append-only workflow. Responses are not cached.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "responses": {
+          "201": {
+            "description": "First valid decision created with its audit event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateReview"
+                },
+                "example": {
+                  "id": 4,
+                  "request_id_low": 12,
+                  "request_id_high": 18,
+                  "version_low": "2026-11-22T10:00:00.123Z",
+                  "version_high": "2026-11-22T10:02:00.456Z",
+                  "decision": "accepted",
+                  "staff_user_id": "fictional-staff-7",
+                  "created_at": "2026-11-22T10:03:00.000Z"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Exact retry of an existing current or historical decision while both requests are non-deleted; original row returned unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateReview"
+                },
+                "example": {
+                  "id": 4,
+                  "request_id_low": 12,
+                  "request_id_high": 18,
+                  "version_low": "2026-11-22T10:00:00.123Z",
+                  "version_high": "2026-11-22T10:02:00.456Z",
+                  "decision": "accepted",
+                  "staff_user_id": "fictional-staff-7",
+                  "created_at": "2026-11-22T10:03:00.000Z"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ID, self-pair, invalid decision, blank/non-string versions, missing or extra fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source request is missing or deleted; review submissions also reject a missing or deleted candidate, including retries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refresh details/candidates/history before making another decision; do not blindly retry stale versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "duplicate_review_conflict": {
+                    "value": {
+                      "error": {
+                        "code": "duplicate_review_conflict",
+                        "message": "This pair and its versions already have a different decision."
+                      }
+                    }
+                  },
+                  "stale_review": {
+                    "value": {
+                      "error": {
+                        "code": "stale_review",
+                        "message": "The requests changed. Refresh their details before reviewing."
+                      }
+                    }
+                  },
+                  "not_duplicate_candidate": {
+                    "value": {
+                      "error": {
+                        "code": "not_duplicate_candidate",
+                        "message": "These requests are not current duplicate candidates."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as decimal text; leading zeroes are allowed. GET rejects invalid values with JSON 400; PATCH preserves JSON 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDuplicateReview"
+              },
+              "example": {
+                "candidate_request_id": 18,
+                "decision": "accepted",
+                "expected_request_updated_at": "2026-11-22T10:00:00.123Z",
+                "expected_candidate_updated_at": "2026-11-22T10:02:00.456Z"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/centres": {
+      "get": {
+        "operationId": "listCentres",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "List centres and current availability",
+        "description": "Requires `bookings:read`. Centres are ordered by ID. Availability counts active bookings only; closed centres report zero. Existing route ignores query parameters. Includes optional area and informational opening_hours; null values preserve centres without these details. is_open remains the operational availability rule.",
+        "x-required-permissions": [
+          "bookings:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "All centres, or an empty array.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Centre"
+                  }
+                },
+                "example": [
+                  {
+                    "id": 2,
+                    "name": "Fictional Cooling Centre",
+                    "capacity": 10,
+                    "is_open": true,
+                    "available_places": 9,
+                    "area": "Bolton",
+                    "opening_hours": "09:00-18:00"
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
+      }
+    },
+    "/api/centres/{centre_id}/close": {
+      "post": {
+        "operationId": "closeCentre",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Close a centre and flag active bookings",
+        "description": "Requires `bookings:write`. Accepts no body or {}. Closure, newly flagged active bookings and all audit events commit atomically. Cancelled history is preserved. Repeated closure returns the current centre without new events/timestamps. Does not automatically reassign or cancel bookings.",
+        "x-required-permissions": [
+          "bookings:write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Closed centre with zero availability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Centre"
+                },
+                "example": {
+                  "id": 2,
+                  "name": "Fictional Cooling Centre",
+                  "capacity": 10,
+                  "is_open": false,
+                  "available_places": 0,
+                  "area": "Bolton",
+                  "opening_hours": "09:00-18:00"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid numeric centre ID or a supplied body other than an empty JSON object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Centre does not exist. A path rejected by Flask routing instead uses the normal HTML 404 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "centre_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "centre_not_found",
+                        "message": "Cooling centre does not exist."
+                      }
+                    }
+                  }
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "<!doctype html><html lang=\"en\"><title>404 Not Found</title><h1>Not Found</h1></html>"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "centre_id",
+            "in": "path",
+            "required": true,
+            "description": "Flask integer path converter. Zero/out-of-range numeric values reaching the handler return JSON 400; nonnumeric/negative path segments normally fail routing with HTML 404.",
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "example": 2
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseCentre"
+              },
+              "example": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/bookings": {
+      "get": {
+        "operationId": "listBookings",
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "List and filter bookings",
+        "description": "Requires `bookings:read`. Returns matching active and cancelled bookings ordered by ID. Optional filters combine with AND; unknown/repeated query keys are rejected.",
+        "x-required-permissions": [
+          "bookings:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching bookings, or an empty array.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Booking"
+                  }
+                },
+                "example": [
+                  {
+                    "id": 7,
+                    "request_id": 12,
+                    "centre_id": 2,
+                    "status": "active",
+                    "needs_reassignment": false,
+                    "created_at": "2026-11-22T10:00:00.123Z",
+                    "updated_at": "2026-11-22T10:00:00.123Z"
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid, unknown or repeated booking filter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "description": "Optional positive SQLite ID; ASCII decimal text and leading zeroes accepted.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          },
+          {
+            "name": "centre_id",
+            "in": "query",
+            "required": false,
+            "description": "Optional positive SQLite ID; ASCII decimal text and leading zeroes accepted.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "2"
+          },
+          {
+            "name": "needs_reassignment",
+            "in": "query",
+            "required": false,
+            "description": "Exact lowercase flag filter. This filters the stored flag and does not independently restrict status; the summary report counts only active flagged bookings.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "example": "true"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createBooking",
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "Book a cooling-centre place",
+        "description": "Requires `bookings:write`. Requires an open/in_progress cooling_space request and an open centre with spare capacity. BEGIN IMMEDIATE serialises validation, creation and auditing. A request can have only one active booking. No request or centre is created implicitly. A deleted request is treated as missing and returns 404 before other booking eligibility checks.",
+        "x-required-permissions": [
+          "bookings:write"
+        ],
+        "responses": {
+          "201": {
+            "description": "Booking created with its audit event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": 7,
+                  "request_id": 12,
+                  "centre_id": 2,
+                  "status": "active",
+                  "needs_reassignment": false,
+                  "created_at": "2026-11-22T10:00:00.123Z",
+                  "updated_at": "2026-11-22T10:00:00.123Z"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "/api/bookings/7"
+              }
+            }
+          },
+          "400": {
+            "description": "Exactly integer request_id and centre_id are required; IDs must be positive SQLite 64-bit values.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Referenced request or centre is missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request does not exist."
+                      }
+                    }
+                  },
+                  "centre_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "centre_not_found",
+                        "message": "Cooling centre does not exist."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Booking eligibility or availability conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_cooling_space": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_cooling_space",
+                        "message": "This request is not for cooling-space assistance."
+                      }
+                    }
+                  },
+                  "request_not_bookable": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_bookable",
+                        "message": "Only open or in-progress support requests can be booked."
+                      }
+                    }
+                  },
+                  "centre_closed": {
+                    "value": {
+                      "error": {
+                        "code": "centre_closed",
+                        "message": "This cooling centre is closed."
+                      }
+                    }
+                  },
+                  "centre_full": {
+                    "value": {
+                      "error": {
+                        "code": "centre_full",
+                        "message": "No places are available at this centre."
+                      }
+                    }
+                  },
+                  "duplicate_active_booking": {
+                    "value": {
+                      "error": {
+                        "code": "duplicate_active_booking",
+                        "message": "This request already has an active booking."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBooking"
+              },
+              "example": {
+                "request_id": 12,
+                "centre_id": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bookings/{booking_id}": {
+      "get": {
+        "operationId": "getBooking",
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "Retrieve one booking",
+        "description": "Requires `bookings:read`. Returns the persisted booking with a JSON boolean reassignment flag.",
+        "x-required-permissions": [
+          "bookings:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing booking.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": 7,
+                  "request_id": 12,
+                  "centre_id": 2,
+                  "status": "active",
+                  "needs_reassignment": false,
+                  "created_at": "2026-11-22T10:00:00.123Z",
+                  "updated_at": "2026-11-22T10:00:00.123Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Numeric ID is outside the positive SQLite range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Booking does not exist. A path rejected by Flask routing instead uses the normal HTML 404 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "booking_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "booking_not_found",
+                        "message": "Booking does not exist."
+                      }
+                    }
+                  }
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "<!doctype html><html lang=\"en\"><title>404 Not Found</title><h1>Not Found</h1></html>"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "description": "Flask integer path converter. Zero/out-of-range numeric values reaching the handler return JSON 400; nonnumeric/negative path segments normally fail routing with HTML 404.",
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "example": 7
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "cancelBooking",
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "Cancel a booking",
+        "description": "Requires `bookings:write`. Only {\"status\":\"cancelled\"} is accepted. Cancellation clears needs_reassignment, releases capacity and audits atomically without changing request status. Repeating cancellation returns the same row without another event or timestamp change.",
+        "x-required-permissions": [
+          "bookings:write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled booking, including an unchanged already-cancelled booking.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": 7,
+                  "request_id": 12,
+                  "centre_id": 2,
+                  "status": "cancelled",
+                  "needs_reassignment": false,
+                  "created_at": "2026-11-22T10:00:00.123Z",
+                  "updated_at": "2026-11-22T10:06:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid numeric ID or body other than exactly {\"status\":\"cancelled\"}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Booking does not exist. A path rejected by Flask routing instead uses the normal HTML 404 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "booking_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "booking_not_found",
+                        "message": "Booking does not exist."
+                      }
+                    }
+                  }
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "<!doctype html><html lang=\"en\"><title>404 Not Found</title><h1>Not Found</h1></html>"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "description": "Flask integer path converter. Zero/out-of-range numeric values reaching the handler return JSON 400; nonnumeric/negative path segments normally fail routing with HTML 404.",
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "example": 7
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelBooking"
+              },
+              "example": {
+                "status": "cancelled"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bookings/{booking_id}/reassign": {
+      "post": {
+        "operationId": "reassignBooking",
+        "tags": [
+          "Bookings"
+        ],
+        "summary": "Move a flagged booking to another centre",
+        "description": "Requires `bookings:write`. Requires an active booking flagged for reassignment, a still-eligible request and a different open centre with spare capacity. Validation, movement and auditing share one write transaction. Keeps booking ID/created_at, clears the flag and advances updated_at. A retry after success returns 409 invalid_reassignment. A deleted linked request is treated as missing.",
+        "x-required-permissions": [
+          "bookings:write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Booking moved and audited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": 7,
+                  "request_id": 12,
+                  "centre_id": 3,
+                  "status": "active",
+                  "needs_reassignment": false,
+                  "created_at": "2026-11-22T10:00:00.123Z",
+                  "updated_at": "2026-11-22T10:07:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid numeric booking ID or body other than one valid integer new_centre_id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Booking, linked request or destination centre is missing. A path rejected by Flask routing instead uses the normal HTML 404 response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "booking_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "booking_not_found",
+                        "message": "Booking does not exist."
+                      }
+                    }
+                  },
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request does not exist."
+                      }
+                    }
+                  },
+                  "centre_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "centre_not_found",
+                        "message": "Cooling centre does not exist."
+                      }
+                    }
+                  }
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "<!doctype html><html lang=\"en\"><title>404 Not Found</title><h1>Not Found</h1></html>"
+              }
+            }
+          },
+          "409": {
+            "description": "Booking cannot be moved under the current rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_cooling_space": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_cooling_space",
+                        "message": "This request is not for cooling-space assistance."
+                      }
+                    }
+                  },
+                  "request_not_bookable": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_bookable",
+                        "message": "Only open or in-progress support requests can be booked."
+                      }
+                    }
+                  },
+                  "centre_closed": {
+                    "value": {
+                      "error": {
+                        "code": "centre_closed",
+                        "message": "This cooling centre is closed."
+                      }
+                    }
+                  },
+                  "centre_full": {
+                    "value": {
+                      "error": {
+                        "code": "centre_full",
+                        "message": "No places are available at this centre."
+                      }
+                    }
+                  },
+                  "invalid_reassignment": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_reassignment",
+                        "message": "Only an active booking flagged for reassignment can be moved."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "description": "Flask integer path converter. Zero/out-of-range numeric values reaching the handler return JSON 400; nonnumeric/negative path segments normally fail routing with HTML 404.",
+            "schema": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "example": 7
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignBooking"
+              },
+              "example": {
+                "new_centre_id": 3
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reports/summary": {
+      "get": {
+        "operationId": "getReportSummary",
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Read current request and booking totals as JSON or CSV",
+        "description": "Requires `requests:read` and `bookings:read`. Both read permissions are required in the same JWT. Aggregates are read from one explicit SQLite snapshot. Request total and every request status/category bucket count only rows where deleted_at IS NULL, including non-deleted resolved/cancelled requests. Requests are counted directly, not multiplied through bookings. Booking totals/status buckets retain all historical bookings independently of request deletion; booking total can exceed request total. Fixed zero buckets are included; reassignment counts only active flagged bookings. Output has no resident details, identifiers, area-level data or free text. Separate reports may differ after writes. CSV uses allowlisted labels and integer counts only. All responses use no-store and nosniff.",
+        "x-required-permissions": [
+          "requests:read",
+          "bookings:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON by default or when format=json; CSV when format=csv. Both contain the same metrics for the same database state. CSV has a fixed header plus 14 data rows and omits generated_at.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportSummary"
+                },
+                "example": {
+                  "generated_at": "2026-11-22T10:05:00.000Z",
+                  "requests": {
+                    "total": 2,
+                    "by_status": {
+                      "open": 1,
+                      "in_progress": 1,
+                      "resolved": 0,
+                      "cancelled": 0,
+                      "unknown": 0
+                    },
+                    "by_category": {
+                      "cooling_space": 2,
+                      "welfare_visit": 0,
+                      "practical_assistance": 0,
+                      "unknown": 0
+                    }
+                  },
+                  "bookings": {
+                    "total": 1,
+                    "by_status": {
+                      "active": 1,
+                      "cancelled": 0
+                    },
+                    "needs_reassignment": 0
+                  }
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "metric,category,count\r\nrequests,total,2\r\nrequests.by_status,open,1\r\nrequests.by_status,in_progress,1\r\nrequests.by_status,resolved,0\r\nrequests.by_status,cancelled,0\r\nrequests.by_status,unknown,0\r\nrequests.by_category,cooling_space,2\r\nrequests.by_category,welfare_visit,0\r\nrequests.by_category,practical_assistance,0\r\nrequests.by_category,unknown,0\r\nbookings,total,1\r\nbookings.by_status,active,1\r\nbookings.by_status,cancelled,0\r\nbookings,needs_reassignment,0\r\n"
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                }
+              },
+              "Content-Disposition": {
+                "description": "Present only for CSV downloads.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "attachment; filename=\"heatshield-summary.csv\""
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Only one optional format=json or format=csv parameter is supported; unknown/repeated keys and other values are invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        },
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "Select JSON summary or CSV attachment.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "default": "json"
+            },
+            "example": "json"
+          }
+        ]
+      }
+    },
+    "/api/centres/{centre_id}": {
+      "get": {
+        "operationId": "getCentre",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Retrieve one centre and its current availability",
+        "description": "Requires `bookings:read`. Returns exactly the same centre representation and availability calculation as GET /api/centres. Availability is capacity minus active bookings, clamped to zero; a closed centre always reports zero available places. opening_hours is informational and is_open is the operational status. This retrieval does not change records or write audit events.",
+        "x-required-permissions": [
+          "bookings:read"
+        ],
+        "parameters": [
+          {
+            "name": "centre_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text, within 1 to 9223372036854775807. Leading zeroes are allowed; malformed, zero and oversized values return JSON 400.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing centre and its current availability.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Centre"
+                },
+                "example": {
+                  "id": 2,
+                  "name": "Fictional Cooling Centre",
+                  "capacity": 10,
+                  "is_open": true,
+                  "available_places": 9,
+                  "area": "Bolton",
+                  "opening_hours": "09:00-18:00"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed, zero or out-of-range centre ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Invalid request."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No centre exists with that valid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "centre_not_found",
+                    "message": "Cooling centre does not exist."
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "StaffBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Existing Django-issued HS256 staff token, valid for five minutes. Flask verifies signature, issuer heatshield-django, audience heatshield-flask, subject and time claims. Explicit Django groups determine the custom permissions claim. x-required-permissions lists the permissions that must ALL be present; these are not OAuth scopes. This specification contains no signing secret or usable token."
+      }
+    },
+    "schemas": {
+      "RecordId": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1,
+        "maximum": 9223372036854775807,
+        "description": "Positive SQLite signed 64-bit ID, at most 9223372036854775807. JSON bodies require an integer, not a numeric string, boolean or decimal-form number."
+      },
+      "PathId": {
+        "type": "string",
+        "pattern": "^[0-9]+$",
+        "description": "ASCII decimal digits denoting 1 through 9223372036854775807; leading zeroes are accepted. The numeric limit is checked before conversion."
+      },
+      "RequestVersion": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Opaque exact updated_at value of a support request. Copy it unchanged from the current response when recording a duplicate-review decision.",
+        "example": "2026-11-22T10:00:00.123Z",
+        "pattern": "\\S"
+      },
+      "TrimmedText": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^\\u0000]*$",
+        "description": "NUL is forbidden. The API strips surrounding whitespace, then requires 1 to 100 characters and rejects blank text. The length limit applies after trimming."
+      },
+      "CategoryInput": {
+        "type": "string",
+        "pattern": "^\\s*(?:cooling_space|welfare_visit|practical_assistance)\\s*$",
+        "description": "After trimming, must be one of: cooling_space, welfare_visit, practical_assistance. Values are case-sensitive."
+      },
+      "StatusInput": {
+        "type": "string",
+        "pattern": "^\\s*(?:open|in_progress|resolved|cancelled)\\s*$",
+        "description": "After trimming, must be one of: open, in_progress, resolved, cancelled. Values are case-sensitive."
+      },
+      "PriorityInput": {
+        "type": "string",
+        "pattern": "^\\s*(?:low|medium|high|urgent)\\s*$",
+        "description": "After trimming, must be one of: low, medium, high, urgent. Values are case-sensitive."
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Optional field-specific request validation errors."
+              }
+            }
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          }
+        }
+      },
+      "SupportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "resident_name",
+          "phone_number",
+          "town_city",
+          "area",
+          "category",
+          "status",
+          "priority",
+          "created_at",
+          "updated_at",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "resident_name": {
+            "type": "string"
+          },
+          "phone_number": {
+            "type": "string"
+          },
+          "town_city": {
+            "type": "string"
+          },
+          "area": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "description": "One of cooling_space, welfare_visit or practical_assistance, enforced by a database check."
+          },
+          "status": {
+            "type": "string",
+            "description": "API accepts open, in_progress, resolved or cancelled. Reads return stored values; deletion is tracked separately in the internal deleted_at column."
+          },
+          "priority": {
+            "type": "string",
+            "description": "API accepts low, medium, high or urgent. Reads return stored values."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Server-generated creation timestamp, returned as stored in UTC ISO 8601 notation."
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000,
+            "pattern": "^[^\\u0000]*$",
+            "description": "Private support needs, or null when absent. Values never appear in audit details, duplicate-review history or aggregate reports. Valid Unicode is preserved; NUL and unpaired Unicode surrogates are rejected on input."
+          }
+        },
+        "description": "Non-deleted request representation. Private resident details require requests:read or a successful authorised write. The ORM model also has nullable text deleted_at: null means visible and a server timestamp means soft-deleted. deleted_at is internal-only and deliberately absent from this response schema; deleted records return 404 from detail/update APIs and are excluded from lists."
+      },
+      "CreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resident_name",
+          "phone_number",
+          "town_city",
+          "area",
+          "category"
+        ],
+        "properties": {
+          "resident_name": {
+            "$ref": "#/components/schemas/TrimmedText"
+          },
+          "phone_number": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrimmedText"
+              }
+            ],
+            "description": "After trimming, optional leading + followed by ASCII digits, spaces, parentheses or hyphens only. Must contain 7 to 15 digits.",
+            "example": "07700 900123"
+          },
+          "town_city": {
+            "$ref": "#/components/schemas/TrimmedText"
+          },
+          "area": {
+            "$ref": "#/components/schemas/TrimmedText"
+          },
+          "category": {
+            "$ref": "#/components/schemas/CategoryInput"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/PriorityInput"
+          },
+          "description": {
+            "$ref": "#/components/schemas/DescriptionInput"
+          }
+        },
+        "description": "Only listed fields are accepted. Priority defaults to medium. ID, status and timestamps are server-controlled on creation. Description defaults to null."
+      },
+      "UpdateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "resident_name": {
+            "$ref": "#/components/schemas/TrimmedText"
+          },
+          "phone_number": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrimmedText"
+              }
+            ],
+            "description": "After trimming, optional leading + followed by ASCII digits, spaces, parentheses or hyphens only. Must contain 7 to 15 digits.",
+            "example": "07700 900123"
+          },
+          "town_city": {
+            "$ref": "#/components/schemas/TrimmedText"
+          },
+          "area": {
+            "$ref": "#/components/schemas/TrimmedText"
+          },
+          "category": {
+            "$ref": "#/components/schemas/CategoryInput"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/PriorityInput"
+          },
+          "status": {
+            "$ref": "#/components/schemas/StatusInput"
+          },
+          "description": {
+            "$ref": "#/components/schemas/DescriptionInput"
+          }
+        },
+        "minProperties": 1,
+        "description": "Supply at least one allowed field. ID and created_at cannot be changed. Normalisation and validation match creation. Description may be cleared with null or blank text; omission preserves it."
+      },
+      "RequestList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupportRequest"
+            }
+          }
+        }
+      },
+      "Centre": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "capacity",
+          "is_open",
+          "available_places",
+          "area",
+          "opening_hours"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "is_open": {
+            "type": "boolean"
+          },
+          "available_places": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Capacity minus active bookings, clamped at zero. Closed centres always report zero."
+          },
+          "area": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 100,
+            "pattern": "^[^\\u0000]*$",
+            "description": "Optional centre district or location, trimmed by ORM validation; null when absent. NUL and unpaired Unicode surrogates are rejected; valid Unicode is preserved."
+          },
+          "opening_hours": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "Optional informational 24-hour range HH:MM-HH:MM. Overnight ranges are permitted. No scheduling rule is inferred; is_open controls bookability.",
+            "example": "09:00-18:00"
+          }
+        }
+      },
+      "Booking": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "request_id",
+          "centre_id",
+          "status",
+          "needs_reassignment",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "centre_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "cancelled"
+            ]
+          },
+          "needs_reassignment": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CreateBooking": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "centre_id"
+        ],
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "centre_id": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        }
+      },
+      "CancelBooking": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "cancelled"
+            ]
+          }
+        }
+      },
+      "ReassignBooking": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "new_centre_id"
+        ],
+        "properties": {
+          "new_centre_id": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        }
+      },
+      "CloseCentre": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "description": "Only an empty JSON object or an absent body is accepted."
+      },
+      "DuplicateCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/RequestVersion"
+          }
+        }
+      },
+      "DuplicateCandidates": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "request_updated_at",
+          "candidates"
+        ],
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "request_updated_at": {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateCandidate"
+            }
+          }
+        }
+      },
+      "CreateDuplicateReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidate_request_id",
+          "decision",
+          "expected_request_updated_at",
+          "expected_candidate_updated_at"
+        ],
+        "properties": {
+          "candidate_request_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected"
+            ]
+          },
+          "expected_request_updated_at": {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          "expected_candidate_updated_at": {
+            "$ref": "#/components/schemas/RequestVersion"
+          }
+        },
+        "description": "All four fields are required, with no extra fields. Candidate must differ from the source. Versions must be nonblank and are compared exactly without timestamp parsing."
+      },
+      "DuplicateReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "request_id_low",
+          "request_id_high",
+          "version_low",
+          "version_high",
+          "decision",
+          "staff_user_id",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "request_id_low": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "request_id_high": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version_low": {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          "version_high": {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected"
+            ]
+          },
+          "staff_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Verified JWT subject supplied by the server, never the client."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Server-generated UTC decision time."
+          }
+        },
+        "description": "Immutable decision; canonical lower/higher IDs and their corresponding versions are stored together. Acceptance never merges or changes requests/bookings."
+      },
+      "DuplicateReviewHistoryItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "request_id_low",
+          "request_id_high",
+          "version_low",
+          "version_high",
+          "decision",
+          "staff_user_id",
+          "created_at",
+          "is_current"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "request_id_low": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "request_id_high": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version_low": {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          "version_high": {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected"
+            ]
+          },
+          "staff_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Verified JWT subject supplied by the server, never the client."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Server-generated UTC decision time."
+          },
+          "is_current": {
+            "type": "boolean",
+            "description": "True only when both saved versions equal the current request versions."
+          }
+        }
+      },
+      "DuplicateReviewHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "request_updated_at",
+          "reviews"
+        ],
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "request_updated_at": {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateReviewHistoryItem"
+            }
+          }
+        }
+      },
+      "ReportSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generated_at",
+          "requests",
+          "bookings"
+        ],
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requests": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "by_status",
+              "by_category"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "by_status": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "open",
+                  "in_progress",
+                  "resolved",
+                  "cancelled",
+                  "unknown"
+                ],
+                "properties": {
+                  "open": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "in_progress": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "resolved": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cancelled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "unknown": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "by_category": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "cooling_space",
+                  "welfare_visit",
+                  "practical_assistance",
+                  "unknown"
+                ],
+                "properties": {
+                  "cooling_space": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "welfare_visit": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "practical_assistance": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "unknown": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "bookings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "by_status",
+              "needs_reassignment"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "by_status": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "active",
+                  "cancelled"
+                ],
+                "properties": {
+                  "active": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cancelled": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "needs_reassignment": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Only active bookings with needs_reassignment=1 are counted."
+              }
+            }
+          }
+        },
+        "description": "One consistent SQLite snapshot. Fixed buckets are always present, including zeroes. Unknown buckets cover unexpected persisted request values; no personal data or identifiers are returned. Request counts exclude every soft-deleted request, while booking counts retain all stored history independently. Request status/category buckets each sum to request total; booking status buckets sum to booking total. No personal information is exposed."
+      },
+      "DescriptionInput": {
+        "type": "string",
+        "nullable": true,
+        "pattern": "^[^\\u0000]*$",
+        "description": "Optional private support needs. Surrounding whitespace is stripped; at most 2000 characters after trimming, with no NUL or unpaired Unicode surrogates. Valid Unicode, including accented text, emoji and line breaks, is preserved. Missing on creation, null or blank text stores null. Omission on PATCH preserves the existing value. Wrong JSON types are rejected.",
+        "example": "Fictional resident needs a quiet place to cool down."
+      }
+    },
+    "responses": {
+      "Unauthenticated": {
+        "description": "Missing, invalid or expired staff authentication, invalid subject or malformed permissions claim.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "unauthenticated": {
+                "value": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "Staff authentication is required."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Valid staff token does not contain the required permission(s).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "forbidden": {
+                "value": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "You do not have permission for this action."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AuthenticationUnavailable": {
+        "description": "A Bearer header was supplied but Flask signing configuration is unavailable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "auth_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "auth_unavailable",
+                    "message": "Authentication is not configured."
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "UnexpectedFailure": {
+        "description": "Unexpected server/database failures retain Flask error handling; there is no stable JSON error contract. Transactional operations roll back on failure.",
+        "content": {
+          "text/html": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}
