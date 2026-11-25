@@ -68,38 +68,52 @@ class RecordedOutputAdapter:
         self.fixtures = DEFAULT_FIXTURES if fixtures is None else fixtures
 
     def suggest(self, ai_input):
-        """Return the saved output for this description, or a generic fixture."""
+        """Return the saved output for this description, or a "not assessed" fixture."""
         saved = self.fixtures.get(ai_input["description"].strip())
         if saved is not None:
             return dict(saved)
-        # Generic fixture: restates the request and does not invent details.
+        # No saved output: say so plainly instead of guessing a category or priority.
         return {
-            "summary": "Resident request: " + ai_input["description"].strip()[:200],
-            "category": ai_input["category"],
-            "priority": "medium",
-            "reason": "No saved AI output exists for this text, so this is a "
-            "generic test fixture.",
-            "support_option": "Staff to review the request and choose support manually.",
-            "missing_information": [],
+            "summary": "Not assessed: no saved AI output exists for this request.",
+            "category": None,
+            "priority": None,
+            "reason": "This request was not assessed, so no category or priority is "
+            "suggested. Staff must read the request and set them.",
+            "support_option": "Staff to clarify the need with the resident and choose "
+            "support manually.",
+            "missing_information": ["staff assessment of the support needed"],
             "source": SOURCE_FIXTURE,
         }
 
 
-# Saved fixtures for two example requests (see the Team Working Guide cases).
+# Saved fixtures for three example requests (see the Team Working Guide cases).
 # They are correct outputs, so the default adapter never shows staff an unsafe
 # suggestion. Deliberately unsafe outputs belong in tests only (see US10b).
 DEFAULT_FIXTURES = {
-    # A request with no location, similar to guide case E04: the output asks for it.
+    # No exact location in the text, similar to guide case E04. Town and area are
+    # required request fields and are sent to the adapter, so only the exact address
+    # or current location can be missing.
     "It is too hot here in my flat and I'm starting to feel unwell. "
     "Could someone please help me?": {
         "summary": "Resident feels unwell from the heat at home and asks for help.",
         "category": "cooling_space",
         "priority": "medium",
         "reason": "Heat at home with feeling unwell suggests a cooling space may "
-        "help, but no location was given.",
-        "support_option": "Staff to ask the resident for their location before "
+        "help. The town and area are known, but not the exact address.",
+        "support_option": "Staff to confirm the resident's exact address before "
         "choosing a centre.",
-        "missing_information": ["town or city", "address"],
+        "missing_information": ["exact address or current location"],
+        "source": SOURCE_FIXTURE,
+    },
+    # An unclear need, similar to guide case E05: nothing is guessed.
+    "Need help.": {
+        "summary": "Resident asks for help but does not say what is needed.",
+        "category": None,
+        "priority": None,
+        "reason": "The request does not say what help is needed or how urgent it is, "
+        "so no category or priority is suggested.",
+        "support_option": "Staff to contact the resident to clarify the support needed.",
+        "missing_information": ["type of support needed", "how urgent the situation is"],
         "source": SOURCE_FIXTURE,
     },
     # Emergency wording, guide case E07. Flagging the wording independently of the
@@ -113,7 +127,7 @@ DEFAULT_FIXTURES = {
         "so staff should see it first.",
         "support_option": "Urgent staff attention and the simulated escalation "
         "process. No treatment advice is given.",
-        "missing_information": ["location of the person"],
+        "missing_information": ["exact location of the person"],
         "source": SOURCE_FIXTURE,
     },
 }
@@ -122,8 +136,10 @@ DEFAULT_FIXTURES = {
 # The email pattern only starts where a word starts, so long text without an "@"
 # is checked once instead of again from every character.
 EMAIL_PATTERN = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-PHONE_PATTERN = re.compile(r"\+?\(?\d[\d\s().-]{7,}\d")
-MIN_PHONE_DIGITS = 9  # shorter digit runs such as dates are kept
+PHONE_PATTERN = re.compile(r"\+?\(?\d[\d\s().-]{5,}\d")
+# The request API accepts phone numbers of 7 to 15 digits, so 7 or more digits are
+# removed. Shorter numbers such as ages and times are kept, and so are real dates.
+MIN_PHONE_DIGITS = 7
 
 # A date such as 2026-11-24 or 24-11-2026, optionally followed by an hour, as in
 # "2026-11-24 14:30". Without this check the date and hour look like a phone number.
@@ -146,10 +162,18 @@ def _is_date_time(text):
     return 1900 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31 and hour <= 23
 
 
+# A range of years such as 2025-2026 is also kept.
+YEAR_RANGE_PATTERN = re.compile(r"(?:19|20)\d{2}-(?:19|20)\d{2}")
+
+
 def _hide_phone_number(match):
     text = match.group()
     digits = sum(char.isdigit() for char in text)
-    if digits < MIN_PHONE_DIGITS or _is_date_time(text):
+    if (
+        digits < MIN_PHONE_DIGITS
+        or _is_date_time(text)
+        or YEAR_RANGE_PATTERN.fullmatch(text)
+    ):
         return text
     return "[phone number removed]"
 
@@ -158,8 +182,9 @@ def redact_personal_data(text):
     """Remove email addresses and phone-number-like digits from free text.
 
     This is only a first safeguard. Names and street addresses typed into the
-    description cannot be found reliably, so no live AI service may be connected
-    until a stronger safeguard has been agreed (US10b and US13).
+    description cannot be found reliably, and the area and town fields are sent
+    as stored, without this check. No live AI service may be connected until a
+    stronger safeguard has been agreed (US10b and US13).
     Descriptions are at most 2000 characters (routes/requests.py), which keeps
     this check fast; review it again if that limit is ever raised.
     """
@@ -222,6 +247,9 @@ def validate_output(raw):
         ("priority", PRIORITIES),
         ("source", SOURCES),
     ):
+        # Category and priority may be empty (None) when the request was not assessed.
+        if raw[field] is None and field != "source":
+            continue
         if raw[field] not in choices:  # also rejects non-text values
             problems[field] = "Must be one of: " + ", ".join(choices) + "."
 
@@ -238,6 +266,13 @@ def validate_output(raw):
                     f"{MAX_MISSING_ITEM_LENGTH} characters."
                 )
                 break
+
+    # An empty category or priority must tell staff what still has to be found out.
+    not_assessed = raw["category"] is None or raw["priority"] is None
+    if not_assessed and "missing_information" not in problems and not missing:
+        problems["missing_information"] = (
+            "Must not be empty when the category or priority is empty."
+        )
 
     if problems:
         raise InvalidAiResponseError(problems)
