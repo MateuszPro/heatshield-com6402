@@ -1,7 +1,8 @@
 """Register an existing HeatShield SQLAlchemy database with Alembic.
 
-Checks SQLite integrity, foreign keys and the full schema before registering
-the baseline revision. It does not rebuild tables or delete business records.
+Checks SQLite integrity, foreign keys and the full current schema before
+registering the latest revision (a database created from the current models
+already has every table). It does not rebuild tables or delete business records.
 Unknown or incompatible databases are rejected without being stamped.
 """
 
@@ -17,7 +18,7 @@ from sqlalchemy.pool import NullPool
 
 from backend.heatshield_api.db import validate_current_schema
 
-BASELINE_REVISION = "hs_0001"
+HEAD_REVISION = "head"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -30,9 +31,9 @@ def adopt(path):
     # database objects or alter data if the user selects the wrong file.
     with sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True) as raw:
         if raw.execute("PRAGMA integrity_check").fetchone() != ("ok",):
-            raise RuntimeError("SQLite integrity_check failed; baseline not stamped.")
+            raise RuntimeError("SQLite integrity_check failed; schema not stamped.")
         if raw.execute("PRAGMA foreign_key_check").fetchone() is not None:
-            raise RuntimeError("Foreign key violations found; baseline not stamped.")
+            raise RuntimeError("Foreign key violations found; schema not stamped.")
         objects = raw.execute("SELECT type, name, sql FROM sqlite_schema").fetchall()
         if any(name == "alembic_version" for _kind, name, _sql in objects):
             raise RuntimeError("An Alembic version table already exists; do not restamp it.")
@@ -47,8 +48,8 @@ def adopt(path):
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.attributes["database_path"] = str(path)
     cfg.attributes["validated_stamp"] = True
-    command.stamp(cfg, BASELINE_REVISION)
-    print(f"Registered verified HeatShield schema as Alembic {BASELINE_REVISION}.")
+    command.stamp(cfg, HEAD_REVISION)
+    print("Registered the verified HeatShield schema at the latest Alembic revision.")
 
 
 def main():
