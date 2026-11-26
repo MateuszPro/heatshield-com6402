@@ -218,6 +218,7 @@ class AiSuggestion(Base):
         CheckConstraint('length(trim(support_option)) > 0'),
         CheckConstraint('length(trim(created_by)) > 0'),
         CheckConstraint('length(trim(created_at)) > 0'),
+        CheckConstraint('length(trim(request_updated_at)) > 0'),
         Index('idx_ai_suggestions_one_pending_per_request', 'request_id', unique=True,
               sqlite_where=text("status = 'pending'")),
         Index('idx_ai_suggestions_request', 'request_id', 'id'),
@@ -239,12 +240,14 @@ class AiSuggestion(Base):
     staff_support_option: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(Text)
+    # The request version (its updated_at) that the AI assessed, so a later
+    # change to the request can be detected before staff act on the suggestion.
+    request_updated_at: Mapped[str] = mapped_column(Text)
     edited_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     edited_at: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[str | None] = mapped_column(Text, nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    booking_id: Mapped[int | None] = mapped_column(ForeignKey('bookings.id'), nullable=True)
 
 
 # SQLite triggers are the small schema feature ordinary ORM constraints cannot
