@@ -209,6 +209,14 @@ class AIReviewTests(TestCase):
         token = page.context["ai_edit_form"]["expected_edited_at"].value()
         self.assertEqual(token, EDITED_AT)
         self.assertContains(page, f'name="expected_edited_at" value="{EDITED_AT}"', count=3)
+        for field_id in (
+            "id_edit_expected_edited_at",
+            "id_approve_expected_edited_at",
+            "id_reject_expected_edited_at",
+        ):
+            with self.subTest(field_id=field_id):
+                self.assertContains(page, f'id="{field_id}"', count=1)
+        self.assertNotContains(page, 'id="id_expected_edited_at"')
 
     def test_stale_visible_version_blocks_write_without_calling_api(self):
         current = suggestion(edited_at=EDITED_AT, staff_values=STAFF_VALUES)

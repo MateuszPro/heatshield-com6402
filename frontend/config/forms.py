@@ -91,7 +91,10 @@ class SuggestionEditForm(forms.Form):
     clear_support_option = forms.BooleanField(
         label="Clear the staff support option and use the AI value", required=False,
     )
-    expected_edited_at = forms.CharField(required=False, widget=forms.HiddenInput())
+    expected_edited_at = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(attrs={"id": "id_edit_expected_edited_at"}),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -142,7 +145,10 @@ class SuggestionApprovalForm(forms.Form):
     safety_confirm = forms.BooleanField(
         label="Confirm the category and priority shown for approval."
     )
-    expected_edited_at = forms.CharField(required=False, widget=forms.HiddenInput())
+    expected_edited_at = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(attrs={"id": "id_approve_expected_edited_at"}),
+    )
 
     def __init__(self, *args, category=None, priority=None, flagged=False,
                  has_staff_support_option=False, **kwargs):
@@ -187,7 +193,10 @@ class SuggestionRejectionForm(forms.Form):
         label="Reason for rejection", min_length=1, max_length=500,
         widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
     )
-    expected_edited_at = forms.CharField(required=False, widget=forms.HiddenInput())
+    expected_edited_at = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(attrs={"id": "id_reject_expected_edited_at"}),
+    )
 
     def clean(self):
         cleaned = super().clean()
