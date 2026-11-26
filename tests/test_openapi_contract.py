@@ -186,6 +186,19 @@ def test_real_success_responses_match_every_documented_operation(
     assert [row["id"] for row in listed["results"]] == [unassessed["id"]]
     assert call("/api/ai/suggestions/{suggestion_id}",
                 identifiers={"suggestion_id": unassessed["id"]}) == unassessed
+    # Staff complete the missing values with the request's own, so approval
+    # leaves the request (and the duplicate-review versions below) unchanged.
+    suggestion_ids = {"suggestion_id": unassessed["id"]}
+    edited = call("/api/ai/suggestions/{suggestion_id}", "patch", identifiers=suggestion_ids,
+                  json={"category": source["category"], "priority": source["priority"]})
+    assert edited["staff_values"]["priority"] == source["priority"]
+    approved = call("/api/ai/suggestions/{suggestion_id}/approve", "post",
+                    identifiers=suggestion_ids, json={})
+    assert approved["status"] == "approved"
+    another = call("/api/ai/suggestions", "post", json={"request_id": source["id"]}, status=201)
+    rejected = call("/api/ai/suggestions/{suggestion_id}/reject", "post",
+                    identifiers={"suggestion_id": another["id"]}, json={"reason": "Not needed."})
+    assert rejected["status"] == "rejected"
     call("/api/requests/{request_id}/duplicate-candidates", identifiers=identifiers)
     decision = {
         "candidate_request_id": candidate["id"], "decision": "accepted",
