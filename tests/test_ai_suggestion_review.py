@@ -72,7 +72,7 @@ def saved_suggestions(db_path):
 
 
 def set_status(db_path, suggestion_id, status):
-    """Stand-in for approve/reject (US08b part 2) when testing filters and rules."""
+    """Set a decision directly, so filter tests do not depend on the decision endpoints."""
     with closing(sqlite3.connect(db_path)) as connection:
         connection.execute(
             "UPDATE ai_suggestions SET status = ? WHERE id = ?", (status, suggestion_id)
