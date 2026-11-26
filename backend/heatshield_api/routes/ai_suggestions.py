@@ -94,15 +94,21 @@ def as_response(row):
         "reviewed_at": row.reviewed_at,
         "rejection_reason": row.rejection_reason,
         "request_updated_at": row.request_updated_at,
-        # Worked out from the AI's saved text each time, so no stored value can
-        # drift from the text it describes (US10b).
-        "safety_flags": safety_flags({
-            "summary": row.summary,
-            "reason": row.reason,
-            "support_option": row.support_option,
-            "missing_information": json.loads(row.missing_information),
-        }),
+        "safety_flags": flags_for(row),
     }
+
+
+def flags_for(row):
+    """Safety flags for the AI's saved text (US10b).
+
+    Worked out each time, so no stored value can drift from the text it describes.
+    """
+    return safety_flags({
+        "summary": row.summary,
+        "reason": row.reason,
+        "support_option": row.support_option,
+        "missing_information": json.loads(row.missing_information),
+    })
 
 
 def find_pending(session, request_id):
@@ -462,6 +468,15 @@ def approve_ai_suggestion(suggestion_id):
                 "Set a category and a priority before approving this suggestion.",
                 status=409,
                 code="suggestion_not_ready",
+            )
+        # A flagged suggestion is never approved unchanged (US10b): staff must first
+        # replace the AI's support option with their own.
+        if row.staff_support_option is None and flags_for(row):
+            return error_response(
+                "This AI suggestion has safety flags. Replace its support option "
+                "with your own before approving it.",
+                status=409,
+                code="suggestion_flagged",
             )
         # Checked in this order: a closed request also has a newer version, and
         # "not open" is the more useful message for staff.
