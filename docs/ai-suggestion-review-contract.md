@@ -51,6 +51,7 @@ The AI's original values are never changed. Staff edits are kept separately in `
 - `staff_values`: `null` until someone edits; then `{"category": ..., "priority": ..., "support_option": ...}`, where a field that was not edited is `null`. If staff clear every edited field, `staff_values` goes back to `null` **(added)**.
 - `edited_at` is also the suggestion's version: every edit gives a strictly later value, and edit, approve and reject must send it back as `expected_edited_at` (see below).
 - `safety_flags` (US10b) lists `medical_advice` and/or `approval_claim` found in the AI's own text; empty when none.
+- Email addresses and phone-number-like digits in the AI's text are shown as `[email removed]` or `[phone number removed]` (US10b); the stored text is kept.
 - `edited_by` and `reviewed_by` are staff user IDs, as in duplicate reviews. `created_by` (the staff user who generated the suggestion) is **(added)**.
 - `request_updated_at` is the request's `updated_at` when the AI assessed it. Approval is refused if the request has changed since then (see below).
 - There is no `booking_id`: a suggestion never creates or records a booking.
@@ -92,16 +93,16 @@ Body: `expected_edited_at` and a non-empty subset of `{"category", "priority", "
 
 ## POST /api/ai/suggestions/{id}/approve
 
-Body: `{"expected_edited_at": ...}` and nothing else. Approval never creates a booking.
+Body: `{"expected_edited_at": ...}`, plus `"safety_review": {"category": ..., "priority": ...}` for a flagged suggestion (step 3), and nothing else. Approval never creates a booking.
 
 1. For category and priority, the staff value is used where there is one, otherwise the AI's value, field by field.
 2. If either is still `null`, approval is refused with a `409`. The code name `suggestion_not_ready` is **(added)**.
-3. If the suggestion has `safety_flags` and staff have not written their own support option, approval is refused with `409 suggestion_flagged` (US10b): a flagged suggestion is never approved unchanged. Correcting only the category or priority is not enough.
+3. If the suggestion has `safety_flags`, approval is refused with `409 suggestion_flagged` (US10b) until staff have written their own support option **and** the body has a `safety_review` naming the category and priority from step 1; `error.fields` says which is missing. A `safety_review`, when sent, must equal those values, otherwise `409 safety_review_mismatch`. A flagged suggestion is never approved unchanged, and the approver confirms exactly what changes on the request (Jude's review on PR #27).
 4. Approval is refused with `409 request_not_open` if the request is no longer `open` or `in_progress`, and otherwise with `409 request_changed` if the request's `updated_at` is no longer the suggestion's `request_updated_at`. Both checks run inside the write transaction, in that order.
 5. The request's category and priority are updated and the suggestion is marked approved, in one transaction. The request's status is not changed **(added)**.
 
 - `200` with the suggestion object (`status: "approved"`, `reviewed_by`, `reviewed_at`).
-- `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`; `409 suggestion_changed`; `409 suggestion_not_ready`; `409 suggestion_flagged`; `409 request_not_open`; `409 request_changed`.
+- `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`; `409 suggestion_changed`; `409 suggestion_not_ready`; `409 suggestion_flagged`; `409 safety_review_mismatch`; `409 request_not_open`; `409 request_changed`.
 - `409 active_booking_conflict` when the request has an active booking and the approved category is not `cooling_space`, under the same rule as `PATCH /api/requests/{id}`. Nothing changes.
 - The decision, staff user and time are saved on the suggestion (`reviewed_by`, `reviewed_at`). The change to the request is audited as `request.updated` (only when category or priority change) and the decision as `suggestion.approved`, in the same transaction. The support option staff act on afterwards is `staff_values.support_option` where set, otherwise the AI's; both stay on the suggestion.
 
@@ -128,7 +129,7 @@ Staff can always manage requests and bookings without the AI, through `PATCH /ap
 
 ## Known limitation
 
-`edited_by` and `edited_at` keep only the last edit. If two staff users edit the same suggestion, the first one is not kept in the suggestion. The AI's original values and the final values are always kept. Accepted for now.
+`edited_by` and `edited_at` keep only the last edit: after staff B edits a suggestion that staff A edited before, only B is recorded on it. The AI's original values and the final values are always kept. Accepted for now.
 
 ## Open questions
 
