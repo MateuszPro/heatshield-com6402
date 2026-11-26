@@ -3,7 +3,7 @@
   "info": {
     "title": "HeatShield Flask API",
     "version": "0.4",
-    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. The AI suggestion endpoint returns an unconfirmed suggestion only; AI approval, editing and rejection are managed separately from this API contract."
+    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. AI suggestions are saved as pending for staff review and never change a request or booking by themselves; staff editing, approval and rejection are added in US08b part 2."
   },
   "servers": [
     {
@@ -2130,10 +2130,10 @@
         "tags": [
           "AI suggestions"
         ],
-        "summary": "Create an unconfirmed AI suggestion for a support request",
-        "description": "Requires `requests:read`. Reads the stored description, category, area and town of one support request and returns a suggestion for staff review. The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. A suggestion is a recommendation only: it is not stored and never changes a request, booking or audit record. Every suggestion is labelled `recorded_ai_output` (a saved output of a real AI model) or `test_fixture` (text written by the team for testing). This version uses saved outputs and does not call a live AI service. Priority is for organising support, not a medical assessment. A deleted request is treated as missing. If the AI fails or returns an invalid response, the response is discarded and staff continue manually.",
+        "summary": "Create and save an AI suggestion for staff review",
+        "description": "Requires `requests:write`. Reads the stored description, category, area and town of one support request, asks the AI adapter for a suggestion and saves it as `pending` for staff review (US08b). The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. Saving a suggestion never changes the request, its bookings or the audit history. Only one suggestion per request can be pending; staff review it before asking for another. Every suggestion is labelled `recorded_ai_output` (a saved output of a real AI model) or `test_fixture` (text written by the team for testing). This version uses saved outputs and does not call a live AI service. Priority is for organising support, not a medical assessment. Only `open` or `in_progress` requests are sent to the AI. A deleted request is treated as missing. The request is checked again under the write lock before saving: if it was deleted, returns 404; if it changed in any way while the AI was working (including its status), nothing is saved and 409 `request_changed` is returned, so staff ask again on the current version. The assessed version is saved as `request_updated_at`. If the AI fails or returns an invalid response, nothing is saved and staff continue manually.",
         "x-required-permissions": [
-          "requests:read"
+          "requests:write"
         ],
         "requestBody": {
           "required": true,
@@ -2149,29 +2149,45 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Unconfirmed suggestion for staff review. Nothing was saved or changed.",
+          "201": {
+            "description": "Suggestion saved as pending for staff review. No request, booking or audit record changed.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AiSuggestionResponse"
+                  "$ref": "#/components/schemas/SavedAiSuggestion"
                 },
                 "example": {
+                  "id": 7,
                   "request_id": 12,
-                  "status": "proposed",
-                  "notice": "AI suggestion for staff review. It is a recommendation, not a decision, and it has not changed any request or booking. Priority is for organising support, not a medical assessment.",
-                  "suggestion": {
-                    "summary": "Resident feels unwell from the heat at home and asks for help.",
-                    "category": "cooling_space",
-                    "priority": "medium",
-                    "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
-                    "support_option": "Staff to review the request and choose a cooling centre.",
-                    "missing_information": [
-                      "exact address"
-                    ],
-                    "source": "test_fixture"
-                  }
+                  "status": "pending",
+                  "source": "test_fixture",
+                  "summary": "Resident feels unwell from the heat at home and asks for help.",
+                  "category": "cooling_space",
+                  "priority": "medium",
+                  "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+                  "support_option": "Staff to confirm the resident's exact address before choosing a centre.",
+                  "missing_information": [
+                    "exact address or current location"
+                  ],
+                  "staff_values": null,
+                  "created_at": "2026-11-26T10:00:00.000Z",
+                  "created_by": "fictional-staff-7",
+                  "edited_by": null,
+                  "edited_at": null,
+                  "reviewed_by": null,
+                  "reviewed_at": null,
+                  "rejection_reason": null,
+                  "request_updated_at": "2026-11-26T09:55:00.000Z"
                 }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Relative URL of the saved suggestion.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "/api/ai/suggestions/7"
               }
             }
           },
@@ -2225,7 +2241,7 @@
             }
           },
           "409": {
-            "description": "The request has no description for the AI to read.",
+            "description": "The request has no description, is not open or in progress, changed while the AI was working, or already has a pending suggestion.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2237,6 +2253,31 @@
                       "error": {
                         "code": "request_description_missing",
                         "message": "This support request has no description for the AI to read. Add a description or manage the request manually."
+                      }
+                    }
+                  },
+                  "suggestion_already_pending": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_already_pending",
+                        "message": "This request already has a pending AI suggestion. Review it before asking for another.",
+                        "existing_suggestion_id": 7
+                      }
+                    }
+                  },
+                  "request_not_open": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_open",
+                        "message": "Only open or in-progress support requests can get an AI suggestion."
+                      }
+                    }
+                  },
+                  "request_changed": {
+                    "value": {
+                      "error": {
+                        "code": "request_changed",
+                        "message": "The support request changed while the AI was working, so the suggestion was discarded. Ask again for a suggestion on the current request."
                       }
                     }
                   }
@@ -2297,6 +2338,219 @@
                 }
               }
             }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listAiSuggestions",
+        "tags": [
+          "AI suggestions"
+        ],
+        "summary": "List saved AI suggestions",
+        "description": "Requires `requests:read`. Returns saved suggestions newest first, including approved and rejected ones so the request page can show the review history. Suggestions of a deleted request are not listed. Unknown or repeated parameters are rejected.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "description": "Only suggestions for this support request.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Only suggestions with this status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            },
+            "example": "pending"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved suggestions, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSuggestionList"
+                },
+                "example": {
+                  "count": 1,
+                  "results": [
+                    {
+                      "id": 7,
+                      "request_id": 12,
+                      "status": "pending",
+                      "source": "test_fixture",
+                      "summary": "Resident feels unwell from the heat at home and asks for help.",
+                      "category": "cooling_space",
+                      "priority": "medium",
+                      "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+                      "support_option": "Staff to confirm the resident's exact address before choosing a centre.",
+                      "missing_information": [
+                        "exact address or current location"
+                      ],
+                      "staff_values": null,
+                      "created_at": "2026-11-26T10:00:00.000Z",
+                      "created_by": "fictional-staff-7",
+                      "edited_by": null,
+                      "edited_at": null,
+                      "reviewed_by": null,
+                      "reviewed_at": null,
+                      "rejection_reason": null,
+                      "request_updated_at": "2026-11-26T09:55:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown, repeated or invalid filter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some search or filter parameters are invalid.",
+                        "fields": {
+                          "status": "Must be one of: pending, approved, rejected."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
+      }
+    },
+    "/api/ai/suggestions/{suggestion_id}": {
+      "get": {
+        "operationId": "getAiSuggestion",
+        "tags": [
+          "AI suggestions"
+        ],
+        "summary": "Read one saved AI suggestion",
+        "description": "Requires `requests:read`. A suggestion of a deleted request is hidden with its request.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "parameters": [
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive suggestion ID as ASCII decimal text. Invalid values return 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "7"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The saved suggestion.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedAiSuggestion"
+                },
+                "example": {
+                  "id": 7,
+                  "request_id": 12,
+                  "status": "pending",
+                  "source": "test_fixture",
+                  "summary": "Resident feels unwell from the heat at home and asks for help.",
+                  "category": "cooling_space",
+                  "priority": "medium",
+                  "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+                  "support_option": "Staff to confirm the resident's exact address before choosing a centre.",
+                  "missing_information": [
+                    "exact address or current location"
+                  ],
+                  "staff_values": null,
+                  "created_at": "2026-11-26T10:00:00.000Z",
+                  "created_by": "fictional-staff-7",
+                  "edited_by": null,
+                  "edited_at": null,
+                  "reviewed_by": null,
+                  "reviewed_at": null,
+                  "rejection_reason": null,
+                  "request_updated_at": "2026-11-26T09:55:00.000Z"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No suggestion has this ID, or its support request has been deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "suggestion_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_not_found",
+                        "message": "AI suggestion not found."
+                      }
+                    }
+                  },
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
           }
         }
       }
@@ -2379,6 +2633,11 @@
                   "type": "string"
                 },
                 "description": "Optional field-specific request validation errors."
+              },
+              "existing_suggestion_id": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Only on suggestion_already_pending: the ID of the pending suggestion to review."
               }
             }
           }
@@ -3127,48 +3386,230 @@
           "source": "test_fixture"
         }
       },
-      "AiSuggestionResponse": {
+      "AiStaffValues": {
+        "type": "object",
+        "nullable": true,
+        "additionalProperties": false,
+        "required": [
+          "category",
+          "priority",
+          "support_option"
+        ],
+        "description": "Staff edits, kept apart from the AI's values. Null until staff edit something; a field that was not edited is null.",
+        "properties": {
+          "category": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "cooling_space",
+              "welfare_visit",
+              "practical_assistance",
+              null
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "urgent",
+              null
+            ]
+          },
+          "support_option": {
+            "type": "string",
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "SavedAiSuggestion": {
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "id",
           "request_id",
           "status",
-          "notice",
-          "suggestion"
+          "source",
+          "summary",
+          "category",
+          "priority",
+          "reason",
+          "support_option",
+          "missing_information",
+          "staff_values",
+          "created_at",
+          "created_by",
+          "edited_by",
+          "edited_at",
+          "reviewed_by",
+          "reviewed_at",
+          "rejection_reason",
+          "request_updated_at"
         ],
+        "description": "An AI suggestion saved for staff review. The AI's values are never changed; staff edits are kept in staff_values.",
         "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
           "request_id": {
             "$ref": "#/components/schemas/RecordId"
           },
           "status": {
             "type": "string",
             "enum": [
-              "proposed"
+              "pending",
+              "approved",
+              "rejected"
             ],
-            "description": "The suggestion is not stored and has not been approved. Staff approval is a separate operation."
+            "description": "pending until staff decide. approved and rejected are final."
           },
-          "notice": {
+          "source": {
             "type": "string",
-            "description": "Reminder that the suggestion is for staff review only."
+            "enum": [
+              "recorded_ai_output",
+              "test_fixture"
+            ],
+            "description": "recorded_ai_output is a saved output of a real AI model; test_fixture is text written by the team for testing and is not AI output."
           },
-          "suggestion": {
-            "$ref": "#/components/schemas/AiSuggestion"
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Short summary of the request, written by the AI."
+          },
+          "category": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "cooling_space",
+              "welfare_visit",
+              "practical_assistance",
+              null
+            ],
+            "description": "Category suggested by the AI, or null when the request was not assessed (staff then set it). It does not change the stored request."
+          },
+          "priority": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "urgent",
+              null
+            ],
+            "description": "Operational priority for organising support, not a medical assessment, or null when the request was not assessed (staff then set it). It does not change the stored request."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Why the AI suggested this category and priority."
+          },
+          "support_option": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Support option for staff to consider. Staff decide; nothing is booked."
+          },
+          "missing_information": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "description": "Information staff still need to find out. Never empty when category or priority is null."
+          },
+          "staff_values": {
+            "$ref": "#/components/schemas/AiStaffValues"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "UTC time the suggestion was saved."
+          },
+          "created_by": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Verified staff ID that asked for the suggestion."
+          },
+          "edited_by": {
+            "type": "string",
+            "nullable": true,
+            "description": "Staff ID of the last edit (US08b part 2)."
+          },
+          "edited_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "UTC time of the last edit (US08b part 2)."
+          },
+          "reviewed_by": {
+            "type": "string",
+            "nullable": true,
+            "description": "Staff ID that approved or rejected it (US08b part 2)."
+          },
+          "reviewed_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "UTC time of approval or rejection (US08b part 2)."
+          },
+          "rejection_reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Reason given when staff rejected it (US08b part 2)."
+          },
+          "request_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The request's updated_at when the AI assessed it. A suggestion is saved only if the request did not change while the AI was working."
           }
         },
         "example": {
+          "id": 7,
           "request_id": 12,
-          "status": "proposed",
-          "notice": "AI suggestion for staff review. It is a recommendation, not a decision, and it has not changed any request or booking. Priority is for organising support, not a medical assessment.",
-          "suggestion": {
-            "summary": "Resident feels unwell from the heat at home and asks for help.",
-            "category": "cooling_space",
-            "priority": "medium",
-            "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
-            "support_option": "Staff to review the request and choose a cooling centre.",
-            "missing_information": [
-              "exact address"
-            ],
-            "source": "test_fixture"
+          "status": "pending",
+          "source": "test_fixture",
+          "summary": "Resident feels unwell from the heat at home and asks for help.",
+          "category": "cooling_space",
+          "priority": "medium",
+          "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+          "support_option": "Staff to confirm the resident's exact address before choosing a centre.",
+          "missing_information": [
+            "exact address or current location"
+          ],
+          "staff_values": null,
+          "created_at": "2026-11-26T10:00:00.000Z",
+          "created_by": "fictional-staff-7",
+          "edited_by": null,
+          "edited_at": null,
+          "reviewed_by": null,
+          "reviewed_at": null,
+          "rejection_reason": null,
+          "request_updated_at": "2026-11-26T09:55:00.000Z"
+        }
+      },
+      "AiSuggestionList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedAiSuggestion"
+            }
           }
         }
       }

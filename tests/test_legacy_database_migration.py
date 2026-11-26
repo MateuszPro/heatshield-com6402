@@ -129,14 +129,22 @@ def test_rebuilt_schema_matches_fresh_alembic_schema(legacy_path, tmp_path):
     fresh = tmp_path / 'fresh.sqlite3'
     config = Config(str(ROOT / 'alembic.ini'))
     config.attributes['database_path'] = str(fresh)
-    command.upgrade(config, 'head')
+    command.upgrade(config, migration.BASELINE_REVISION)
     migration.migrate(legacy_path)
     assert business_schema(legacy_path) == business_schema(fresh)
-    # Alembic recognises the migrated baseline and does not rebuild it again.
+    # Alembic recognises the migrated baseline and does not rebuild it again:
+    # upgrading to head only adds the later revisions (US08b: ai_suggestions).
     config.attributes['database_path'] = str(legacy_path)
     before = snapshot(legacy_path)
     command.upgrade(config, 'head')
-    assert snapshot(legacy_path) == before
+    after = snapshot(legacy_path)
+    assert {name: rows for name, rows in after['data'].items() if name != 'alembic_version'} == {
+        name: rows for name, rows in before['data'].items() if name != 'alembic_version'
+    } | {'ai_suggestions': []}
+    assert [row for row in after['schema'] if row[2] != 'ai_suggestions'] == before['schema']
+    config.attributes['database_path'] = str(fresh)
+    command.upgrade(config, 'head')
+    assert business_schema(legacy_path) == business_schema(fresh)
 
 
 def test_repeated_migration_is_a_validated_byte_for_byte_no_op(legacy_path, monkeypatch):
@@ -381,6 +389,12 @@ def test_competing_migrations_serialize_and_only_one_changes_data(legacy_path):
 
 def test_application_uses_migrated_records_and_new_fields(legacy_path):
     migration.migrate(legacy_path)
+    # Documented path: the migrated baseline is upgraded before Flask starts,
+    # because startup requires the current schema (US08b adds ai_suggestions).
+    config = Config(str(ROOT / 'alembic.ini'))
+    config.attributes['database_path'] = str(legacy_path)
+    command.upgrade(config, 'head')
+    assert query(legacy_path, 'SELECT version_num FROM alembic_version') == [('hs_0002',)]
     app = create_app({
         'TESTING': True, 'DATABASE': str(legacy_path),
         'API_JWT_SECRET': 'fictional-migration-test-secret-not-for-production',
@@ -408,6 +422,13 @@ def test_application_uses_migrated_records_and_new_fields(legacy_path):
         assert query(legacy_path, 'SELECT deleted_at IS NOT NULL FROM support_requests WHERE id=41') == [(1,)]
         assert query(legacy_path, 'SELECT COUNT(*) FROM duplicate_reviews') == [(2,)]
         assert client.get('/api/reports/summary', headers=headers).status_code == 200
+        # The new US08b table works on the upgraded database.
+        # Migrated requests have no description, so the AI is not asked about them.
+        assert client.post('/api/ai/suggestions', headers=headers,
+                           json={'request_id': 3}).status_code == 409
+        suggestion = client.post('/api/ai/suggestions', headers=headers, json={'request_id': 1000})
+        assert suggestion.status_code == 201, suggestion.get_json()
+        assert query(legacy_path, 'SELECT request_id,status FROM ai_suggestions') == [(1000, 'pending')]
         assert query(legacy_path, 'PRAGMA foreign_key_check') == []
     finally:
         app.extensions['heatshield_engine'].dispose()

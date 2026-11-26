@@ -10,10 +10,10 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre closure and reassignment, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
-| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 19 implemented API operations |
+| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 21 implemented API operations |
 | GitHub Actions | Python 3.12 dependency, backend and Django test checks |
 
-Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. `POST /api/ai/suggestions` (US08a) returns an unconfirmed AI suggestion for staff review from saved test fixtures, with no live AI service; it never changes a request or booking. Storing, approving, editing and rejecting suggestions (US08b) and the AI evaluation workflow are not implemented yet.
+Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. `POST /api/ai/suggestions` (US08a, US08b) saves an AI suggestion as pending for staff review, from saved test fixtures with no live AI service; it never changes a request or booking. `GET /api/ai/suggestions` and `GET /api/ai/suggestions/{id}` list and show saved suggestions. Approving, editing and rejecting suggestions (US08b part 2) and the AI evaluation workflow are not implemented yet.
 
 The application is an educational prototype using **fictional information only**. It is not an emergency-response or clinical decision-making system.
 
@@ -240,9 +240,21 @@ python -m scripts.stamp_current_schema --database "$flaskDb"
 ```
 
 This separate command verifies the exact business schema, database integrity
-and foreign keys before writing only the baseline revision marker. An unknown
-or incomplete schema is rejected. Do not use Alembic `stamp` directly to bypass
-verification.
+and foreign keys before writing only a revision marker: `hs_0001` for a database
+with the five baseline tables (created before US08b), or the latest revision for
+a database that already has every current table. An unknown or incomplete schema
+is rejected. Do not use Alembic `stamp` directly to bypass verification.
+
+**Apply later revisions after either procedure.** Both procedures leave a
+pre-US08b database at `hs_0001`. With writers still stopped, run:
+
+```powershell
+python -m alembic -c alembic.ini -x "db=$flaskDb" upgrade head
+```
+
+This applies `hs_0002` (US08b), which only adds the `ai_suggestions` table and
+its indexes; existing tables and records are not changed. Flask's startup check
+requires the current schema, so run this before the verification below.
 
 **Verify the selected database after either procedure:**
 
@@ -267,8 +279,7 @@ print('Database integrity and Flask startup verified.')
 '@ | python - "$flaskDb"
 ```
 
-The current revision should be `hs_0001` until a later reviewed revision is
-applied. Restart Flask with its database configuration pointing to this same
+The current revision should now be `hs_0002`. Restart Flask with its database configuration pointing to this same
 file. Keep the backup until the application's workflows have been checked.
 
 **New empty Flask database:** before starting the API, run:
@@ -284,6 +295,9 @@ Without `-x db=...`, Alembic uses the default Flask instance database (or
 another new file explicitly. Application startup can also create a genuinely
 empty database; use the validated registration command above to adopt that
 schema into Alembic.
+
+**A Flask database already registered with Alembic before US08b** (revision
+`hs_0001`): back it up, stop writers and run the `upgrade head` command above.
 
 **Future schema change:** update `models.py`, then create and inspect a versioned
 migration (including any required data backfill and preservation of constraints):
