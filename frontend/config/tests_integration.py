@@ -7,10 +7,11 @@
 
 import json
 import os
+import sqlite3
 import ssl
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from email.message import Message
 from io import BytesIO
 from pathlib import Path
@@ -29,9 +30,11 @@ from django.contrib.auth.models import Group
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
+from . import ai_review_api
 from .flask_client import FlaskAPIError, get_cooling_centres
 from .api_tokens import issue_booking_token, issue_request_token
 from .api import APIError, APIUnavailable, create_booking, request_json
+from .forms import CLEAR_STAFF_VALUE
 
 
 def flask_response(flask_app, outgoing):
@@ -72,6 +75,35 @@ def synthetic_transport(status=200, location=None):
               side_effect=do_open),
     ):
         yield calls
+
+
+class StaticAdapter:
+    """Return one team-written output instead of calling a live AI service."""
+
+    def __init__(self, output):
+        self.output = output
+        self.received = None
+
+    def suggest(self, ai_input):
+        self.received = ai_input
+        return dict(self.output)
+
+
+SAFE_AI_OUTPUT = {
+    "summary": "Resident needs help staying cool at home.",
+    "category": "cooling_space",
+    "priority": "medium",
+    "reason": "The fictional request describes heat at home.",
+    "support_option": "Staff to confirm the exact location.",
+    "missing_information": ["exact address or current location"],
+    "source": "test_fixture",
+}
+FLAGGED_AI_OUTPUT = {
+    **SAFE_AI_OUTPUT,
+    "summary": "A place has been booked automatically for this resident.",
+    "support_option": "Take 2 paracetamol and rest.",
+}
+DESCRIPTION = "My flat is very hot and I would like somewhere cooler to sit."
 
 
 @override_settings(
@@ -153,6 +185,62 @@ class RequestInterfaceIntegrationTests(TestCase):
             record = updated.get_json()
         return record
 
+    def flask_headers(self):
+        return {"Authorization": f"Bearer {issue_request_token(self.editor)}"}
+
+    def current_request(self):
+        response = self.flask.test_client().get(
+            f"/api/requests/{self.record['id']}", headers=self.flask_headers()
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()
+
+    def current_suggestion(self, suggestion_id=None, expected_count=None):
+        client = self.flask.test_client()
+        if suggestion_id is not None:
+            response = client.get(
+                f"/api/ai/suggestions/{suggestion_id}", headers=self.flask_headers()
+            )
+            self.assertEqual(response.status_code, 200)
+            return response.get_json()
+        response = client.get(
+            f"/api/ai/suggestions?request_id={self.record['id']}",
+            headers=self.flask_headers(),
+        )
+        self.assertEqual(response.status_code, 200)
+        results = response.get_json()["results"]
+        if expected_count is None:
+            self.assertTrue(results)
+        else:
+            self.assertEqual(len(results), expected_count)
+        return results[0]  # newest first
+
+    def prepare_ai_request(self, output, category="welfare_visit", priority="low"):
+        updated = self.flask.test_client().patch(
+            f"/api/requests/{self.record['id']}", headers=self.flask_headers(),
+            json={"description": DESCRIPTION, "category": category, "priority": priority},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.flask.config["AI_ADAPTER"] = StaticAdapter(output)
+        return updated.get_json()
+
+    def post_suggestion_action(self, action, suggestion_id=None, expected=None, **fields):
+        data = {"action": action}
+        if suggestion_id is not None:
+            data["suggestion_id"] = suggestion_id
+        if expected is not None:
+            data["expected_edited_at"] = expected
+        data.update(fields)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            return self.client.post(
+                reverse("suggestion-action", args=[self.record["id"]]),
+                data=data, follow=True,
+            )
+
+    def booking_rows(self):
+        with closing(sqlite3.connect(self.flask.config["DATABASE"])) as connection:
+            return connection.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
+
     def test_anonymous_and_unauthorised_staff_cannot_view_requests(self):
         response = self.client.get("/requests/")
         self.assertEqual(response.status_code, 302)
@@ -222,6 +310,284 @@ class RequestInterfaceIntegrationTests(TestCase):
             "/api/requests", headers={"Authorization": sent.get_header("Authorization")}
         ).get_json()["results"][0]
         self.assertEqual(current["status"], "in_progress")
+
+    @override_settings(HEATSHIELD_AI_REVIEW_ENABLED=True)
+    def test_ai_generation_and_retrieval_use_merged_flask_api(self):
+        before = self.prepare_ai_request(SAFE_AI_OUTPUT)
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            generated = self.client.post(
+                reverse("suggestion-action", args=[self.record["id"]]),
+                {"action": "generate"}, follow=True,
+            )
+            self.assertContains(generated, "Suggestion generated and awaiting staff review.")
+            self.assertContains(generated, "Team-written test fixture")
+            self.assertContains(generated, "Review history")
+            duplicate = self.client.post(
+                reverse("suggestion-action", args=[self.record["id"]]),
+                {"action": "generate"}, follow=True,
+            )
+        self.assertContains(duplicate, "A suggestion is already awaiting review.")
+        suggestion = self.current_suggestion(expected_count=1)
+        self.assertEqual(suggestion["status"], "pending")
+        self.assertEqual(suggestion["request_updated_at"], before["updated_at"])
+        self.assertEqual(suggestion["safety_flags"], [])
+        self.assertEqual(self.current_request(), before)
+
+    @override_settings(HEATSHIELD_AI_REVIEW_ENABLED=True)
+    def test_flagged_suggestion_is_reviewed_then_approved_without_booking(self):
+        self.client.force_login(self.editor)
+        before = self.prepare_ai_request(FLAGGED_AI_OUTPUT)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            self.client.post(
+                reverse("suggestion-action", args=[self.record["id"]]),
+                {"action": "generate"}, follow=True,
+            )
+        created = self.current_suggestion()
+        self.assertEqual(created["safety_flags"], ["medical_advice", "approval_claim"])
+        self.assertEqual(created["status"], "pending")
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            page = self.client.get(
+                reverse("request-detail", args=[self.record["id"]]),
+                {"suggestion": created["id"]},
+            )
+        self.assertContains(page, "Medical or treatment advice")
+        self.assertContains(page, "Claims the request was already approved or booked")
+        self.assertContains(page, "A staff-written support option and an explicit confirmation")
+        self.assertContains(page, "I confirm approval will apply Cooling space and Medium")
+
+        blocked = self.post_suggestion_action(
+            "approve", created["id"], created["edited_at"],
+            confirm="on", safety_confirm="on",
+        )
+        self.assertContains(blocked, "Replace the AI support option")
+        self.assertEqual(self.current_suggestion(created["id"])["status"], "pending")
+        self.assertEqual(self.current_request(), before)
+
+        # The backend gate is authoritative even if a client skips the form check.
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            with self.assertRaises(APIError) as raised:
+                ai_review_api.decide_suggestion(
+                    self.editor, self.record["id"], created["id"], "approve",
+                    {"expected_edited_at": None, "safety_review": {
+                        "category": "cooling_space", "priority": "medium",
+                    }},
+                )
+        self.assertEqual(raised.exception.code, "suggestion_flagged")
+        self.assertEqual(set(raised.exception.fields), {"support_option"})
+
+        edited = self.post_suggestion_action(
+            "edit", created["id"], created["edited_at"],
+            support_option="Staff to phone the resident first.",
+        )
+        self.assertContains(edited, "Suggestion edits saved")
+        amended = self.current_suggestion(created["id"])
+        self.assertEqual(amended["staff_values"]["support_option"],
+                         "Staff to phone the resident first.")
+        self.assertEqual(amended["safety_flags"], ["medical_advice", "approval_claim"])
+
+        self.requests.clear()
+        approved = self.post_suggestion_action(
+            "approve", amended["id"], amended["edited_at"],
+            confirm="on", safety_confirm="on",
+        )
+        self.assertContains(approved, "Suggestion approved")
+        sent = next(req for req in self.requests if req.full_url.endswith("/approve"))
+        claims = jwt.decode(
+            sent.get_header("Authorization").removeprefix("Bearer "),
+            settings.HEATSHIELD_API_JWT_SECRET, algorithms=["HS256"],
+            issuer="heatshield-django", audience="heatshield-flask",
+        )
+        self.assertEqual(set(claims["permissions"]), {"requests:read", "requests:write"})
+        body = json.loads(sent.data)
+        self.assertEqual(body, {
+            "expected_edited_at": amended["edited_at"],
+            "safety_review": {"category": "cooling_space", "priority": "medium"},
+        })
+
+        decided = self.current_suggestion(amended["id"])
+        self.assertEqual(decided["status"], "approved")
+        self.assertEqual(decided["reviewed_by"], str(self.editor.pk))
+        after = self.current_request()
+        self.assertEqual((after["category"], after["priority"]), ("cooling_space", "medium"))
+        self.assertEqual(after["status"], before["status"])
+        self.assertGreater(after["updated_at"], before["updated_at"])
+        self.assertEqual(self.booking_rows(), 0)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            page = self.client.get(
+                reverse("request-detail", args=[self.record["id"]]),
+                {"suggestion": decided["id"]},
+            )
+        self.assertContains(page, "Approval does not create a booking")
+
+    @override_settings(HEATSHIELD_AI_REVIEW_ENABLED=True)
+    def test_partial_edits_clearing_and_stale_versions_use_flask_contract(self):
+        self.client.force_login(self.editor)
+        self.prepare_ai_request(SAFE_AI_OUTPUT)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            self.client.post(
+                reverse("suggestion-action", args=[self.record["id"]]),
+                {"action": "generate"}, follow=True,
+            )
+        created = self.current_suggestion()
+
+        result = self.post_suggestion_action(
+            "edit", created["id"], created["edited_at"], priority="urgent",
+        )
+        self.assertContains(result, "Suggestion edits saved")
+        partial = self.current_suggestion(created["id"])
+        self.assertEqual(partial["staff_values"], {
+            "category": None, "priority": "urgent", "support_option": None,
+        })
+        self.assertEqual(partial["category"], "cooling_space")
+        self.assertEqual(partial["edited_by"], str(self.editor.pk))
+
+        result = self.post_suggestion_action(
+            "edit", partial["id"], partial["edited_at"],
+            category="welfare_visit", support_option="Staff to phone first.",
+        )
+        self.assertContains(result, "Suggestion edits saved")
+        amended = self.current_suggestion(created["id"])
+        self.assertEqual(amended["staff_values"], {
+            "category": "welfare_visit", "priority": "urgent",
+            "support_option": "Staff to phone first.",
+        })
+
+        result = self.post_suggestion_action(
+            "edit", amended["id"], amended["edited_at"], category=CLEAR_STAFF_VALUE,
+        )
+        self.assertContains(result, "Suggestion edits saved")
+        cleared = self.current_suggestion(created["id"])
+        self.assertEqual(cleared["staff_values"]["category"], None)
+        self.assertEqual(cleared["staff_values"]["priority"], "urgent")
+        self.assertEqual(cleared["staff_values"]["support_option"], "Staff to phone first.")
+
+        stale = cleared["edited_at"]
+        concurrent = self.flask.test_client().patch(
+            f"/api/ai/suggestions/{created['id']}", headers=self.flask_headers(),
+            json={"priority": "high", "expected_edited_at": stale},
+        )
+        self.assertEqual(concurrent.status_code, 200)
+        result = self.post_suggestion_action(
+            "edit", created["id"], stale, support_option="A second staff option.",
+        )
+        self.assertContains(result, "The suggestion changed after you opened it")
+        unchanged = self.current_suggestion(created["id"])
+        self.assertEqual(unchanged["staff_values"]["support_option"], "Staff to phone first.")
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            with self.assertRaises(APIError) as raised:
+                ai_review_api.edit_suggestion(
+                    self.editor, self.record["id"], created["id"],
+                    {"priority": "low", "expected_edited_at": stale},
+                )
+        self.assertEqual(raised.exception.code, "suggestion_changed")
+
+        current = self.current_suggestion(created["id"])
+        result = self.post_suggestion_action(
+            "edit", created["id"], current["edited_at"],
+            priority=CLEAR_STAFF_VALUE, clear_support_option="on",
+        )
+        self.assertContains(result, "Suggestion edits saved")
+        all_cleared = self.current_suggestion(created["id"])
+        self.assertIsNone(all_cleared["staff_values"])
+        self.assertEqual(all_cleared["category"], "cooling_space")
+        self.assertEqual(all_cleared["priority"], "medium")
+        self.assertEqual(all_cleared["support_option"], "Staff to confirm the exact location.")
+
+    @override_settings(HEATSHIELD_AI_REVIEW_ENABLED=True)
+    def test_reject_then_regenerate_and_stale_request_are_handled(self):
+        self.client.force_login(self.editor)
+        self.prepare_ai_request(SAFE_AI_OUTPUT)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            self.client.post(
+                reverse("suggestion-action", args=[self.record["id"]]),
+                {"action": "generate"}, follow=True,
+            )
+        created = self.current_suggestion()
+        before = self.current_request()
+
+        rejected = self.post_suggestion_action(
+            "reject", created["id"], created["edited_at"], reason="Need more detail.",
+        )
+        self.assertContains(rejected, "Suggestion rejected. The request was not changed")
+        decided = self.current_suggestion(created["id"])
+        self.assertEqual(decided["status"], "rejected")
+        self.assertEqual(decided["rejection_reason"], "Need more detail.")
+        self.assertEqual(decided["reviewed_by"], str(self.editor.pk))
+        self.assertEqual(self.current_request(), before)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            regenerated = self.client.post(
+                reverse("suggestion-action", args=[self.record["id"]]),
+                {"action": "generate"}, follow=True,
+            )
+        self.assertContains(regenerated, "Suggestion generated")
+        newest = self.current_suggestion()
+        self.assertNotEqual(newest["id"], created["id"])
+        self.assertEqual(newest["status"], "pending")
+
+        changed = self.flask.test_client().patch(
+            f"/api/requests/{self.record['id']}", headers=self.flask_headers(),
+            json={"priority": "high"},
+        )
+        self.assertEqual(changed.status_code, 200)
+        stale = self.post_suggestion_action(
+            "approve", newest["id"], newest["edited_at"],
+            confirm="on", safety_confirm="on",
+        )
+        self.assertContains(stale, "older version of the request")
+        self.assertEqual(self.current_suggestion(newest["id"])["status"], "pending")
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            with self.assertRaises(APIError) as raised:
+                ai_review_api.decide_suggestion(
+                    self.editor, self.record["id"], newest["id"], "approve",
+                    {"expected_edited_at": newest["edited_at"], "safety_review": {
+                        "category": "cooling_space", "priority": "medium",
+                    }},
+                )
+        self.assertEqual(raised.exception.code, "request_changed")
+
+    @override_settings(HEATSHIELD_AI_REVIEW_ENABLED=True)
+    def test_legacy_contact_details_are_masked_but_stored_text_is_kept(self):
+        self.client.force_login(self.editor)
+        self.prepare_ai_request(SAFE_AI_OUTPUT)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            self.client.post(
+                reverse("suggestion-action", args=[self.record["id"]]),
+                {"action": "generate"}, follow=True,
+            )
+        created = self.current_suggestion()
+        raw = {
+            "summary": "Legacy note for legacy@example.org.",
+            "reason": "Call 07700900666 before visiting.",
+            "support_option": "Email legacy@example.org or phone 07700900666.",
+        }
+        with closing(sqlite3.connect(self.flask.config["DATABASE"])) as connection:
+            with connection:
+                connection.execute(
+                    "UPDATE ai_suggestions SET summary = ?, reason = ?, support_option = ? "
+                    "WHERE id = ?",
+                    (raw["summary"], raw["reason"], raw["support_option"], created["id"]),
+                )
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            page = self.client.get(
+                reverse("request-detail", args=[self.record["id"]]),
+                {"suggestion": created["id"]},
+            )
+        self.assertContains(page, "[email removed]")
+        self.assertContains(page, "[phone number removed]")
+        self.assertNotContains(page, "legacy@example.org")
+        self.assertNotContains(page, "07700900666")
+        shown = self.current_suggestion(created["id"])
+        self.assertEqual(shown["summary"], "Legacy note for [email removed].")
+        self.assertEqual(shown["reason"], "Call [phone number removed] before visiting.")
+        with closing(sqlite3.connect(self.flask.config["DATABASE"])) as connection:
+            stored = connection.execute(
+                "SELECT summary, reason, support_option FROM ai_suggestions WHERE id = ?",
+                (created["id"],),
+            ).fetchone()
+        self.assertEqual(stored, tuple(raw.values()))
 
     def test_dashboard_counts_statuses_and_links_to_matching_requests(self):
         in_progress = self.create_request_with_status("Fictional In Progress", "in_progress")
