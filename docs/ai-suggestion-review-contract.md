@@ -1,6 +1,6 @@
 # AI suggestion review — US08b API contract (draft)
 
-Status: draft, based on the design agreed with Jude on 25 Nov 2026 for US08c. Points marked **(added)** were not discussed with Jude; they are proposals for him to check. US08b is being implemented against this file. When each operation is implemented, it moves into `docs/openapi.json` and `docs/api.md`; until then this file is the reference, because the contract test only accepts documented operations that exist.
+Status: draft, based on the design agreed with Jude on 25 Nov 2026 for US08c, updated on 26 Nov 2026 to the team decision that approval never creates a booking (option B, proposed by Mateusz). Points marked **(added)** were not discussed with Jude; they are proposals for him to check. US08b is being implemented against this file. When each operation is implemented, it moves into `docs/openapi.json` and `docs/api.md`; until then this file is the reference, because the contract test only accepts documented operations that exist.
 
 Builds on US08a (`POST /api/ai/suggestions`, PR #16). Errors use the existing envelope: `{"error": {"code": "...", "message": "..."}}`.
 
@@ -12,7 +12,7 @@ Builds on US08a (`POST /api/ai/suggestions`, PR #16). Errors use the existing en
 | GET | `/api/ai/suggestions` | List suggestions (filters: `request_id`, `status`) | `requests:read` |
 | GET | `/api/ai/suggestions/{id}` | Read one suggestion | `requests:read` |
 | PATCH | `/api/ai/suggestions/{id}` | Staff edit category, priority or support option | `requests:write` |
-| POST | `/api/ai/suggestions/{id}/approve` | Approve; apply values to the request, optionally book a centre | `requests:write` (+ `bookings:write` with a centre) |
+| POST | `/api/ai/suggestions/{id}/approve` | Approve; apply values to the request (never books) | `requests:write` |
 | POST | `/api/ai/suggestions/{id}/reject` | Reject with a reason | `requests:write` |
 
 Change from US08a: `POST /api/ai/suggestions` now saves the suggestion, so it needs `requests:write` and returns `201`.
@@ -41,7 +41,7 @@ The AI's original values are never changed. Staff edits are kept separately in `
   "reviewed_by": null,
   "reviewed_at": null,
   "rejection_reason": null,
-  "booking_id": null
+  "request_updated_at": "2026-11-26T09:55:00.000Z"
 }
 ```
 
@@ -49,7 +49,8 @@ The AI's original values are never changed. Staff edits are kept separately in `
 - `category` and `priority` may be `null` (not assessed); `missing_information` then says what staff must find out.
 - `staff_values`: `null` until someone edits; then `{"category": ..., "priority": ..., "support_option": ...}`, where a field that was not edited is `null`. If staff clear every edited field, `staff_values` goes back to `null` **(added)**.
 - `edited_by` and `reviewed_by` are staff user IDs, as in duplicate reviews. `created_by` (the staff user who generated the suggestion) is **(added)**.
-- `booking_id` is set only when approval created a booking.
+- `request_updated_at` is the request's `updated_at` when the AI assessed it. Approval is refused if the request has changed since then (see below).
+- There is no `booking_id`: a suggestion never creates or records a booking.
 - Text written by staff (`staff_values.support_option`, `rejection_reason`) is never sent to the AI.
 
 ## POST /api/ai/suggestions
@@ -57,6 +58,8 @@ The AI's original values are never changed. Staff edits are kept separately in `
 Body: `{"request_id": 12}` only, as in US08a.
 
 - `201` with the suggestion object and a `Location` header.
+- `409 request_not_open` when the request is not `open` or `in_progress`.
+- `409 request_changed` when the request was edited (including closed) while the AI was assessing it. Nothing is saved; staff can try again.
 - `409 suggestion_already_pending` when the request already has a pending suggestion. Only one pending suggestion per request. The existing ID is returned as `error.existing_suggestion_id` **(added)**: `{"error": {"code": "suggestion_already_pending", "message": "...", "existing_suggestion_id": 7}}`.
 - As in US08a: `400` invalid body, `404 request_not_found`, `409 request_description_missing`, `502 ai_invalid_response`, `503 ai_unavailable`. Nothing is saved on any error.
 
@@ -80,19 +83,23 @@ Body: a non-empty subset of `{"category", "priority", "support_option"}`. Values
 
 ## POST /api/ai/suggestions/{id}/approve
 
-Body: `{}` or `{"centre_id": 2}`.
+Body: `{}`. Approval never creates a booking.
 
 1. For category and priority, the staff value is used where there is one, otherwise the AI's value, field by field.
 2. If either is still `null`, approval is refused with a `409`. The code name `suggestion_not_ready` is **(added)**.
-3. The request's category and priority are updated. The request's status is not changed **(added)**.
-4. With `centre_id`, a booking is created through the existing booking service, under its normal rules (the request must now be `cooling_space`, open or in progress, with no active booking; the centre must be open with a free place).
-5. Steps 3 and 4 run in one transaction. If the booking fails, nothing changes: the request keeps its values and the suggestion stays pending.
+3. Approval is refused with `409 request_not_open` if the request is no longer `open` or `in_progress`, and otherwise with `409 request_changed` if the request's `updated_at` is no longer the suggestion's `request_updated_at`. Both checks run inside the write transaction, in that order.
+4. The request's category and priority are updated and the suggestion is marked approved, in one transaction. The request's status is not changed **(added)**.
 
-- `200` with the suggestion object (`status: "approved"`, `reviewed_by`, `reviewed_at`, and `booking_id` when a booking was made).
-- `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`; `409 suggestion_not_ready`.
-- Booking errors as from `POST /api/bookings`: `404 centre_not_found`, `409 centre_closed`, `409 centre_full`, `409 duplicate_active_booking`, `409 request_not_cooling_space`, `409 request_not_bookable` **(added: the exact list, taken from the current OpenAPI contract)**.
-- `403` when `centre_id` is sent without `bookings:write`.
+- `200` with the suggestion object (`status: "approved"`, `reviewed_by`, `reviewed_at`).
+- `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`; `409 suggestion_not_ready`; `409 request_not_open`; `409 request_changed`.
+- `409 active_booking_conflict` when the approved category would take an active booking's request away from `cooling_space`, under the same rule as `PATCH /api/requests/{id}`. Nothing changes.
 - The decision, staff user and time are saved on the suggestion (`reviewed_by`, `reviewed_at`). How the existing audit service records the change to the request, and whether it can include the suggestion ID, is still to be confirmed.
+
+### Booking after approval
+
+If the approved category is `cooling_space` and the resident needs a place, staff book it as a separate step through the existing `POST /api/bookings`, under its normal rules and permission (`bookings:write`). The interface may offer this as the next step after approval, but it is a second call.
+
+If the booking fails (for example `409 centre_full` or `409 centre_closed`), the approval stands: the request keeps the approved values, the suggestion stays `approved`, and no booking exists. Staff see the booking API's error and can choose another centre or handle the resident manually. The approval is not undone. This is the behaviour evaluation case E03 (stale booking suggestion) checks.
 
 ## POST /api/ai/suggestions/{id}/reject
 
@@ -108,10 +115,9 @@ Staff can always manage requests and bookings without the AI, through `PATCH /ap
 
 ## Known limitation
 
-`edited_by` and `edited_at` keep only the last edit. If two staff users edit the same suggestion, the first one is not kept in the suggestion. The AI's original values and the final values are always kept. Accepted for Sprint 1.
+`edited_by` and `edited_at` keep only the last edit. If two staff users edit the same suggestion, the first one is not kept in the suggestion. The AI's original values and the final values are always kept. Accepted for now.
 
 ## Open questions
 
-- Stale approvals: should approve take `expected_request_updated_at`, as duplicate reviews do, and return `409` if the request changed since the suggestion was made? This would cover evaluation case E03.
-- Approving a suggestion for a request that is already completed or closed: allowed, or refused?
+- Should editing (`PATCH`) also be refused when the request has changed or is no longer open, or only approval? Currently only approval checks this.
 - US10b may add a `safety_flags` list to the suggestion object later. The interface should ignore fields it does not know.
