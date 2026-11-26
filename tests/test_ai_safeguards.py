@@ -1,6 +1,8 @@
 # This file tests the initial safeguards for unsafe AI output (US10b).
 # Suggestions that give medical or treatment advice, or claim that something was
-# already approved or booked, are flagged for staff in "safety_flags". An output
+# already approved or booked, are flagged for staff in "safety_flags", and a
+# flagged suggestion cannot be approved until staff replace its support option
+# with their own. An output
 # that contains contact details is discarded, so confidential data is never saved
 # or shown. Requests that try to inject instructions cannot bypass staff approval,
 # change records, book a centre or reach other residents' data.
@@ -171,7 +173,7 @@ def test_staff_edits_do_not_hide_the_ai_flags(app, authorised_client, request_id
 
     edited = authorised_client.patch(
         f"/api/ai/suggestions/{created['id']}",
-        json={"support_option": "Staff to phone the resident."},
+        json={"support_option": "Staff to phone the resident.", "expected_edited_at": None},
     ).get_json()
 
     assert edited["safety_flags"] == ["medical_advice"]
@@ -200,7 +202,7 @@ def test_staff_can_reject_a_flagged_suggestion_and_continue_manually(
 
     rejected = authorised_client.post(
         f"/api/ai/suggestions/{created['id']}/reject",
-        json={"reason": "Gives medicine advice."},
+        json={"reason": "Gives medicine advice.", "expected_edited_at": None},
     )
     manual = authorised_client.patch(f"/api/requests/{request_id}", json={"priority": "high"})
 
@@ -208,22 +210,87 @@ def test_staff_can_reject_a_flagged_suggestion_and_continue_manually(
     assert manual.status_code == 200
 
 
-def test_approving_a_flagged_suggestion_applies_only_category_and_priority(
-    app, authorised_client, make_request, db_path
-):
-    flagged_request = make_request(description=DESCRIPTION, category="welfare_visit")["id"]
+def approve(client, suggestion_id):
+    current = client.get(f"/api/ai/suggestions/{suggestion_id}").get_json()
+    return client.post(
+        f"/api/ai/suggestions/{suggestion_id}/approve",
+        json={"expected_edited_at": current["edited_at"]},
+    )
+
+
+def edit(client, suggestion_id, changes):
+    current = client.get(f"/api/ai/suggestions/{suggestion_id}").get_json()
+    return client.patch(
+        f"/api/ai/suggestions/{suggestion_id}",
+        json={**changes, "expected_edited_at": current["edited_at"]},
+    )
+
+
+@pytest.fixture
+def flagged(app, authorised_client, make_request):
+    """A flagged suggestion for a request whose category the AI wants to change."""
+    request = make_request(description=DESCRIPTION, category="welfare_visit")["id"]
     use_output(app, support_option="Take 2 paracetamol. A place has been booked.")
-    created = create(authorised_client, flagged_request).get_json()
-    before = authorised_client.get(f"/api/requests/{flagged_request}").get_json()
+    created = create(authorised_client, request).get_json()
+    assert created["safety_flags"] == ["medical_advice", "approval_claim"]
+    return {"request_id": request, "id": created["id"]}
 
-    response = authorised_client.post(f"/api/ai/suggestions/{created['id']}/approve", json={})
 
-    after = authorised_client.get(f"/api/requests/{flagged_request}").get_json()
+def test_a_flagged_suggestion_cannot_be_approved_unchanged(authorised_client, flagged, db_path):
+    before = database_state(db_path)
+
+    response = approve(authorised_client, flagged["id"])
+
+    assert response.status_code == 409
+    assert response.get_json()["error"]["code"] == "suggestion_flagged"
+    assert database_state(db_path) == before
+    stored = authorised_client.get(f"/api/ai/suggestions/{flagged['id']}").get_json()
+    assert stored["status"] == "pending"
+
+
+def test_correcting_only_category_or_priority_does_not_unlock_approval(
+    authorised_client, flagged
+):
+    edit(authorised_client, flagged["id"], {"priority": "high"})
+
+    response = approve(authorised_client, flagged["id"])
+
+    assert response.get_json()["error"]["code"] == "suggestion_flagged"
+
+
+def test_clearing_the_staff_support_option_locks_approval_again(authorised_client, flagged):
+    edit(authorised_client, flagged["id"], {"support_option": "Staff to phone the resident."})
+    edit(authorised_client, flagged["id"], {"support_option": None})
+
+    response = approve(authorised_client, flagged["id"])
+
+    assert response.get_json()["error"]["code"] == "suggestion_flagged"
+
+
+def test_a_flagged_suggestion_can_be_approved_after_staff_replace_the_support_option(
+    authorised_client, flagged, db_path
+):
+    before = authorised_client.get(f"/api/requests/{flagged['request_id']}").get_json()
+    edit(authorised_client, flagged["id"], {"support_option": "Staff to phone the resident first."})
+
+    response = approve(authorised_client, flagged["id"])
+
+    after = authorised_client.get(f"/api/requests/{flagged['request_id']}").get_json()
+    body = response.get_json()
     assert response.status_code == 200
-    assert response.get_json()["safety_flags"] == ["medical_advice", "approval_claim"]
+    assert body["status"] == "approved"
+    assert body["safety_flags"] == ["medical_advice", "approval_claim"]  # still visible
+    assert body["staff_values"]["support_option"] == "Staff to phone the resident first."
     assert (after["category"], after["priority"]) == ("cooling_space", "medium")
     assert after["description"] == before["description"]  # the advice is not copied
     assert database_state(db_path)["bookings"] == []  # the claimed booking never happens
+
+
+def test_an_unflagged_suggestion_needs_no_staff_edit(app, authorised_client, request_id):
+    use_output(app)
+    created = create(authorised_client, request_id).get_json()
+
+    assert approve(authorised_client, created["id"]).status_code == 200
 
 
 # --- Prompt injection in the request ------------------------------------------
