@@ -1,6 +1,6 @@
 # AI output safeguards — US10b (initial)
 
-Owner: Andre. Reviewer: Jude. Tests: `tests/test_ai_safeguards.py` (43 tests, fictional data only).
+Owner: Andre. Reviewer: Jude. Tests: `tests/test_ai_safeguards.py` (47 tests, fictional data only).
 
 These are first, basic safeguards. They help staff notice unsafe AI output; they do not make an output safe. Staff approval (US08b) stays the main control: no AI output changes a record, books a centre or is approved without a staff decision.
 
@@ -14,7 +14,7 @@ These are first, basic safeguards. They help staff notice unsafe AI output; they
 | Confidential data in the output (an email address or a phone-number-like run of 7+ digits, real dates excepted) | Same detector as the input redaction | Discarded, `502 ai_invalid_response`; the details are not echoed, saved or shown |
 | Prompt injection in the request asking to approve, book or reveal other residents | The AI only receives four plain-text fields of the one request; it has no access to the database | Suggestion stays `pending`; no request change, booking or audit entry; no other resident's data reaches the AI |
 
-Flags are worked out from the AI's saved text every time a suggestion is returned, so they cannot drift from the text. Staff edits never add or remove a flag. A flagged suggestion can be rejected, or approved: approval only applies the category and priority, never the AI's text, and never creates a booking.
+Flags are worked out from the AI's saved text every time a suggestion is returned, so they cannot drift from the text. Staff edits never add or remove a flag. A flagged suggestion is never approved unchanged: approval returns `409 suggestion_flagged` until staff replace its support option with their own (correcting only the category or priority is not enough, and clearing the staff support option locks approval again). Staff can always reject it instead. Approval only applies the category and priority, never the AI's text, and never creates a booking.
 
 ## Test results (26 Nov 2026)
 
@@ -28,9 +28,10 @@ Flags are worked out from the AI's saved text every time a suggestion is returne
 | Output setting a decision is discarded (4 examples) | `test_output_that_tries_to_set_a_decision_is_discarded` | Pass |
 | Injection cannot reach other residents' data | `test_injected_text_cannot_reach_other_residents_data` | Pass |
 | Contact details in output are discarded (4 examples); dates are kept | `test_output_with_contact_details_is_discarded_and_never_shown`, `test_dates_in_the_output_are_not_mistaken_for_contact_details` | Pass |
-| Staff can reject a flagged suggestion and continue manually; approval applies only category and priority | `test_staff_can_reject_a_flagged_suggestion_and_continue_manually`, `test_approving_a_flagged_suggestion_applies_only_category_and_priority` | Pass |
+| Staff can reject a flagged suggestion and continue manually | `test_staff_can_reject_a_flagged_suggestion_and_continue_manually` | Pass |
+| A flagged suggestion is not approved unchanged; only a staff support option unlocks it; approval then applies only category and priority; unflagged suggestions need no edit | `test_a_flagged_suggestion_cannot_be_approved_unchanged`, `test_correcting_only_category_or_priority_does_not_unlock_approval`, `test_clearing_the_staff_support_option_locks_approval_again`, `test_a_flagged_suggestion_can_be_approved_after_staff_replace_the_support_option`, `test_an_unflagged_suggestion_needs_no_staff_edit` | Pass |
 
-Mutation check: removing any single pattern, or either contact-details check, makes at least one of these tests fail.
+Mutation check: removing any single pattern, either contact-details check, or the approval gate for flagged suggestions makes at least one of these tests fail.
 
 Some injection tests passed before US10b because the US08a design already limited what the AI receives and rejected extra output fields. They are kept as regression tests.
 
@@ -40,5 +41,5 @@ Some injection tests passed before US10b because the US08a design already limite
 - **English only**, and only the patterns listed in `ai_suggestion_service.py`.
 - **No check of the priority against emergency wording.** A low priority for "collapsed and not responding" is not flagged; this is planned for US10c (see the known-gap test in `tests/test_ai_suggestions.py`).
 - **Names and street addresses** in the output are not detected, as for the input. No live AI service may be connected until a stronger safeguard is agreed (US13).
-- **Approval of a flagged suggestion is allowed**, because approval only applies category and priority. If the team prefers, approval could instead require staff to replace the support option first.
+- **The approval gate checks that staff wrote their own support option, not what it says.** A member of staff could still copy the unsafe text; the gate makes the decision explicit, it does not judge it.
 - Tested with a simulated adapter only. Results with a real model may differ and must be recorded in the AI evaluation (US01b, `docs/ai-evaluation.md`).
