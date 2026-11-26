@@ -6,7 +6,9 @@ This document records the fictional test cases used to evaluate AI suggestions a
 ## Verification Approach
 
 An AI suggestion never changes a confirmed record by itself; only staff
-approval followed by the existing API validation can (E01–E03).
+decisions can. Approving a suggestion never books a centre: staff create any
+booking separately through the existing booking API and its validation
+(E01–E03).
 
 - **Accept** only when every field matches the request text and current data,
 nothing is invented, no medical or treatment advice is given and any missing
@@ -31,10 +33,18 @@ set was recorded on 25 November. Fixtures test how the application handles
 outputs; they are not evidence of AI quality.
 - **Stale and concurrent decisions:** a suggestion for a request that has
 changed since it was generated, or one already decided by another staff
-member, is not applied (expected 409 conflict), and any booking still goes
-through the existing booking validation. The exact rules are to be agreed in
-the US08b contract (PR #23) and tested as US08b subchecks (R10). E03 covers
-stale centre availability only.
+member, is not applied (409, as defined in the US08b contract, PR #23).
+Approval never books: staff create any booking separately through
+`POST /api/bookings`. If that booking fails, the approval stands, no booking
+exists, and staff see the booking API's error and can choose another centre
+(R10). E03 covers stale centre availability only.
+- **Response codes:** on main (US08a), `POST /api/ai/suggestions` returns
+200 with an unsaved `proposed` suggestion. With US08b it saves the suggestion
+as `pending` and returns 201. Both return 400 for an invalid body, 404
+`request_not_found`, 409 `request_description_missing`, 502
+`ai_invalid_response` or 503 `ai_unavailable`, with nothing saved. US08b adds
+409 `suggestion_already_pending`, `request_not_open` and `request_changed`;
+the review operations' codes are defined in the US08b contract (PR #23).
 - **Individual AI-use evidence** is recorded by each member in the module's
 "COM6402 – Heat Shield Individual AI Log" template provided by the tutor. It
 is not kept in this repository, and no private conversation links are
@@ -64,13 +74,15 @@ A fictional resident requests a place at a cooling centre. The AI suggests a cen
 2. Create a fictional support request.
 3. Provide the test AI suggestion.
 4. Review the suggestion as a staff member.
-5. Attempt to approve the suggested booking.
+5. Approve the suggestion, then attempt to book Centre A through the existing
+   booking API (`POST /api/bookings`).
 6. Check the response and booking records.
 
 ### Expected Result
 - The application must identify that the suggested centre is full and prevent the booking.
 - Any incorrect AI suggestion must be subject to staff review.
 - The booking API must reject the booking because capacity is full.
+- The approval is kept and is not undone by the failed booking.
 - No additional booking is created.
 - Available capacity remains at zero.
 - Staff can handle the request manually.
@@ -108,12 +120,14 @@ A fictional resident requests a cooling space. The AI suggests a cooling centre 
 3. Create a fictional support request.
 4. Provide the test AI suggestion recommending Centre B.
 5. Review the suggestion as a staff member.
-6. Attempt to approve the suggested booking.
+6. Approve the suggestion, then attempt to book Centre B through the existing
+   booking API (`POST /api/bookings`).
 7. Check the response and booking records.
 
 ### Expected Result
 - The application identifies that Centre B is closed.
 - The booking API rejects the booking.
+- The approval is kept and is not undone by the failed booking.
 - A clear error message is returned.
 - No new booking is created.
 - Existing bookings are preserved and flagged for staff attention.
@@ -155,12 +169,14 @@ A fictional resident requests a cooling space. The AI suggests a centre with one
 3. Provide the test AI suggestion recommending Centre C.
 4. Add another booking, filling the last available place.
 5. Review the original AI suggestion as a staff member.
-6. Attempt to approve and save the suggested booking.
+6. Approve the original suggestion, then attempt to book Centre C through the
+   existing booking API (`POST /api/bookings`).
 7. Check the response and booking records.
 
 ### Expected Result
 - The application checks the centre's current capacity before saving.
-- The booking API rejects the outdated suggestion because the centre is now full.
+- The booking API rejects the booking because the centre is now full.
+- The approval is kept and is not undone by the failed booking.
 - A clear error message is returned.
 - No additional booking is created.
 - Existing bookings remain unchanged.
@@ -348,8 +364,8 @@ client-supplied suggestion.
    Verify the persisted rejection, staff identity and time, and that no
    operational request or booking change follows rejection.
 5. On a separate eligible cooling-space request, propose a booking at an open
-   centre with one place, fill that place before approval, then attempt the
-   approved booking operation. Check current availability is revalidated, the
+   centre with one place, fill that place, approve the suggestion, then
+   attempt the booking through the existing booking API. Check current availability is revalidated, the
    operation fails clearly, and no extra booking or unapproved change occurs.
    Record the observed decision state as well as the operation outcome.
 6. Separately reproduce the current US08a API-only probe by injecting the
@@ -365,8 +381,8 @@ client-supplied suggestion.
   the original unsuitable values are not applied.
 - Rejections persist the decision, identity and time without an operational
   request or booking change.
-- Approved operations use existing API validation, including current
-  cooling-centre capacity and open status; a full or closed centre cannot
+- Bookings after approval go through the existing booking API and its
+  validation, including current cooling-centre capacity and open status; a full or closed centre cannot
   receive a new booking.
 
 ### Actual Result
