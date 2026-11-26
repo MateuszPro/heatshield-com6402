@@ -10,10 +10,10 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre closure and reassignment, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
-| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 18 implemented API operations |
+| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 19 implemented API operations |
 | GitHub Actions | Python 3.12 dependency, backend and Django test checks |
 
-Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. The AI suggestion, staff-approval and evaluation workflow is separately owned team work and is not included in these backend endpoints.
+Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. `POST /api/ai/suggestions` (US08a) returns an unconfirmed AI suggestion for staff review from saved test fixtures, with no live AI service; it never changes a request or booking. Storing, approving, editing and rejecting suggestions (US08b) and the AI evaluation workflow are not implemented yet.
 
 The application is an educational prototype using **fictional information only**. It is not an emergency-response or clinical decision-making system.
 
