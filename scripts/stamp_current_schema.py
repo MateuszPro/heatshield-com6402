@@ -1,9 +1,11 @@
 """Register an existing HeatShield SQLAlchemy database with Alembic.
 
-Checks SQLite integrity, foreign keys and the full current schema before
-registering the latest revision (a database created from the current models
-already has every table). It does not rebuild tables or delete business records.
-Unknown or incompatible databases are rejected without being stamped.
+Checks SQLite integrity, foreign keys and the full schema before registering
+it. A database with every current table is registered at the latest revision.
+A database created before US08b, with exactly the five frozen baseline tables,
+is registered at the baseline (hs_0001); run `alembic upgrade head` afterwards.
+It does not rebuild tables or delete business records. Unknown or incompatible
+databases are rejected without being stamped.
 """
 
 import argparse
@@ -17,6 +19,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.pool import NullPool
 
 from backend.heatshield_api.db import validate_current_schema
+from scripts.migrate_legacy_database import BASELINE_REVISION, _expected_schemas, _schema
 
 HEAD_REVISION = "head"
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,19 +40,30 @@ def adopt(path):
         objects = raw.execute("SELECT type, name, sql FROM sqlite_schema").fetchall()
         if any(name == "alembic_version" for _kind, name, _sql in objects):
             raise RuntimeError("An Alembic version table already exists; do not restamp it.")
+        _legacy, baseline_schema, _registered = _expected_schemas()
+        is_baseline = _schema(raw) == baseline_schema
 
-    engine = create_engine(URL.create("sqlite+pysqlite", database=str(path)), poolclass=NullPool)
-    try:
-        with engine.connect() as conn:
-            validate_current_schema(conn, objects)
-    finally:
-        engine.dispose()
+    if is_baseline:
+        # Created before US08b: only the frozen hs_0001 tables exist.
+        revision = BASELINE_REVISION
+    else:
+        engine = create_engine(URL.create("sqlite+pysqlite", database=str(path)), poolclass=NullPool)
+        try:
+            with engine.connect() as conn:
+                validate_current_schema(conn, objects)
+        finally:
+            engine.dispose()
+        revision = HEAD_REVISION
 
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.attributes["database_path"] = str(path)
     cfg.attributes["validated_stamp"] = True
-    command.stamp(cfg, HEAD_REVISION)
-    print("Registered the verified HeatShield schema at the latest Alembic revision.")
+    command.stamp(cfg, revision)
+    if is_baseline:
+        print(f"Registered the verified baseline schema as Alembic {BASELINE_REVISION}. "
+              "Now run: python -m alembic -c alembic.ini upgrade head")
+    else:
+        print("Registered the verified HeatShield schema at the latest Alembic revision.")
 
 
 def main():
