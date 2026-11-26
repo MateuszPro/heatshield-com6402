@@ -5,8 +5,121 @@
 # The tests use fictional accounts and a temporary database.
 
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase
+from django.contrib.auth.models import Group
+from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
+from unittest.mock import patch
+
+from .forms import CloseCentreForm, ReassignmentForm, SupportRequestForm
+
+
+class SupportRequestFormTests(SimpleTestCase):
+    def setUp(self):
+        self.data = {
+            "resident_name": "Fictional Resident",
+            "phone_number": "+44 (7700) 900-123",
+            "town_city": "Bolton",
+            "area": "Test Ward",
+            "category": "cooling_space",
+            "priority": "medium",
+            "description": "",
+        }
+
+    def test_all_categories_and_priorities_are_accepted(self):
+        for category in ("cooling_space", "welfare_visit", "practical_assistance"):
+            for priority in ("low", "medium", "high", "urgent"):
+                with self.subTest(category=category, priority=priority):
+                    form = SupportRequestForm({**self.data, "category": category, "priority": priority})
+                    self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(SupportRequestForm()["priority"].value(), "medium")
+
+    def test_required_fields_and_invalid_inputs(self):
+        for field in ("resident_name", "phone_number", "town_city", "area", "category", "priority"):
+            with self.subTest(field=field):
+                form = SupportRequestForm({**self.data, field: ""})
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
+        for field, value in (
+            ("phone_number", "07700x900123"),
+            ("phone_number", "123456"),
+            ("phone_number", "1234567890123456"),
+            ("resident_name", "x" * 101),
+            ("town_city", "x" * 101),
+            ("area", "x" * 101),
+            ("description", "x" * 2001),
+            ("description", "bad\x00text"),
+            ("category", "unsupported"),
+            ("priority", "unsupported"),
+        ):
+            with self.subTest(field=field, value=value[:20]):
+                form = SupportRequestForm({**self.data, field: value})
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
+
+
+class CloseCentreFormTests(SimpleTestCase):
+    def test_form_requires_explicit_confirmation(self):
+        form = CloseCentreForm({"centre_id": "4"})
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["confirm_closure"],
+            ["Confirm the centre closure before continuing."],
+        )
+
+    def test_form_accepts_confirmed_closure(self):
+        form = CloseCentreForm({"centre_id": "4", "confirm_closure": "on"})
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertTrue(form.cleaned_data["confirm_closure"])
+
+
+class ReassignmentFormTests(SimpleTestCase):
+    """Validate the staff-only reassignment selections."""
+
+    def setUp(self):
+        self.bookings = [{
+            "id": 8,
+            "request_id": 12,
+            "centre_name": "Fictional Closed Centre",
+        }]
+        self.centres = [{
+            "id": 4,
+            "name": "Fictional Open Centre",
+            "available_places": 2,
+        }]
+
+    def test_form_accepts_an_affected_booking_and_available_centre(self):
+        form = ReassignmentForm(
+            {"booking_id": "8", "new_centre_id": "4"},
+            bookings=self.bookings,
+            centres=self.centres,
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data, {
+            "booking_id": "8",
+            "new_centre_id": "4",
+        })
+
+    def test_form_rejects_unknown_booking_and_unavailable_centre(self):
+        form = ReassignmentForm(
+            {"booking_id": "999", "new_centre_id": "3"},
+            bookings=self.bookings,
+            centres=self.centres,
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertEqual(
+            form.errors["booking_id"], ["Choose an affected booking."]
+        )
+        self.assertEqual(
+            form.errors["new_centre_id"],
+            [
+                "This centre may be closed, full or no longer available. "
+                "Refresh to see the current destinations."
+            ],
+        )
 
 
 class StaffLoginTests(TestCase):
@@ -23,6 +136,7 @@ class StaffLoginTests(TestCase):
             password="TestPassword123!",
             is_staff=True,
         )
+        cls.staff.groups.add(Group.objects.create(name="HeatShield Request Viewers"))
 
         cls.non_staff = user_model.objects.create_user(
             username="test_resident",
@@ -70,15 +184,15 @@ class StaffLoginTests(TestCase):
     def test_staff_can_log_in(self):
         """Allow an active staff member to log in."""
 
-        response = self.client.post(
-            reverse("login"),
-            {
-                "username": "test_staff",
-                "password": "TestPassword123!",
-            },
-        )
-
-        self.assertRedirects(response, reverse("home"))
+        with patch("config.views.fetch_requests", return_value=[]):
+            response = self.client.post(
+                reverse("login"),
+                {
+                    "username": "test_staff",
+                    "password": "TestPassword123!",
+                },
+            )
+            self.assertRedirects(response, reverse("home"))
         self.assertIn("_auth_user_id", self.client.session)
 
     def test_staff_can_access_home(self):
@@ -86,9 +200,12 @@ class StaffLoginTests(TestCase):
 
         self.client.force_login(self.staff)
 
-        response = self.client.get(reverse("home"))
+        with patch("config.views.fetch_requests", return_value=[]):
+            response = self.client.get(reverse("home"))
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["request_counts"]["outstanding"], 0)
+        self.assertEqual(response.context["request_counts"]["completed"], 0)
 
     def test_non_staff_login_is_rejected(self):
         """Prevent ordinary users from logging into the staff UI."""

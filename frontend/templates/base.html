@@ -21,7 +21,7 @@
         {% if request.user.is_authenticated %}
           <div class="d-flex flex-wrap align-items-center gap-2">
             <a class="workspace-link" href="{% url 'home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}>Dashboard</a>
-            {% if request.resolver_match.url_name != 'centres' or can_view_requests %}
+            {% if can_view_requests or request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' %}
               <a class="workspace-link" href="{% url 'request-list' %}"{% if request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' %} aria-current="page"{% endif %}>Support requests</a>
             {% endif %}
             <a class="workspace-link" href="{% url 'centres' %}"{% if request.resolver_match.url_name == 'centres' %} aria-current="page"{% endif %}>Cooling centres</a>
@@ -38,10 +38,11 @@
         <strong>Local development only.</strong> Use fictional resident data and do not deploy publicly.
       </div>
       {% for message in messages %}
-        <div class="alert alert-success alert-dismissible fade show" role="status">
+        <div class="alert alert-{{ message.tags }} alert-dismissible fade show"
+             role="{% if 'warning' in message.tags %}alert{% else %}status{% endif %}">
           {{ message }}
           <button type="button" class="btn-close" data-bs-dismiss="alert"
-                  aria-label="Dismiss confirmation"></button>
+                  aria-label="Dismiss message"></button>
         </div>
       {% endfor %}
       {% block content %}{% endblock %}

@@ -116,7 +116,8 @@ def validate_current_schema(connection, objects):
         raise RuntimeError(
             'The Flask business database schema is incompatible or incomplete '
             f"({', '.join(differing)}). Existing data has not been changed. "
-            'Use a new, empty business database; automatic schema upgrades are not supported.'
+            'Follow the documented legacy migration or verified registration procedure; '
+            'application startup does not apply schema upgrades.'
         )
 
 

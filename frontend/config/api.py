@@ -108,6 +108,10 @@ def _validated_request(record):
         raise APIError(
             "invalid_api_response", "Unexpected response from the Flask API.", 502
         )
+    if record.get("description") is not None and not isinstance(record["description"], str):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
     return record
 
 
@@ -131,6 +135,16 @@ def fetch_request(user, request_id):
         if record["id"] == request_id:
             return record
     raise RequestNotFound()
+
+
+def create_support_request(user, values):
+    payload = request_json(user, "/api/requests", method="POST", payload=values)
+    record = _validated_request(payload)
+    if record["id"] <= 0 or record["status"] != "open":
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return record
 
 
 def update_request_status(user, request_id, status):
@@ -178,3 +192,99 @@ def fetch_active_booking_request_ids(user):
     return {
         booking["request_id"] for booking in bookings if booking["status"] == "active"
     }
+
+
+def _validated_booking(record):
+    if (
+        not isinstance(record, dict)
+        or type(record.get("id")) is not int
+        or type(record.get("request_id")) is not int
+        or type(record.get("centre_id")) is not int
+        or record.get("status") not in ("active", "cancelled")
+        or type(record.get("needs_reassignment")) is not bool
+        or not isinstance(record.get("created_at"), str)
+        or not isinstance(record.get("updated_at"), str)
+    ):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return record
+
+
+def fetch_active_bookings(user, request_id=None):
+    params = {"request_id": request_id} if request_id is not None else None
+    payload = request_json(
+        user, "/api/bookings", params=params, token_issuer=issue_booking_token
+    )
+    if not isinstance(payload, list):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    bookings = [_validated_booking(record) for record in payload]
+    if request_id is not None and any(b["request_id"] != request_id for b in bookings):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return [booking for booking in bookings if booking["status"] == "active"]
+
+
+def fetch_reassignment_bookings(user):
+    payload = request_json(
+        user,
+        "/api/bookings",
+        params={"needs_reassignment": "true"},
+        token_issuer=issue_booking_token,
+    )
+    if not isinstance(payload, list):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    bookings = [_validated_booking(record) for record in payload]
+    return [
+        booking for booking in bookings
+        if booking["status"] == "active" and booking["needs_reassignment"]
+    ]
+
+
+def close_cooling_centre(user, centre_id):
+    payload = request_json(
+        user,
+        f"/api/centres/{centre_id}/close",
+        method="POST",
+        token_issuer=issue_booking_token,
+    )
+    if (
+        not isinstance(payload, dict)
+        or type(payload.get("id")) is not int
+        or payload["id"] != centre_id
+        or not isinstance(payload.get("name"), str)
+        or type(payload.get("capacity")) is not int
+        or payload.get("is_open") is not False
+        or type(payload.get("available_places")) is not int
+        or payload["available_places"] != 0
+    ):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return payload
+
+
+def reassign_booking(user, booking_id, new_centre_id):
+    payload = request_json(
+        user,
+        f"/api/bookings/{booking_id}/reassign",
+        method="POST",
+        payload={"new_centre_id": new_centre_id},
+        token_issuer=issue_booking_token,
+    )
+    booking = _validated_booking(payload)
+    if (
+        booking["id"] != booking_id
+        or booking["centre_id"] != new_centre_id
+        or booking["status"] != "active"
+        or booking["needs_reassignment"]
+    ):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return booking

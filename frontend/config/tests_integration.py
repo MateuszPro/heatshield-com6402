@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from .flask_client import FlaskAPIError, get_cooling_centres
@@ -127,6 +127,32 @@ class RequestInterfaceIntegrationTests(TestCase):
         self.requests.append(outgoing)
         return flask_response(self.flask, outgoing)
 
+    def create_request_with_status(self, resident_name, status):
+        token = issue_request_token(self.editor)
+        created = self.flask.test_client().post(
+            "/api/requests",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "resident_name": resident_name,
+                "phone_number": "07700 900456",
+                "town_city": "Bolton",
+                "area": "Town Centre",
+                "category": "welfare_visit",
+                "priority": "medium",
+            },
+        )
+        self.assertEqual(created.status_code, 201)
+        record = created.get_json()
+        if status != "open":
+            updated = self.flask.test_client().patch(
+                f"/api/requests/{record['id']}",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"status": status},
+            )
+            self.assertEqual(updated.status_code, 200)
+            record = updated.get_json()
+        return record
+
     def test_anonymous_and_unauthorised_staff_cannot_view_requests(self):
         response = self.client.get("/requests/")
         self.assertEqual(response.status_code, 302)
@@ -197,6 +223,124 @@ class RequestInterfaceIntegrationTests(TestCase):
         ).get_json()["results"][0]
         self.assertEqual(current["status"], "in_progress")
 
+    def test_dashboard_counts_statuses_and_links_to_matching_requests(self):
+        in_progress = self.create_request_with_status("Fictional In Progress", "in_progress")
+        resolved = self.create_request_with_status("Fictional Resolved", "resolved")
+        self.create_request_with_status("Fictional Cancelled", "cancelled")
+        self.client.force_login(self.editor)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            dashboard = self.client.get("/")
+            open_requests = self.client.get("/requests/?status=open")
+            active_requests = self.client.get("/requests/?status=in_progress")
+            completed_requests = self.client.get("/requests/?status=resolved")
+
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(dashboard.context["request_counts"], {
+            "outstanding": 2,
+            "completed": 1,
+            "total": 4,
+        })
+        self.assertContains(dashboard, 'href="/requests/?status=open"')
+        self.assertContains(dashboard, 'href="/requests/?status=in_progress"')
+        self.assertContains(dashboard, 'href="/requests/?status=resolved"')
+        self.assertNotContains(dashboard, "Fictional Cancelled")
+        self.assertNotContains(dashboard, "Casey Example")
+        self.assertEqual(
+            [record["id"] for record in open_requests.context["requests"]],
+            [self.record["id"]],
+        )
+        self.assertEqual(
+            [record["id"] for record in active_requests.context["requests"]],
+            [in_progress["id"]],
+        )
+        self.assertEqual(
+            [record["id"] for record in completed_requests.context["requests"]],
+            [resolved["id"]],
+        )
+
+    def test_dashboard_counts_refresh_after_status_change(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            before = self.client.get("/")
+            changed = self.client.post(
+                f"/requests/{self.record['id']}/",
+                {"status": "resolved"},
+            )
+            after = self.client.get("/")
+
+        self.assertEqual(before.context["request_counts"]["outstanding"], 1)
+        self.assertEqual(before.context["request_counts"]["completed"], 0)
+        self.assertEqual(changed.status_code, 302)
+        self.assertEqual(after.context["request_counts"]["outstanding"], 0)
+        self.assertEqual(after.context["request_counts"]["completed"], 1)
+
+    def test_dashboard_shows_zero_counts_when_no_requests_exist(self):
+        deleted = self.flask.test_client().delete(
+            f"/api/requests/{self.record['id']}",
+            headers={"Authorization": f"Bearer {issue_request_token(self.editor)}"},
+        )
+        self.assertEqual(deleted.status_code, 204)
+        self.client.force_login(self.viewer)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["request_counts"], {
+            "outstanding": 0,
+            "completed": 0,
+            "total": 0,
+        })
+        self.assertContains(response, "No support requests have been created yet.")
+
+    def test_dashboard_requires_request_read_permission_without_calling_flask(self):
+        self.client.force_login(self.booking_staff)
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(
+            response,
+            "Request Viewer or Request Editor access is required.",
+            status_code=403,
+        )
+        self.assertNotContains(response, "Outstanding requests", status_code=403)
+        self.assertNotContains(response, 'href="/requests/"', status_code=403)
+        transport.assert_not_called()
+
+    def test_dashboard_api_failure_is_reported_without_upstream_details(self):
+        self.client.force_login(self.viewer)
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=URLError("fictional private network detail"),
+        ):
+            response = self.client.get("/")
+
+        self.assertContains(
+            response,
+            "Support request totals are temporarily unavailable. Refresh and try again.",
+            status_code=503,
+        )
+        self.assertNotContains(
+            response,
+            "fictional private network detail",
+            status_code=503,
+        )
+        self.assertNotContains(response, "Outstanding requests", status_code=503)
+
+    def test_request_list_rejects_invalid_dashboard_status_filter(self):
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            response = self.client.get("/requests/?status=unknown")
+
+        self.assertContains(
+            response,
+            "Choose one valid request status.",
+            status_code=400,
+        )
+        transport.assert_not_called()
+
     def test_flask_authentication_failure_is_reported(self):
         self.flask.config["API_JWT_SECRET"] = "different-test-secret-at-least-32-bytes"
         self.client.force_login(self.viewer)
@@ -204,6 +348,253 @@ class RequestInterfaceIntegrationTests(TestCase):
             response = self.client.get("/requests/")
         self.assertEqual(response.status_code, 401)
         self.assertContains(response, "Invalid or expired", status_code=401)
+
+    def test_create_permissions_and_links(self):
+        create_url = reverse("request-create")
+        self.assertEqual(self.client.get(create_url).status_code, 302)
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            self.assertNotContains(self.client.get("/"), "New support request")
+            self.assertNotContains(self.client.get("/requests/"), "New support request")
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            self.assertEqual(self.client.get(create_url).status_code, 403)
+            self.assertEqual(self.client.post(create_url, {}).status_code, 403)
+            transport.assert_not_called()
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            self.assertContains(self.client.get("/"), "New support request")
+            self.assertContains(self.client.get("/requests/"), "New support request")
+        form = self.client.get(create_url)
+        self.assertContains(form, "Create support request")
+        self.assertContains(form, 'href="/requests/"')
+        self.assertContains(form, 'name="csrfmiddlewaretoken"')
+        self.assertEqual(form.context["form"]["priority"].value(), "medium")
+
+    def test_create_for_each_category_persists_and_updates_dashboard(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            before = self.client.get("/")
+            for index, category in enumerate(("cooling_space", "welfare_visit", "practical_assistance")):
+                data = {
+                    "resident_name": f"Fictional Resident {index}",
+                    "phone_number": "07700 900456",
+                    "town_city": "Bolton",
+                    "area": "Town Centre",
+                    "category": category,
+                    "priority": "medium",
+                    "description": "Fictional details" if index == 0 else "",
+                }
+                response = self.client.post(reverse("request-create"), data)
+                self.assertEqual(response.status_code, 302)
+                self.assertRegex(response["Location"], r"^/requests/\d+/$")
+                detail = self.client.get(response["Location"])
+                self.assertContains(detail, "Support request created successfully.")
+                self.assertContains(detail, data["resident_name"])
+                self.client.get(response["Location"])
+            listing = self.client.get("/requests/")
+            after = self.client.get("/")
+        self.assertEqual(after.context["request_counts"]["outstanding"], before.context["request_counts"]["outstanding"] + 3)
+        self.assertContains(listing, "Fictional Resident 2")
+        post_calls = [req for req in self.requests if req.get_method() == "POST"]
+        self.assertEqual(len(post_calls), 3)
+        claims = jwt.decode(
+            post_calls[0].get_header("Authorization").removeprefix("Bearer "),
+            settings.HEATSHIELD_API_JWT_SECRET,
+            algorithms=["HS256"], issuer="heatshield-django", audience="heatshield-flask",
+        )
+        self.assertEqual(claims["permissions"], ["requests:read", "requests:write"])
+        stored = self.flask.test_client().get(
+            "/api/requests", headers={"Authorization": f"Bearer {issue_request_token(self.editor)}"}
+        ).get_json()["results"]
+        self.assertEqual(len(stored), 4)
+        self.assertEqual([row["category"] for row in stored[1:]], ["cooling_space", "welfare_visit", "practical_assistance"])
+        self.assertTrue(all(row["status"] == "open" and row["priority"] == "medium" for row in stored[1:]))
+        self.assertEqual(stored[1]["description"], "Fictional details")
+        self.assertIsNone(stored[2]["description"])
+        self.assertTrue(all(row["created_at"] and row["updated_at"] for row in stored[1:]))
+
+    def test_administrator_needs_editor_group_and_can_create(self):
+        user = get_user_model().objects.create_superuser(username="fictional_admin", password="example-pass")
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(reverse("request-create")).status_code, 403)
+        user.groups.add(Group.objects.get(name="HeatShield Request Editors"))
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post(reverse("request-create"), {
+                "resident_name": "Fictional Admin Request", "phone_number": "07700 900456",
+                "town_city": "Bolton", "area": "Town Centre", "category": "welfare_visit",
+                "priority": "high", "description": "",
+            })
+        self.assertEqual(response.status_code, 302)
+
+    def test_create_errors_preserve_input_without_retries(self):
+        self.client.force_login(self.editor)
+        data = {
+            "resident_name": "Fictional Resident", "phone_number": "07700 900456",
+            "town_city": "Bolton", "area": "Town Centre", "category": "welfare_visit",
+            "priority": "medium", "description": "Fictional details",
+        }
+        with patch("config.views.create_support_request") as create:
+            response = self.client.post(reverse("request-create"), {**data, "phone_number": "bad"})
+        self.assertContains(response, "Enter a valid phone number", status_code=400)
+        self.assertContains(response, 'value="Fictional Resident"', status_code=400)
+        create.assert_not_called()
+        for error, code, message in (
+            (APIError("invalid_request", "invalid", 400, {"phone_number": "Rejected by Flask"}), 400, "Rejected by Flask"),
+            (APIError("forbidden", "forbidden", 403), 403, "did not authorise"),
+            (APIError("unauthenticated", "unauthenticated", 401), 401, "did not authorise"),
+            (APIUnavailable(), 503, "It may have been saved"),
+            (APIError("invalid_api_response", "invalid", 502), 502, "It may have been saved"),
+            (APIError("redirect", "unexpected", 302), 502, "It may have been saved"),
+        ):
+            with self.subTest(code=code, message=message):
+                with patch("config.views.create_support_request", side_effect=error) as create:
+                    response = self.client.post(reverse("request-create"), data)
+                self.assertContains(response, message, status_code=code)
+                self.assertContains(response, 'value="Fictional Resident"', status_code=code)
+                self.assertContains(response, "Fictional details", status_code=code)
+                create.assert_called_once()
+
+    def test_create_shows_flask_field_errors_from_http_response(self):
+        self.client.force_login(self.editor)
+        data = {
+            "resident_name": "Fictional Resident", "phone_number": "07700 900456",
+            "town_city": "Bolton", "area": "Town Centre", "category": "welfare_visit",
+            "priority": "medium", "description": "",
+        }
+        error_body = json.dumps({
+            "error": {"code": "invalid_request", "message": "Invalid", "fields": {
+                "area": "Flask rejected this area."
+            }}
+        }).encode()
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=HTTPError("http://127.0.0.1:5000/api/requests", 400, "Bad request", {}, BytesIO(error_body)),
+        ) as transport:
+            response = self.client.post(reverse("request-create"), data)
+        self.assertContains(response, "Flask rejected this area.", status_code=400)
+        self.assertContains(response, 'value="Town Centre"', status_code=400)
+        transport.assert_called_once()
+
+    def test_create_timeout_after_flask_commit_is_not_retried(self):
+        self.client.force_login(self.editor)
+        data = {
+            "resident_name": "Fictional Timeout", "phone_number": "07700 900456",
+            "town_city": "Bolton", "area": "Town Centre", "category": "cooling_space",
+            "priority": "medium", "description": "",
+        }
+        calls = []
+
+        def commit_then_timeout(outgoing, timeout):
+            calls.append(outgoing)
+            flask_response(self.flask, outgoing)
+            raise TimeoutError("simulated lost response")
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=commit_then_timeout):
+            response = self.client.post(reverse("request-create"), data)
+        self.assertContains(response, "It may have been saved", status_code=503)
+        self.assertContains(response, "Check the support request list", status_code=503)
+        self.assertEqual(len(calls), 1)
+        records = self.flask.test_client().get(
+            "/api/requests", headers={"Authorization": f"Bearer {issue_request_token(self.editor)}"}
+        ).get_json()["results"]
+        self.assertEqual(sum(r["resident_name"] == "Fictional Timeout" for r in records), 1)
+
+    def test_create_requires_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.editor)
+        with patch("config.views.create_support_request") as create:
+            response = client.post(reverse("request-create"), {})
+        self.assertEqual(response.status_code, 403)
+        create.assert_not_called()
+
+    def test_create_from_filtered_paginated_list(self):
+        for index in range(10):
+            self.create_request_with_status(f"Fictional Resident {index}", "open")
+        self.client.force_login(self.editor)
+        data = {
+            "resident_name": "Fictional New Resident", "phone_number": "07700 900456",
+            "town_city": "Bolton", "area": "Town Centre", "category": "welfare_visit",
+            "priority": "medium", "description": "Fictional new details",
+        }
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            first = self.client.post("/requests/", {"q": "Bolton", "category": "welfare_visit"})
+            self.assertContains(first, "Showing 1–10 of 11")
+            self.assertContains(first, "New support request")
+            view = first.context["view_key"]
+            second = self.client.get("/requests/", {"page": 2, "view": view})
+            self.assertContains(second, "Showing 11–11 of 11")
+            self.assertContains(second, "New support request")
+            self.assertEqual(second.context["filters"]["q"], "Bolton")
+            created = self.client.post(reverse("request-create"), data)
+            detail = self.client.get(created["Location"])
+            self.assertContains(detail, "Fictional new details")
+            refreshed = self.client.get("/requests/", {"page": 2, "view": view})
+        self.assertContains(refreshed, "Showing 11–12 of 12")
+        self.assertContains(refreshed, "Fictional New Resident")
+
+    def test_details_show_description_and_london_timestamps(self):
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import SupportRequest
+
+        with self.flask.app_context():
+            with transaction(get_session()):
+                record = get_session().get(SupportRequest, self.record["id"])
+                record.description = "Fictional support details"
+                record.created_at = "2026-07-25T13:41:00Z"
+                record.updated_at = "2026-11-25T14:41:00Z"
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.get(f"/requests/{self.record['id']}/")
+        self.assertContains(response, "Fictional support details")
+        self.assertContains(response, "25 July 2026, 14:41")
+        self.assertContains(response, "25 November 2026, 14:41")
+        self.assertNotContains(response, "Active cooling-space booking")
+        self.assertFalse(any(urlsplit(req.full_url).path == "/api/bookings" for req in self.requests))
+
+    def test_details_empty_description_and_invalid_timestamp(self):
+        record = {**self.record, "description": None, "created_at": "not-a-date"}
+        self.client.force_login(self.viewer)
+        with patch("config.views.fetch_request", return_value=record):
+            response = self.client.get(f"/requests/{record['id']}/")
+        self.assertContains(response, "No description provided.")
+        self.assertContains(response, "Unavailable")
+
+    def test_pagination_preserves_private_filters_and_resets_on_new_search(self):
+        for index in range(22):
+            self.create_request_with_status(f"Fictional Resident {index}", "open")
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            first = self.client.post("/requests/", {"q": "Bolton", "category": "welfare_visit", "status": "open"})
+            view = first.context["view_key"]
+            second = self.client.get("/requests/", {"page": 2, "view": view})
+            invalid = self.client.get("/requests/", {"page": "invalid", "view": view})
+            beyond = self.client.get("/requests/", {"page": 999, "view": view})
+            reset = self.client.post("/requests/?page=3", {"priority": "high"})
+            old_page = self.client.get("/requests/", {"page": 2, "view": view})
+        self.assertContains(first, "Showing 1–10 of 23")
+        self.assertContains(first, f'href="?page=2&amp;view={view}"')
+        self.assertNotContains(first, "?q=Bolton")
+        self.assertEqual(len(second.context["requests"]), 10)
+        self.assertEqual(second.context["filters"], {"q": "Bolton", "category": "welfare_visit", "status": "open"})
+        self.assertContains(second, "Showing 11–20 of 23")
+        self.assertEqual(invalid.context["page"].number, 1)
+        self.assertEqual(beyond.context["page"].number, 3)
+        self.assertEqual(reset.context["page"].number, 1)
+        self.assertContains(reset, "Showing 1–1 of 1")
+        self.assertContains(old_page, "Showing 11–20 of 23")
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            response = self.client.get("/requests/?q=Casey")
+        self.assertEqual(response.status_code, 400)
+        transport.assert_not_called()
+        expired = self.client.get("/requests/?page=2&view=unknown")
+        self.assertContains(expired, "These filters have expired.", status_code=400)
+
+    def test_pagination_empty_filtered_results(self):
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post("/requests/", {"category": "cooling_space"})
+        self.assertContains(response, "0 results")
+        self.assertContains(response, "No support requests match these filters")
 
 
 @override_settings(
@@ -273,6 +664,92 @@ class BookingInterfaceIntegrationTests(TestCase):
     def flask_transport(self, outgoing, timeout):
         self.outgoing.append(outgoing)
         return flask_response(self.flask, outgoing)
+
+    def add_destination_centre(self, capacity=2):
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import CoolingCentre
+
+        with self.flask.app_context():
+            with transaction(get_session()):
+                get_session().add(CoolingCentre(
+                    id=4, name="Centre Destination", capacity=capacity, is_open=True,
+                ))
+
+    def test_booking_details_and_occupancy_include_closed_centre(self):
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import CoolingCentre
+
+        with self.flask.app_context():
+            with transaction(get_session()):
+                centre = get_session().get(CoolingCentre, 1)
+                centre.area = "Fictional Ward"
+                centre.opening_hours = "09:00-17:00"
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            empty = self.client.get(f"/requests/{self.records[0]['id']}/")
+        self.assertContains(empty, "No active cooling-space booking.")
+        self.book_and_close_source_centre()
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            detail = self.client.get(f"/requests/{self.records[0]['id']}/")
+            centres = self.client.get("/centres/")
+        self.assertContains(detail, "Booking #1")
+        self.assertContains(detail, "Centre A")
+        self.assertContains(detail, "This booking needs reassignment.")
+        self.assertContains(centres, "Area: Fictional Ward")
+        self.assertContains(centres, "Opening hours: 09:00-17:00")
+        self.assertContains(centres, "Fully booked")
+        self.assertContains(centres, "Active bookings: 1")
+        self.assertContains(centres, 'aria-label="Occupancy at Centre A" aria-valuenow="100"')
+        self.assertContains(centres, "Closed")
+
+    def test_booking_count_error_is_not_shown_as_zero(self):
+        self.client.force_login(self.viewer)
+        with (
+            patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport),
+            patch("config.views.fetch_active_bookings", side_effect=APIUnavailable()),
+        ):
+            response = self.client.get("/centres/")
+        self.assertContains(response, "Active booking counts are temporarily unavailable.")
+        self.assertNotContains(response, "Active bookings: 0")
+
+    def test_booking_viewer_can_read_booking_but_error_is_not_empty_state(self):
+        self.viewer.groups.add(Group.objects.get(name="HeatShield Request Viewers"))
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            booked = self.client.post("/centres/", {"request_id": self.records[0]["id"], "centre_id": 1})
+        self.assertEqual(booked.status_code, 302)
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            detail = self.client.get(f"/requests/{self.records[0]['id']}/")
+        self.assertContains(detail, "Booking #1")
+        self.assertContains(detail, "Centre A")
+        with (
+            patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport),
+            patch("config.views.fetch_active_bookings", side_effect=APIUnavailable()),
+        ):
+            error = self.client.get(f"/requests/{self.records[0]['id']}/")
+        self.assertContains(error, "Booking information is temporarily unavailable.")
+        self.assertNotContains(error, "No active cooling-space booking.")
+
+    def book_and_close_source_centre(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            booked = self.client.post(
+                "/centres/",
+                {"request_id": self.records[0]["id"], "centre_id": 1},
+                follow=True,
+            )
+            self.assertContains(booked, "Booking confirmed")
+            closed = self.client.post(
+                "/centres/",
+                {
+                    "action": "close_centre",
+                    "centre_id": 1,
+                    "confirm_closure": "on",
+                },
+                follow=True,
+            )
+        return closed
 
     def test_editor_books_and_availability_refreshes(self):
         from sqlalchemy import select
@@ -415,7 +892,6 @@ class BookingInterfaceIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertFalse(any(item.get_method() == "POST" for item in self.outgoing))
 
-        from django.test import Client
         csrf_client = Client(enforce_csrf_checks=True)
         csrf_client.force_login(self.editor)
         with patch("urllib.request.OpenerDirector.open") as transport:
@@ -468,13 +944,430 @@ class BookingInterfaceIntegrationTests(TestCase):
             )
         self.assertContains(response, "could not be confirmed", status_code=503)
         self.assertNotContains(response, "private network detail", status_code=503)
-
         with patch("urllib.request.OpenerDirector.open", side_effect=URLError("offline")):
             response = self.client.post(
                 "/centres/", {"request_id": self.records[0]["id"], "centre_id": 1}
             )
         self.assertContains(response, "could not be confirmed", status_code=503)
         self.assertContains(response, "cooling centre API is unavailable", status_code=503)
+
+    def test_staff_can_close_centre_and_see_affected_booking(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            page = self.client.get("/centres/")
+            self.assertContains(page, "Open")
+            self.assertContains(page, "Close centre")
+            self.assertContains(page, 'name="confirm_closure"')
+            self.assertContains(
+                page,
+                "I understand closing Centre A flags active bookings for reassignment.",
+            )
+            booked = self.client.post(
+                "/centres/",
+                {"request_id": self.records[0]["id"], "centre_id": 1},
+            )
+            self.assertEqual(booked.status_code, 302)
+            closed = self.client.post(
+                "/centres/",
+                {
+                    "action": "close_centre",
+                    "centre_id": 1,
+                    "confirm_closure": "on",
+                },
+                follow=True,
+            )
+
+        self.assertContains(closed, "Centre closed")
+        self.assertContains(closed, "Closed")
+        self.assertContains(closed, "Available places: 0")
+        self.assertContains(closed, "Booking #1")
+        self.assertContains(closed, f"Request #{self.records[0]['id']}")
+        close_request = next(
+            item for item in self.outgoing
+            if urlsplit(item.full_url).path == "/api/centres/1/close"
+        )
+        self.assertEqual(close_request.get_method(), "POST")
+        self.assertIsNone(close_request.data)
+        reassignment_query = next(
+            item for item in self.outgoing
+            if urlsplit(item.full_url).path == "/api/bookings"
+            and urlsplit(item.full_url).query == "needs_reassignment=true"
+        )
+        self.assertEqual(reassignment_query.get_method(), "GET")
+        claims = jwt.decode(
+            close_request.get_header("Authorization").removeprefix("Bearer "),
+            settings.HEATSHIELD_API_JWT_SECRET,
+            algorithms=["HS256"],
+            issuer="heatshield-django",
+            audience="heatshield-flask",
+        )
+        self.assertEqual(claims["permissions"], ["bookings:read", "bookings:write"])
+
+    def test_centre_closure_requires_explicit_confirmation(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post(
+                "/centres/",
+                {"action": "close_centre", "centre_id": 1},
+            )
+
+        self.assertContains(
+            response,
+            "Confirm the centre closure before continuing.",
+            status_code=400,
+        )
+        self.assertFalse(any(
+            urlsplit(item.full_url).path == "/api/centres/1/close"
+            for item in self.outgoing
+        ))
+
+    def test_lost_close_response_refreshes_state_without_success_notice(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            booked = self.client.post(
+                "/centres/",
+                {"request_id": self.records[0]["id"], "centre_id": 1},
+                follow=True,
+            )
+        self.assertContains(booked, "Booking confirmed")
+
+        def close_then_lose_response(outgoing, timeout):
+            response = self.flask_transport(outgoing, timeout)
+            if urlsplit(outgoing.full_url).path == "/api/centres/1/close":
+                raise URLError("response lost after the closure was applied")
+            return response
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=close_then_lose_response,
+        ):
+            response = self.client.post(
+                "/centres/",
+                {
+                    "action": "close_centre",
+                    "centre_id": 1,
+                    "confirm_closure": "on",
+                },
+                follow=True,
+            )
+
+        self.assertContains(response, "closure outcome could not be confirmed")
+        self.assertContains(response, "alert alert-warning alert-dismissible")
+        self.assertNotContains(response, "alert alert-success alert-dismissible")
+        self.assertNotContains(
+            response,
+            "Centre closed. Affected active bookings are ready for reassignment.",
+        )
+        self.assertContains(response, "Closed")
+        self.assertContains(response, "Booking #1")
+
+        headers = {"Authorization": f"Bearer {issue_booking_token(self.editor)}"}
+        centre = self.flask.test_client().get("/api/centres/1", headers=headers)
+        self.assertEqual(centre.status_code, 200)
+        self.assertFalse(centre.get_json()["is_open"])
+        bookings = self.flask.test_client().get(
+            "/api/bookings?needs_reassignment=true",
+            headers=headers,
+        )
+        self.assertEqual(bookings.status_code, 200)
+        self.assertEqual([booking["id"] for booking in bookings.get_json()], [1])
+
+    def test_staff_can_reassign_affected_booking_and_refresh_availability(self):
+        self.add_destination_centre()
+        closed = self.book_and_close_source_centre()
+        self.assertContains(closed, "Booking #1")
+        self.assertContains(closed, "Centre Destination - 2 places")
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post(
+                "/centres/",
+                {
+                    "action": "reassign_booking",
+                    "booking_id": 1,
+                    "new_centre_id": 4,
+                },
+                follow=True,
+            )
+
+        self.assertContains(response, "Booking #1 reassigned")
+        self.assertContains(response, "Centre Destination")
+        self.assertContains(response, "Available places: 1")
+        self.assertContains(response, "No active bookings currently need reassignment.")
+        reassign_request = next(
+            item for item in self.outgoing
+            if urlsplit(item.full_url).path == "/api/bookings/1/reassign"
+        )
+        self.assertEqual(reassign_request.get_method(), "POST")
+        self.assertEqual(json.loads(reassign_request.data), {"new_centre_id": 4})
+
+        headers = {"Authorization": f"Bearer {issue_booking_token(self.editor)}"}
+        booking = self.flask.test_client().get("/api/bookings/1", headers=headers)
+        self.assertEqual(booking.status_code, 200)
+        self.assertEqual(booking.get_json()["centre_id"], 4)
+        self.assertFalse(booking.get_json()["needs_reassignment"])
+        affected = self.flask.test_client().get(
+            "/api/bookings?needs_reassignment=true",
+            headers=headers,
+        )
+        self.assertEqual(affected.status_code, 200)
+        self.assertEqual(affected.get_json(), [])
+        destination = self.flask.test_client().get("/api/centres/4", headers=headers)
+        self.assertEqual(destination.status_code, 200)
+        self.assertEqual(destination.get_json()["available_places"], 1)
+
+    def test_lost_reassignment_response_refreshes_state_without_success_notice(self):
+        self.add_destination_centre()
+        closed = self.book_and_close_source_centre()
+        self.assertContains(closed, "Booking #1")
+
+        def reassign_then_lose_response(outgoing, timeout):
+            response = self.flask_transport(outgoing, timeout)
+            if urlsplit(outgoing.full_url).path == "/api/bookings/1/reassign":
+                raise URLError("response lost after the reassignment was applied")
+            return response
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=reassign_then_lose_response,
+        ):
+            response = self.client.post(
+                "/centres/",
+                {
+                    "action": "reassign_booking",
+                    "booking_id": 1,
+                    "new_centre_id": 4,
+                },
+                follow=True,
+            )
+
+        self.assertContains(response, "reassignment outcome could not be confirmed")
+        self.assertContains(response, "alert alert-warning alert-dismissible")
+        self.assertNotContains(response, "alert alert-success alert-dismissible")
+        self.assertNotContains(
+            response,
+            "Booking #1 reassigned. Centre availability has been updated.",
+        )
+        self.assertContains(response, "Centre Destination - 1 places")
+        self.assertContains(response, "Available places: 1")
+        self.assertContains(response, "No active bookings currently need reassignment.")
+
+        headers = {"Authorization": f"Bearer {issue_booking_token(self.editor)}"}
+        booking = self.flask.test_client().get("/api/bookings/1", headers=headers)
+        self.assertEqual(booking.status_code, 200)
+        self.assertEqual(booking.get_json()["centre_id"], 4)
+        self.assertFalse(booking.get_json()["needs_reassignment"])
+        affected = self.flask.test_client().get(
+            "/api/bookings?needs_reassignment=true",
+            headers=headers,
+        )
+        self.assertEqual(affected.status_code, 200)
+        self.assertEqual(affected.get_json(), [])
+
+    def test_affected_booking_load_error_is_separate_from_eligible_requests(self):
+        self.client.force_login(self.editor)
+
+        def fail_affected_bookings(outgoing, timeout):
+            if urlsplit(outgoing.full_url).query == "needs_reassignment=true":
+                raise URLError("offline")
+            return self.flask_transport(outgoing, timeout)
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=fail_affected_bookings,
+        ):
+            response = self.client.get("/centres/")
+
+        self.assertContains(response, "Affected bookings could not be loaded.", status_code=503)
+        self.assertNotContains(
+            response,
+            "Eligible cooling-space requests could not be loaded.",
+            status_code=503,
+        )
+        self.assertContains(
+            response,
+            f"Request #{self.records[0]['id']}",
+            status_code=503,
+        )
+
+    def test_eligible_request_load_error_is_separate_from_affected_bookings(self):
+        self.client.force_login(self.editor)
+
+        def fail_eligible_requests(outgoing, timeout):
+            if (
+                urlsplit(outgoing.full_url).path == "/api/bookings"
+                and not urlsplit(outgoing.full_url).query
+            ):
+                raise URLError("offline")
+            return self.flask_transport(outgoing, timeout)
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=fail_eligible_requests,
+        ):
+            response = self.client.get("/centres/")
+
+        self.assertContains(
+            response,
+            "Eligible cooling-space requests could not be loaded.",
+            status_code=503,
+        )
+        self.assertNotContains(
+            response,
+            "Affected bookings could not be loaded.",
+            status_code=503,
+        )
+        self.assertContains(
+            response,
+            "No active bookings currently need reassignment.",
+            status_code=503,
+        )
+
+    def test_reassignment_capacity_conflict_preserves_booking_and_shows_error(self):
+        self.add_destination_centre(capacity=1)
+        self.book_and_close_source_centre()
+
+        def fill_destination_before_reassignment(outgoing, timeout):
+            if urlsplit(outgoing.full_url).path == "/api/bookings/1/reassign":
+                filled = self.flask.test_client().post(
+                    "/api/bookings",
+                    headers={"Authorization": f"Bearer {issue_booking_token(self.editor)}"},
+                    json={"request_id": self.records[1]["id"], "centre_id": 4},
+                )
+                self.assertEqual(filled.status_code, 201)
+            return self.flask_transport(outgoing, timeout)
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=fill_destination_before_reassignment,
+        ):
+            response = self.client.post(
+                "/centres/",
+                {
+                    "action": "reassign_booking",
+                    "booking_id": 1,
+                    "new_centre_id": 4,
+                },
+            )
+
+        self.assertContains(response, "No places are available at the selected centre.", status_code=409)
+        self.assertNotContains(response, "Booking #1 reassigned", status_code=409)
+        self.assertContains(response, "Available places: 0", status_code=409)
+        booking = self.flask.test_client().get(
+            "/api/bookings/1",
+            headers={"Authorization": f"Bearer {issue_booking_token(self.editor)}"},
+        )
+        self.assertEqual(booking.status_code, 200)
+        self.assertEqual(booking.get_json()["centre_id"], 1)
+        self.assertTrue(booking.get_json()["needs_reassignment"])
+
+    def test_reassignment_closed_destination_conflict_is_not_success(self):
+        self.add_destination_centre()
+        self.book_and_close_source_centre()
+
+        def close_destination_before_reassignment(outgoing, timeout):
+            if urlsplit(outgoing.full_url).path == "/api/bookings/1/reassign":
+                closed = self.flask.test_client().post(
+                    "/api/centres/4/close",
+                    headers={"Authorization": f"Bearer {issue_booking_token(self.editor)}"},
+                )
+                self.assertEqual(closed.status_code, 200)
+            return self.flask_transport(outgoing, timeout)
+
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=close_destination_before_reassignment,
+        ):
+            response = self.client.post(
+                "/centres/",
+                {
+                    "action": "reassign_booking",
+                    "booking_id": 1,
+                    "new_centre_id": 4,
+                },
+            )
+
+        self.assertContains(response, "The selected centre is closed.", status_code=409)
+        self.assertNotContains(response, "Booking #1 reassigned", status_code=409)
+        self.assertContains(response, "Closed", status_code=409)
+        booking = self.flask.test_client().get(
+            "/api/bookings/1",
+            headers={"Authorization": f"Bearer {issue_booking_token(self.editor)}"},
+        )
+        self.assertEqual(booking.get_json()["centre_id"], 1)
+        self.assertTrue(booking.get_json()["needs_reassignment"])
+
+    def test_stale_reassignment_selection_returns_visible_error(self):
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            response = self.client.post(
+                "/centres/",
+                {
+                    "action": "reassign_booking",
+                    "booking_id": 999,
+                    "new_centre_id": 1,
+                },
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(
+            response,
+            "The booking or destination may no longer be available. "
+            "Refresh and choose from the current options.",
+            status_code=400,
+        )
+        self.assertFalse(any(
+            urlsplit(item.full_url).path == "/api/bookings/999/reassign"
+            for item in self.outgoing
+        ))
+
+    def test_reassignment_rejects_invalid_selection_and_viewer_cannot_manage(self):
+        closed = self.book_and_close_source_centre()
+        self.assertContains(closed, "Booking #1")
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            invalid = self.client.post(
+                "/centres/",
+                {
+                    "action": "reassign_booking",
+                    "booking_id": 1,
+                    "new_centre_id": 999,
+                },
+            )
+        self.assertContains(
+            invalid,
+            "This centre may be closed, full or no longer available. "
+            "Refresh to see the current destinations.",
+            status_code=400,
+        )
+        self.assertFalse(any(
+            urlsplit(item.full_url).path == "/api/bookings/1/reassign"
+            for item in self.outgoing
+        ))
+
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            page = self.client.get("/centres/")
+            self.assertContains(page, "Booking #1")
+            self.assertNotContains(page, "Close centre")
+            self.assertNotContains(page, "Reassign booking")
+            before_posts = sum(item.get_method() == "POST" for item in self.outgoing)
+            denied = self.client.post(
+                "/centres/",
+                {"action": "close_centre", "centre_id": 1},
+            )
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(
+            sum(item.get_method() == "POST" for item in self.outgoing), before_posts
+        )
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open") as transport:
+            csrf_rejected = csrf_client.post(
+                "/centres/",
+                {"action": "close_centre", "centre_id": 1},
+            )
+        self.assertEqual(csrf_rejected.status_code, 403)
+        transport.assert_not_called()
 
     def test_api_rejects_out_of_range_id_and_malformed_centre_data_is_safe(self):
         self.client.force_login(self.editor)
@@ -607,9 +1500,11 @@ class DjangoFlaskIntegrationTests(TestCase):
         # Simulate the response from the Flask server.
         with patch(
             "urllib.request.OpenerDirector.open",
-            return_value=BytesIO(
-                json.dumps(sample_centres).encode("utf-8")
-            ),
+            side_effect=[
+                BytesIO(json.dumps(sample_centres).encode("utf-8")),
+                BytesIO(b"[]"),
+                BytesIO(b"[]"),
+            ],
         ) as mocked_api:
 
             response = self.client.get(reverse("centres"))
@@ -619,7 +1514,7 @@ class DjangoFlaskIntegrationTests(TestCase):
         self.assertContains(response, "Available places: 8")
 
         # Inspect the token sent by Django to Flask.
-        api_request = mocked_api.call_args.args[0]
+        api_request = mocked_api.call_args_list[0].args[0]
         authorisation = api_request.get_header("Authorization")
 
         self.assertTrue(authorisation.startswith("Bearer "))
@@ -653,14 +1548,14 @@ class DjangoFlaskIntegrationTests(TestCase):
 
         with patch(
             "urllib.request.OpenerDirector.open",
-            return_value=BytesIO(b"[]"),
+            side_effect=[BytesIO(b"[]"), BytesIO(b"[]"), BytesIO(b"[]")],
         ) as mocked_api:
 
             response = self.client.get(reverse("centres"))
 
         self.assertEqual(response.status_code, 200)
 
-        api_request = mocked_api.call_args.args[0]
+        api_request = mocked_api.call_args_list[0].args[0]
         token = api_request.get_header(
             "Authorization"
         ).removeprefix("Bearer ")
@@ -743,7 +1638,11 @@ class DjangoFlaskIntegrationTests(TestCase):
             response = self.client.get(reverse("centres"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(
+            [urlsplit(call[0].full_url).path for call in calls],
+            ["/api/centres", "/api/bookings", "/api/bookings"],
+        )
         token = calls[0][0].get_header("Authorization").removeprefix("Bearer ")
         claims = jwt.decode(
             token,

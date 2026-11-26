@@ -33,8 +33,13 @@ def staff_authentication():
     staff.is_active = True
     staff.is_staff = True
     staff.is_superuser = False
-    staff.groups.filter.return_value.exists.return_value = True
+    def group_filter(**kwargs):
+        names = {kwargs["name"]} if "name" in kwargs else set(kwargs["name__in"])
+        return Mock(exists=Mock(return_value="HeatShield Request Editors" in names))
+
+    staff.groups.filter.side_effect = group_filter
     with (
+        override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies"),
         patch("django.contrib.auth.middleware.get_user", return_value=staff),
         patch("config.api.issue_request_token", return_value="test-token"),
     ):
@@ -63,10 +68,13 @@ def fictional_request():
 
 
 def test_home_displays_staff_dashboard(client):
-    response = client.get("/")
+    with patch("config.views.fetch_requests", return_value=[]):
+        response = client.get("/")
 
     assert response.status_code == 200
     assert b"Staff Dashboard" in response.content
+    assert b"Outstanding requests" in response.content
+    assert b"Completed requests" in response.content
 
 
 def test_request_list_renders_fields_and_bootstrap(client, fictional_request):

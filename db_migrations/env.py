@@ -56,8 +56,8 @@ def run_migrations_online():
     try:
         with engine.connect() as connection:
             # Never interpret an existing, unversioned populated database as
-            # an empty one. It must first pass independent schema validation
-            # and be explicitly stamped with the known baseline revision.
+            # an empty one. It must first be migrated from the recognised legacy
+            # schema or validated and registered as the current baseline.
             existing = connection.exec_driver_sql(
                 "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
             ).all()
@@ -67,8 +67,9 @@ def run_migrations_online():
                                 for kind, name in existing)):
                 raise RuntimeError(
                     "An unversioned database already exists. Do not run upgrade: "
-                    "first use python -m scripts.stamp_current_schema to validate "
-                    "and register the current SQLAlchemy baseline."
+                    "use python -m scripts.migrate_legacy_database for legacy version 2, "
+                    "or python -m scripts.stamp_current_schema to validate and register "
+                    "an existing current SQLAlchemy schema. See README.md."
                 )
             context.configure(
                 connection=connection,
