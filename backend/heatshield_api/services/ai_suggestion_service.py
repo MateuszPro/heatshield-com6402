@@ -1,13 +1,15 @@
 # This file creates AI triage suggestions for staff review (US08a).
 # It sends only the description, category, area and town to the AI adapter,
-# never the resident's name or phone number. Email addresses and phone numbers
-# typed into the description are also removed before the adapter sees it.
+# never the resident's name or phone number. Email addresses and any run of
+# 7 or more digits typed into the description are also removed before the
+# adapter sees it, except real dates and ranges of years.
 # It checks every AI output before use and labels where the output came from.
 # A suggestion is a recommendation only: this file never writes to the database.
 
 """AI suggestion service using a recorded-output adapter (no live AI API)."""
 
 import re
+from datetime import date
 
 # Values the API contract allows for requests (checked against requests.py in tests).
 CATEGORIES = ("cooling_space", "welfare_visit", "practical_assistance")
@@ -143,41 +145,62 @@ PHONE_PATTERN = re.compile(r"\+?\(?\d[\d\s().-]{5,}\d")
 # removed. Shorter numbers such as ages and times are kept, and so are real dates.
 MIN_PHONE_DIGITS = 7
 
-# A date such as 2026-11-24 or 24-11-2026, optionally followed by an hour, as in
-# "2026-11-24 14:30". Without this check the date and hour look like a phone number.
+# A date such as 2026-11-24 or 24/11/2026, optionally with a time as in
+# "2026-11-24 14:30", or a range of years such as 2025-2026. The digits around it
+# must not continue it, so part of a longer number is never taken for a date.
 DATE_TIME_PATTERN = re.compile(
+    r"(?<!\d)(?<!\d[-./])"
     r"(?:(?P<year>\d{4})[-./](?P<month>\d{1,2})[-./](?P<day>\d{1,2})"
-    r"|(?P<day2>\d{1,2})[-./](?P<month2>\d{1,2})[-./](?P<year2>\d{4}))"
-    r"(?:[ T](?P<hour>\d{1,2}))?"
+    r"|(?P<day2>\d{1,2})[-./](?P<month2>\d{1,2})[-./](?P<year2>\d{4})"
+    r"|(?P<first_year>(?:19|20)\d{2})-(?P<last_year>(?:19|20)\d{2}))"
+    r"(?:[ T](?P<hour>\d{1,2}):(?P<minute>\d{2}))?"
+    r"(?![-./:]?\d)"
 )
 
 
-def _is_date_time(text):
-    """Return True if the whole text is a real calendar date, with an optional hour."""
-    match = DATE_TIME_PATTERN.fullmatch(text)
-    if match is None:
-        return False
+def _is_real_date_time(match):
+    """Return True if the match is a date that exists, or a range of years."""
+    if match["first_year"]:
+        return True
     year = int(match["year"] or match["year2"])
     month = int(match["month"] or match["month2"])
     day = int(match["day"] or match["day2"])
-    hour = int(match["hour"] or 0)
-    return 1900 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31 and hour <= 23
-
-
-# A range of years such as 2025-2026 is also kept.
-YEAR_RANGE_PATTERN = re.compile(r"(?:19|20)\d{2}-(?:19|20)\d{2}")
+    if not 1900 <= year <= 2100:
+        return False
+    try:
+        date(year, month, day)  # rejects 2026-02-31, 31-04-2026 and 2025-02-29
+    except ValueError:
+        return False
+    return match["hour"] is None or (
+        int(match["hour"]) <= 23 and int(match["minute"]) <= 59
+    )
 
 
 def _hide_phone_number(match):
     text = match.group()
-    digits = sum(char.isdigit() for char in text)
-    if (
-        digits < MIN_PHONE_DIGITS
-        or _is_date_time(text)
-        or YEAR_RANGE_PATTERN.fullmatch(text)
-    ):
+    if sum(char.isdigit() for char in text) < MIN_PHONE_DIGITS:
         return text
     return "[phone number removed]"
+
+
+def _redact_phone_numbers(text):
+    """Remove phone-number-like digits, keeping real dates as they are.
+
+    Real dates are set aside first and the text between them is checked on its
+    own, so a phone number next to a date is removed without the date.
+    Digits written exactly like a real date or a range of years are kept, because
+    the text alone cannot show that they were meant as a phone number.
+    """
+    pieces = []
+    start = 0
+    for match in DATE_TIME_PATTERN.finditer(text):
+        if _is_real_date_time(match):
+            before = text[start : match.start()]
+            pieces.append(PHONE_PATTERN.sub(_hide_phone_number, before))
+            pieces.append(match.group())
+            start = match.end()
+    pieces.append(PHONE_PATTERN.sub(_hide_phone_number, text[start:]))
+    return "".join(pieces)
 
 
 def redact_personal_data(text):
@@ -191,7 +214,7 @@ def redact_personal_data(text):
     this check fast; review it again if that limit is ever raised.
     """
     text = EMAIL_PATTERN.sub("[email removed]", text)
-    return PHONE_PATTERN.sub(_hide_phone_number, text)
+    return _redact_phone_numbers(text)
 
 
 def build_ai_input(request_row):
