@@ -5,6 +5,8 @@
 # The AI receives the stored description, category, area and town, never the
 # resident's name or phone number. Emails and phone numbers typed into the
 # description are removed first, but names or addresses typed there are not.
+# Only open or in-progress requests are sent to the AI, and a suggestion is
+# saved only if the request did not change while the AI was working.
 # Staff editing, approval and rejection follow in US08b part 2.
 
 import json
@@ -29,6 +31,8 @@ ai_suggestions_bp = Blueprint("ai_suggestions", __name__)
 
 ACCEPTED_FIELDS = ("request_id",)
 STATUSES = ("pending", "approved", "rejected")
+# Only requests that still need help are sent to the AI.
+OPEN_STATUSES = ("open", "in_progress")
 LIST_PARAMETERS = ("request_id", "status")
 
 
@@ -77,7 +81,7 @@ def as_response(row):
         "reviewed_by": row.reviewed_by,
         "reviewed_at": row.reviewed_at,
         "rejection_reason": row.rejection_reason,
-        "booking_id": row.booking_id,
+        "request_updated_at": row.request_updated_at,
     }
 
 
@@ -94,6 +98,15 @@ def already_pending(existing):
                    "Review it before asking for another.",
         "existing_suggestion_id": existing.id,
     }}), 409
+
+
+def request_changed():
+    return error_response(
+        "The support request changed while the AI was working, so the suggestion "
+        "was discarded. Ask again for a suggestion on the current request.",
+        status=409,
+        code="request_changed",
+    )
 
 
 def suggestion_not_found():
@@ -124,10 +137,19 @@ def create_ai_suggestion():
                 status=409,
                 code="request_description_missing",
             )
+        if row.status not in OPEN_STATUSES:
+            return error_response(
+                "Only open or in-progress support requests can get an AI suggestion.",
+                status=409,
+                code="request_not_open",
+            )
         existing = find_pending(session, request_id)
         if existing is not None:
             return already_pending(existing)
         ai_input = build_ai_input(row)
+        # The version the AI assesses: a plain string, not the ORM object,
+        # because the object expires when this transaction ends.
+        assessed_version = row.updated_at
 
     # The database snapshot is released before the AI is called, so a slow AI
     # service cannot block other staff from saving bookings or requests.
@@ -150,11 +172,16 @@ def create_ai_suggestion():
         )
 
     # Check again under the write lock (BEGIN IMMEDIATE), which no other writer
-    # can enter: the request may have been deleted, or another suggestion saved,
-    # while the AI was running. The database index is a last safeguard.
+    # can enter: the request may have been deleted or changed, or another
+    # suggestion saved, while the AI was running. A changed request includes a
+    # status change, so a request closed during the call is caught here too.
+    # The database index is a last safeguard against two pending suggestions.
     with transaction(session, write=True):
-        if find_request(session, str(request_id)) is None:
+        current = find_request(session, str(request_id))
+        if current is None:
             return request_not_found()
+        if current.updated_at != assessed_version:
+            return request_changed()
         existing = find_pending(session, request_id)
         if existing is not None:
             return already_pending(existing)
@@ -170,6 +197,7 @@ def create_ai_suggestion():
             missing_information=json.dumps(suggestion["missing_information"]),
             created_at=utc_now(),
             created_by=g.staff_user_id,
+            request_updated_at=assessed_version,
         )
         session.add(saved)
         session.flush()
