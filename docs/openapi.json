@@ -3,7 +3,7 @@
   "info": {
     "title": "HeatShield Flask API",
     "version": "0.4",
-    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. AI suggestions are saved as pending for staff review and never change a request or booking by themselves; staff editing, approval and rejection are added in US08b part 2."
+    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. AI suggestions are saved as pending for staff review and never change a request or booking by themselves. Staff edit, approve or reject them; approval applies the category and priority to the request and never creates a booking."
   },
   "servers": [
     {
@@ -2553,6 +2553,506 @@
             "$ref": "#/components/responses/UnexpectedFailure"
           }
         }
+      },
+      "patch": {
+        "operationId": "editAiSuggestion",
+        "tags": [
+          "AI suggestions"
+        ],
+        "summary": "Correct the category, priority or support option of a pending suggestion",
+        "description": "Requires `requests:write`. Staff values are kept in `staff_values`; the AI's values are never changed. The suggestion stays `pending` and the support request is not changed. `edited_by` and `edited_at` record the last edit. A change to the category or priority that staff would approve is audited as `suggestion.edited`; staff free text is never copied into the audit log.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "parameters": [
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive suggestion ID as ASCII decimal text. Invalid values return 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "7"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditAiSuggestion"
+              },
+              "example": {
+                "priority": "high"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated suggestion, still pending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedAiSuggestion"
+                },
+                "example": {
+                  "id": 7,
+                  "request_id": 12,
+                  "status": "pending",
+                  "source": "test_fixture",
+                  "summary": "Resident feels unwell from the heat at home and asks for help.",
+                  "category": "cooling_space",
+                  "priority": "medium",
+                  "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+                  "support_option": "Staff to confirm the resident's exact address before choosing a centre.",
+                  "missing_information": [
+                    "exact address or current location"
+                  ],
+                  "staff_values": {
+                    "category": null,
+                    "priority": "high",
+                    "support_option": null
+                  },
+                  "created_at": "2026-11-26T10:00:00.000Z",
+                  "created_by": "fictional-staff-7",
+                  "edited_by": "fictional-staff-7",
+                  "edited_at": "2026-11-26T10:05:00.000Z",
+                  "reviewed_by": null,
+                  "reviewed_at": null,
+                  "rejection_reason": null,
+                  "request_updated_at": "2026-11-26T09:55:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty body, unknown field or invalid value.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some fields are missing or invalid.",
+                        "fields": {
+                          "priority": "Must be one of: low, medium, high, urgent."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "404": {
+            "description": "No suggestion has this ID, or its support request has been deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "suggestion_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_not_found",
+                        "message": "AI suggestion not found."
+                      }
+                    }
+                  },
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The suggestion has already been approved or rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "suggestion_not_pending": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_not_pending",
+                        "message": "This AI suggestion has already been decided and cannot be changed."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/suggestions/{suggestion_id}/approve": {
+      "post": {
+        "operationId": "approveAiSuggestion",
+        "tags": [
+          "AI suggestions"
+        ],
+        "summary": "Approve a pending suggestion and apply its category and priority to the request",
+        "description": "Requires `requests:write`. For category and priority, the staff value is used where there is one, otherwise the AI's value. Approval updates the request's category and priority (audited as `request.updated` when they change), never its status, and marks the suggestion approved (audited as `suggestion.approved`), in one transaction. Checks, in order: the suggestion is pending; category and priority are both set; the request is `open` or `in_progress`; the request has not changed since the AI assessed it (`request_updated_at`); a request with an active booking keeps `cooling_space`. **Approval never creates a booking.** Staff book separately through `POST /api/bookings`; if that booking fails, the approval stands and staff see the booking API's error.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "parameters": [
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive suggestion ID as ASCII decimal text. Invalid values return 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "7"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveAiSuggestion"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The approved suggestion. The request now has the approved category and priority. No booking was made.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedAiSuggestion"
+                },
+                "example": {
+                  "id": 7,
+                  "request_id": 12,
+                  "status": "approved",
+                  "source": "test_fixture",
+                  "summary": "Resident feels unwell from the heat at home and asks for help.",
+                  "category": "cooling_space",
+                  "priority": "medium",
+                  "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+                  "support_option": "Staff to confirm the resident's exact address before choosing a centre.",
+                  "missing_information": [
+                    "exact address or current location"
+                  ],
+                  "staff_values": null,
+                  "created_at": "2026-11-26T10:00:00.000Z",
+                  "created_by": "fictional-staff-7",
+                  "edited_by": null,
+                  "edited_at": null,
+                  "reviewed_by": "fictional-staff-7",
+                  "reviewed_at": "2026-11-26T10:06:00.000Z",
+                  "rejection_reason": null,
+                  "request_updated_at": "2026-11-26T09:55:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a JSON object or contains a field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Approval takes no fields. Book a centre separately through POST /api/bookings.",
+                        "fields": {
+                          "centre_id": "This field is not accepted."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "404": {
+            "description": "No suggestion has this ID, or its support request has been deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "suggestion_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_not_found",
+                        "message": "AI suggestion not found."
+                      }
+                    }
+                  },
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The suggestion cannot be approved; nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "suggestion_not_pending": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_not_pending",
+                        "message": "This AI suggestion has already been decided and cannot be changed."
+                      }
+                    }
+                  },
+                  "suggestion_not_ready": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_not_ready",
+                        "message": "Set a category and a priority before approving this suggestion."
+                      }
+                    }
+                  },
+                  "request_not_open": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_open",
+                        "message": "Only open or in-progress support requests can be changed by an approval."
+                      }
+                    }
+                  },
+                  "request_changed": {
+                    "value": {
+                      "error": {
+                        "code": "request_changed",
+                        "message": "The support request changed after the AI assessed it. Ask for a new suggestion or update the request manually."
+                      }
+                    }
+                  },
+                  "active_booking_conflict": {
+                    "value": {
+                      "error": {
+                        "code": "active_booking_conflict",
+                        "message": "Cancel the active booking before changing its request category."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/suggestions/{suggestion_id}/reject": {
+      "post": {
+        "operationId": "rejectAiSuggestion",
+        "tags": [
+          "AI suggestions"
+        ],
+        "summary": "Reject a pending suggestion with a reason",
+        "description": "Requires `requests:write`. The support request is not changed. The reason, staff ID and time are saved on the suggestion and the decision is audited as `suggestion.rejected` (without the reason text). A new suggestion can then be requested.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "parameters": [
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive suggestion ID as ASCII decimal text. Invalid values return 404.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "7"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectAiSuggestion"
+              },
+              "example": {
+                "reason": "Resident already has help from a neighbour."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The rejected suggestion. The request is unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedAiSuggestion"
+                },
+                "example": {
+                  "id": 7,
+                  "request_id": 12,
+                  "status": "rejected",
+                  "source": "test_fixture",
+                  "summary": "Resident feels unwell from the heat at home and asks for help.",
+                  "category": "cooling_space",
+                  "priority": "medium",
+                  "reason": "Heat at home with feeling unwell suggests a cooling space may help.",
+                  "support_option": "Staff to confirm the resident's exact address before choosing a centre.",
+                  "missing_information": [
+                    "exact address or current location"
+                  ],
+                  "staff_values": null,
+                  "created_at": "2026-11-26T10:00:00.000Z",
+                  "created_by": "fictional-staff-7",
+                  "edited_by": null,
+                  "edited_at": null,
+                  "reviewed_by": "fictional-staff-7",
+                  "reviewed_at": "2026-11-26T10:06:00.000Z",
+                  "rejection_reason": "Resident already has help from a neighbour.",
+                  "request_updated_at": "2026-11-26T09:55:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing, blank or too long reason, or an unknown field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some fields are missing or invalid.",
+                        "fields": {
+                          "reason": "A reason is required."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "404": {
+            "description": "No suggestion has this ID, or its support request has been deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "suggestion_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_not_found",
+                        "message": "AI suggestion not found."
+                      }
+                    }
+                  },
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The suggestion has already been approved or rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "suggestion_not_pending": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_not_pending",
+                        "message": "This AI suggestion has already been decided and cannot be changed."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -3561,7 +4061,9 @@
           "rejection_reason": {
             "type": "string",
             "nullable": true,
-            "description": "Reason given when staff rejected it (US08b part 2)."
+            "description": "Reason given when staff rejected it (US08b part 2).",
+            "maxLength": 500,
+            "minLength": 1
           },
           "request_updated_at": {
             "type": "string",
@@ -3611,6 +4113,70 @@
               "$ref": "#/components/schemas/SavedAiSuggestion"
             }
           }
+        }
+      },
+      "EditAiSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "description": "Staff corrections. Send at least one field; null clears that staff value so the AI's value applies again. Unknown fields are refused.",
+        "properties": {
+          "category": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "cooling_space",
+              "welfare_visit",
+              "practical_assistance",
+              null
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "urgent",
+              null
+            ]
+          },
+          "support_option": {
+            "type": "string",
+            "nullable": true,
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Trimmed; 1 to 200 characters."
+          }
+        },
+        "example": {
+          "priority": "high"
+        }
+      },
+      "ApproveAiSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "description": "Approval takes no fields. A centre is booked separately through POST /api/bookings.",
+        "example": {}
+      },
+      "RejectAiSuggestion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; 1 to 500 characters. Never sent to the AI."
+          }
+        },
+        "example": {
+          "reason": "Resident already has help from a neighbour."
         }
       }
     },
