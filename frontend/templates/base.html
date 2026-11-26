@@ -37,7 +37,7 @@
               <button class="staff-toggle dropdown-toggle" type="button" data-bs-toggle="dropdown"
                       aria-expanded="false">
                 <svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#user"></use></svg>
-                <span>Staff user</span>
+                <span>{% firstof request.user.get_full_name request.user.get_username "Staff user" %}</span>
               </button>
               <div class="dropdown-menu dropdown-menu-end">
                 <p class="staff-email">{{ request.user.email|default:"No email provided" }}</p>

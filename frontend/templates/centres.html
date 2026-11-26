@@ -118,6 +118,9 @@
                                 {% if field.name == "request_id" and not can_view_requests %}
                                     <div class="form-text">Enter a support request ID. Request details require request-viewer access.</div>
                                 {% endif %}
+                                {% if field.name == "centre_id" %}
+                                    <div class="form-text">Centres that are closed or have no available places are not listed.</div>
+                                {% endif %}
                                 {% if field.errors %}
                                     <div class="text-danger" id="{{ field.id_for_label }}_error" role="alert">
                                         {% for error in field.errors %}{{ error }}{% endfor %}

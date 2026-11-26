@@ -714,9 +714,11 @@ class RequestInterfaceIntegrationTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertContains(
             response,
-            "Request Viewer or Request Editor access is required.",
+            "You have cooling-centre access but not support-request access. "
+            "Use Cooling centres to manage availability and bookings.",
             status_code=403,
         )
+        self.assertContains(response, "Cooling-space bookings", status_code=403)
         self.assertNotContains(response, "Outstanding requests", status_code=403)
         self.assertNotContains(response, 'href="/requests/"', status_code=403)
         transport.assert_not_called()
@@ -1311,6 +1313,10 @@ class BookingInterfaceIntegrationTests(TestCase):
         with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
             page = self.client.get("/centres/")
             self.assertContains(page, "Book a cooling space")
+            self.assertContains(
+                page,
+                "Centres that are closed or have no available places are not listed.",
+            )
             self.assertContains(page, f"Request #{self.records[0]['id']}")
             self.assertNotContains(page, f"Request #{self.records[2]['id']}")
             self.assertNotContains(page, f"Request #{self.records[3]['id']}")

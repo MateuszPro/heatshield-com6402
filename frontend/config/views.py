@@ -63,7 +63,8 @@ def home(request):
             {
                 "can_view_requests": False,
                 "dashboard_error": (
-                    "Request Viewer or Request Editor access is required."
+                    "You have cooling-centre access but not support-request access. "
+                    "Use Cooling centres to manage availability and bookings."
                 ),
             },
             status=403,
@@ -692,7 +693,6 @@ def request_detail(request, request_id):
                     "record": record,
                     "error": error.message,
                     "field_errors": error.fields,
-                    "selected_status": status,
                     "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
                     "categories": CATEGORIES,
                     "statuses": STATUSES,

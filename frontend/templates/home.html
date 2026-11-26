@@ -4,8 +4,8 @@
 {% block title %}Staff Dashboard · HeatShield{% endblock %}
 
 {% block header_label %}Staff dashboard{% endblock %}
-{% block header_title %}Welcome to HeatShield{% endblock %}
-{% block header_description %}Review the current support-request workload and keep our community safe and cool.{% endblock %}
+{% block header_title %}{% if can_view_requests %}Support request overview{% else %}Cooling-space bookings{% endif %}{% endblock %}
+{% block header_description %}{% if can_view_requests %}Review the current support-request workload and keep our community safe and cool.{% else %}Manage cooling-space availability and bookings.{% endif %}{% endblock %}
 {% block header_actions %}
     {% if can_create %}
         <a class="btn btn-primary" href="{% url 'request-create' %}">New support request</a>
@@ -13,7 +13,14 @@
 {% endblock %}
 
 {% block content %}
-{% if dashboard_error %}
+{% if not can_view_requests %}
+    <div class="card request-card">
+        <div class="card-body p-4">
+            <p class="mb-3">{{ dashboard_error }}</p>
+            <a class="btn btn-primary" href="{% url 'centres' %}">Cooling centres</a>
+        </div>
+    </div>
+{% elif dashboard_error %}
     <div class="alert alert-warning" role="alert">{{ dashboard_error }}</div>
 {% endif %}
 

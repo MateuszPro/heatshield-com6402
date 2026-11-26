@@ -10,6 +10,7 @@ from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 from unittest.mock import patch
 
+from .api import APIError
 from .forms import CloseCentreForm, ReassignmentForm, SupportRequestForm
 
 
@@ -242,6 +243,7 @@ class StaffLoginTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["request_counts"]["outstanding"], 0)
         self.assertEqual(response.context["request_counts"]["completed"], 0)
+        self.assertContains(response, "Support request overview")
 
     def test_non_staff_login_is_rejected(self):
         """Prevent ordinary users from logging into the staff UI."""
@@ -306,6 +308,7 @@ class StaffLoginTests(TestCase):
             response = csrf_client.get(reverse("home"))
 
         self.assertContains(response, "staff@example.invalid")
+        self.assertContains(response, "test_staff")
         self.assertContains(response, 'data-bs-toggle="dropdown"')
         self.assertContains(response, f'method="post" action="{reverse("logout")}"')
         self.assertEqual(csrf_client.post(reverse("logout")).status_code, 403)
@@ -321,3 +324,42 @@ class StaffLoginTests(TestCase):
             response = self.client.get(reverse("home"))
 
         self.assertContains(response, "No email provided")
+
+    def test_rejected_status_update_resets_selector_to_persisted_status(self):
+        editor = get_user_model().objects.create_user(
+            username="test_editor",
+            password="TestPassword123!",
+            is_staff=True,
+        )
+        editor.groups.add(
+            Group.objects.get_or_create(name="HeatShield Request Editors")[0]
+        )
+        self.client.force_login(editor)
+        record = {
+            "id": 9,
+            "resident_name": "Fictional Resident",
+            "phone_number": "07700 900123",
+            "town_city": "Bolton",
+            "area": "Town Centre",
+            "category": "cooling_space",
+            "status": "in_progress",
+            "priority": "high",
+            "description": "",
+            "created_at": "2026-11-25T14:41:00",
+            "updated_at": "2026-11-25T14:41:00",
+        }
+        with patch("config.views.fetch_request", return_value=record), patch(
+            "config.views.update_request_status",
+            side_effect=APIError("invalid_status", "Conflict", status=409),
+        ):
+            response = self.client.post(
+                reverse("request-detail", args=[9]), {"status": "resolved"}
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertContains(
+            response, '<option value="in_progress" selected>', status_code=409
+        )
+        self.assertNotContains(
+            response, '<option value="resolved" selected>', status_code=409
+        )
