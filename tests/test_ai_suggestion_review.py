@@ -4,6 +4,8 @@
 # request may be pending at a time. All residents and requests here are fictional.
 
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import pytest
@@ -16,7 +18,8 @@ AI_FIELDS = (
 )
 SUGGESTION_FIELDS = {
     "id", "request_id", "status", *AI_FIELDS, "staff_values", "created_at", "created_by",
-    "edited_by", "edited_at", "reviewed_by", "reviewed_at", "rejection_reason", "booking_id",
+    "edited_by", "edited_at", "reviewed_by", "reviewed_at", "rejection_reason",
+    "request_updated_at",
 }
 VALID_OUTPUT = {
     "summary": "Resident asks for help during a heatwave.",
@@ -95,9 +98,10 @@ def test_a_suggestion_is_saved_as_pending_for_staff_review(
     assert body["staff_values"] is None
     assert body["created_by"] == "test-staff-1"  # the verified token identity
     assert body["created_at"].endswith("Z")
-    for field in ("edited_by", "edited_at", "reviewed_by", "reviewed_at",
-                  "rejection_reason", "booking_id"):
+    for field in ("edited_by", "edited_at", "reviewed_by", "reviewed_at", "rejection_reason"):
         assert body[field] is None
+    # Approval never books a centre (team decision on PR #23), so there is no booking link.
+    assert "booking_id" not in body
     assert [row["id"] for row in saved_suggestions(db_path)] == [body["id"]]
 
 
@@ -196,6 +200,98 @@ def test_a_request_deleted_while_the_ai_runs_is_not_given_a_suggestion(
     assert response.status_code == 404
     assert response.get_json()["error"]["code"] == "request_not_found"
     assert saved_suggestions(db_path) == []
+
+
+def staff_client(app):
+    """A separate client, as another staff member's browser would be."""
+    client = app.test_client()
+    client.environ_base["HTTP_AUTHORIZATION"] = staff_headers(
+        app, "other-staff", ["requests:read", "requests:write"]
+    )["Authorization"]
+    return client
+
+
+@pytest.mark.parametrize("change", [
+    {"description": "My flat is very hot and I now need a home visit instead."},
+    {"category": "welfare_visit"},
+    {"status": "resolved"},
+])
+def test_a_request_changed_while_the_ai_runs_is_not_given_a_suggestion(
+    app, authorised_client, request_id, db_path, change
+):
+    class ChangingAdapter(StaticAdapter):
+        def suggest(self, ai_input):
+            # Another staff member updates the request through the normal API
+            # while the AI is still working on the old version.
+            response = staff_client(app).patch(f"/api/requests/{request_id}", json=change)
+            assert response.status_code == 200, response.get_json()
+            return super().suggest(ai_input)
+
+    app.config["AI_ADAPTER"] = ChangingAdapter(VALID_OUTPUT)
+
+    response = create(authorised_client, request_id)
+
+    assert response.status_code == 409
+    assert response.get_json()["error"]["code"] == "request_changed"
+    assert saved_suggestions(db_path) == []
+    # Nothing blocks a new attempt on the current version.
+    app.config["AI_ADAPTER"] = StaticAdapter(VALID_OUTPUT)
+    expected = 201 if change.get("status") != "resolved" else 409
+    assert create(authorised_client, request_id).status_code == expected
+
+
+def test_the_saved_suggestion_records_the_assessed_request_version(
+    authorised_client, adapter, request_id, db_path
+):
+    request_version = authorised_client.get(f"/api/requests/{request_id}").get_json()["updated_at"]
+
+    body = create(authorised_client, request_id).get_json()
+
+    assert body["request_updated_at"] == request_version
+    assert saved_suggestions(db_path)[0]["request_updated_at"] == request_version
+
+
+@pytest.mark.parametrize("status", ["resolved", "cancelled"])
+def test_closed_requests_are_not_sent_to_the_ai(authorised_client, adapter, request_id, db_path, status):
+    assert authorised_client.patch(
+        f"/api/requests/{request_id}", json={"status": status}
+    ).status_code == 200
+
+    response = create(authorised_client, request_id)
+
+    assert response.status_code == 409
+    assert response.get_json()["error"]["code"] == "request_not_open"
+    assert adapter.calls == 0
+    assert saved_suggestions(db_path) == []
+
+
+def test_two_simultaneous_requests_save_only_one_suggestion(app, request_id, db_path):
+    both_running = threading.Barrier(2, timeout=10)
+
+    class WaitingAdapter(StaticAdapter):
+        def suggest(self, ai_input):
+            # Both calls have passed the first check before either saves.
+            both_running.wait()
+            return super().suggest(ai_input)
+
+    app.config["AI_ADAPTER"] = WaitingAdapter(VALID_OUTPUT)
+
+    def call(_):
+        return create(staff_client(app), request_id)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        responses = list(executor.map(call, range(2)))
+
+    codes = sorted(response.status_code for response in responses)
+    assert codes == [201, 409]
+    conflict = next(r for r in responses if r.status_code == 409).get_json()["error"]
+    saved = saved_suggestions(db_path)
+    assert len(saved) == 1
+    assert conflict == {
+        "code": "suggestion_already_pending",
+        "message": conflict["message"],
+        "existing_suggestion_id": saved[0]["id"],
+    }
 
 
 def test_saving_requires_requests_write(app, adapter, request_id):
