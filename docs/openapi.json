@@ -2563,7 +2563,7 @@
           "AI suggestions"
         ],
         "summary": "Correct the category, priority or support option of a pending suggestion",
-        "description": "Requires `requests:write`. Staff values are kept in `staff_values`; the AI's values are never changed. The suggestion stays `pending` and the support request is not changed. `edited_by` and `edited_at` record the last edit. A change to the category or priority that staff would approve is audited as `suggestion.edited`; staff free text is never copied into the audit log.",
+        "description": "Requires `requests:write`. Staff values are kept in `staff_values`; the AI's values are never changed. The suggestion stays `pending` and the support request is not changed. `edited_by` and `edited_at` record the last edit. A change to the category or priority that staff would approve is audited as `suggestion.edited`; staff free text is never copied into the audit log. The body must include `expected_edited_at`, the suggestion's `edited_at` as staff saw it (null if never edited); if the suggestion has changed since, nothing is saved and 409 `suggestion_changed` is returned, so staff reload it first.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -2587,7 +2587,8 @@
                 "$ref": "#/components/schemas/EditAiSuggestion"
               },
               "example": {
-                "priority": "high"
+                "priority": "high",
+                "expected_edited_at": null
               }
             }
           }
@@ -2695,7 +2696,7 @@
             }
           },
           "409": {
-            "description": "The suggestion has already been approved or rejected.",
+            "description": "The suggestion has already been approved or rejected, or someone changed it after you opened it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2707,6 +2708,14 @@
                       "error": {
                         "code": "suggestion_not_pending",
                         "message": "This AI suggestion has already been decided and cannot be changed."
+                      }
+                    }
+                  },
+                  "suggestion_changed": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_changed",
+                        "message": "This AI suggestion was changed by someone else after you opened it. Reload it and check the current values."
                       }
                     }
                   }
@@ -2724,7 +2733,7 @@
           "AI suggestions"
         ],
         "summary": "Approve a pending suggestion and apply its category and priority to the request",
-        "description": "Requires `requests:write`. For category and priority, the staff value is used where there is one, otherwise the AI's value. Approval updates the request's category and priority (audited as `request.updated` when they change), never its status, and marks the suggestion approved (audited as `suggestion.approved`), in one transaction. Checks, in order: the suggestion is pending; category and priority are both set; the request is `open` or `in_progress`; the request has not changed since the AI assessed it (`request_updated_at`); a request with an active booking keeps `cooling_space`. **Approval never creates a booking.** Staff book separately through `POST /api/bookings`; if that booking fails, the approval stands and staff see the booking API's error.",
+        "description": "Requires `requests:write`. For category and priority, the staff value is used where there is one, otherwise the AI's value. Approval updates the request's category and priority (audited as `request.updated` when they change), never its status, and marks the suggestion approved (audited as `suggestion.approved`), in one transaction. Checks, in order: the suggestion is pending; category and priority are both set; the request is `open` or `in_progress`; the request has not changed since the AI assessed it (`request_updated_at`); a request with an active booking keeps `cooling_space`. **Approval never creates a booking.** Staff book separately through `POST /api/bookings`; if that booking fails, the approval stands and staff see the booking API's error. The body must include `expected_edited_at`, the suggestion's `edited_at` as staff saw it (null if never edited); if the suggestion has changed since, nothing is saved and 409 `suggestion_changed` is returned, so staff reload it first.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -2741,13 +2750,15 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ApproveAiSuggestion"
               },
-              "example": {}
+              "example": {
+                "expected_edited_at": null
+              }
             }
           }
         },
@@ -2798,7 +2809,7 @@
                     "value": {
                       "error": {
                         "code": "invalid_request",
-                        "message": "Approval takes no fields. Book a centre separately through POST /api/bookings.",
+                        "message": "Approval takes only expected_edited_at. Book a centre separately through POST /api/bookings.",
                         "fields": {
                           "centre_id": "This field is not accepted."
                         }
@@ -2896,6 +2907,14 @@
                         "message": "Cancel the active booking before changing its request category."
                       }
                     }
+                  },
+                  "suggestion_changed": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_changed",
+                        "message": "This AI suggestion was changed by someone else after you opened it. Reload it and check the current values."
+                      }
+                    }
                   }
                 }
               }
@@ -2911,7 +2930,7 @@
           "AI suggestions"
         ],
         "summary": "Reject a pending suggestion with a reason",
-        "description": "Requires `requests:write`. The support request is not changed. The reason, staff ID and time are saved on the suggestion and the decision is audited as `suggestion.rejected` (without the reason text). A new suggestion can then be requested.",
+        "description": "Requires `requests:write`. The support request is not changed. The reason, staff ID and time are saved on the suggestion and the decision is audited as `suggestion.rejected` (without the reason text). A new suggestion can then be requested. The body must include `expected_edited_at`, the suggestion's `edited_at` as staff saw it (null if never edited); if the suggestion has changed since, nothing is saved and 409 `suggestion_changed` is returned, so staff reload it first.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -2935,7 +2954,8 @@
                 "$ref": "#/components/schemas/RejectAiSuggestion"
               },
               "example": {
-                "reason": "Resident already has help from a neighbour."
+                "reason": "Resident already has help from a neighbour.",
+                "expected_edited_at": null
               }
             }
           }
@@ -3039,7 +3059,7 @@
             }
           },
           "409": {
-            "description": "The suggestion has already been approved or rejected.",
+            "description": "The suggestion has already been approved or rejected, or someone changed it after you opened it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3051,6 +3071,14 @@
                       "error": {
                         "code": "suggestion_not_pending",
                         "message": "This AI suggestion has already been decided and cannot be changed."
+                      }
+                    }
+                  },
+                  "suggestion_changed": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_changed",
+                        "message": "This AI suggestion was changed by someone else after you opened it. Reload it and check the current values."
                       }
                     }
                   }
@@ -4138,8 +4166,7 @@
       "EditAiSuggestion": {
         "type": "object",
         "additionalProperties": false,
-        "minProperties": 1,
-        "description": "Staff corrections. Send at least one field; null clears that staff value so the AI's value applies again. Unknown fields are refused.",
+        "description": "Staff corrections. Send `expected_edited_at` and at least one of category, priority and support_option; null clears that staff value so the AI's value applies again. Unknown fields are refused.",
         "properties": {
           "category": {
             "type": "string",
@@ -4168,24 +4195,45 @@
             "minLength": 1,
             "maxLength": 200,
             "description": "Trimmed; 1 to 200 characters."
+          },
+          "expected_edited_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "The suggestion's `edited_at` exactly as staff saw it: null if it had never been edited. If someone has changed the suggestion since, the request is refused with 409 `suggestion_changed`."
           }
         },
         "example": {
-          "priority": "high"
-        }
+          "priority": "high",
+          "expected_edited_at": null
+        },
+        "required": [
+          "expected_edited_at"
+        ]
       },
       "ApproveAiSuggestion": {
         "type": "object",
         "additionalProperties": false,
-        "maxProperties": 0,
-        "description": "Approval takes no fields. A centre is booked separately through POST /api/bookings.",
-        "example": {}
+        "description": "Approval takes only `expected_edited_at`. A centre is booked separately through POST /api/bookings.",
+        "example": {
+          "expected_edited_at": null
+        },
+        "required": [
+          "expected_edited_at"
+        ],
+        "properties": {
+          "expected_edited_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "The suggestion's `edited_at` exactly as staff saw it: null if it had never been edited. If someone has changed the suggestion since, the request is refused with 409 `suggestion_changed`."
+          }
+        }
       },
       "RejectAiSuggestion": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "reason"
+          "reason",
+          "expected_edited_at"
         ],
         "properties": {
           "reason": {
@@ -4193,10 +4241,16 @@
             "minLength": 1,
             "maxLength": 500,
             "description": "Trimmed; 1 to 500 characters. Never sent to the AI."
+          },
+          "expected_edited_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "The suggestion's `edited_at` exactly as staff saw it: null if it had never been edited. If someone has changed the suggestion since, the request is refused with 409 `suggestion_changed`."
           }
         },
         "example": {
-          "reason": "Resident already has help from a neighbour."
+          "reason": "Resident already has help from a neighbour.",
+          "expected_edited_at": null
         }
       }
     },

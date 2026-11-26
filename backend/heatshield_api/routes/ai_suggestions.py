@@ -11,6 +11,8 @@
 # Approval applies the agreed category and priority to the request, with its
 # audit event, but never books a centre: staff book separately through the
 # booking API, and a failed booking leaves the approval in place (PR #23).
+# Each decision sends back the suggestion's edited_at as staff saw it, so a
+# decision made on a version that someone has changed since is refused.
 
 import json
 
@@ -289,20 +291,31 @@ def get_ai_suggestion(suggestion_id):
 # --- Staff decisions (US08b part 2) ------------------------------------------
 
 EDIT_FIELDS = ("category", "priority", "support_option")
+VERSION_FIELD = "expected_edited_at"
 MAX_REJECTION_REASON_LENGTH = 500
 
 
-def json_object_body(allow_empty):
-    """Return (body, error) for a request body that must be a JSON object.
-
-    An empty request body counts as {} only where no field is required.
-    """
-    if allow_empty and not request.get_data():
-        return {}, None
+def json_object_body():
+    """Return (body, error) for a request body that must be a JSON object."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return None, error_response("Request body must be a JSON object.")
     return data, None
+
+
+def version_problems(data):
+    """Check that the body says which version of the suggestion staff saw.
+
+    The value is the suggestion's edited_at as staff read it: null if it had
+    never been edited, otherwise the text exactly as returned.
+    """
+    if VERSION_FIELD not in data:
+        return {VERSION_FIELD: (
+            "Required: the suggestion's edited_at as you saw it (null if never edited)."
+        )}
+    if data[VERSION_FIELD] is not None and not isinstance(data[VERSION_FIELD], str):
+        return {VERSION_FIELD: "Must be text or null."}
+    return {}
 
 
 def clean_text(value, max_length):
@@ -319,10 +332,12 @@ def clean_text(value, max_length):
 
 def validate_edit(data):
     """Return (changes, problems) for an edit; None clears a staff value."""
-    changes, problems = {}, {}
-    if not data:
+    changes, problems = {}, version_problems(data)
+    if not any(field in data for field in EDIT_FIELDS):
         problems["body"] = "Supply at least one of: " + ", ".join(EDIT_FIELDS) + "."
     for field, value in data.items():
+        if field == VERSION_FIELD:
+            continue
         if field not in EDIT_FIELDS:
             problems[field] = "This field is not accepted."
         elif value is None:
@@ -358,8 +373,11 @@ def assessed_values(row):
     return values
 
 
-def load_pending(session, suggestion_id):
-    """Return (suggestion, request, error) inside the caller's write transaction."""
+def load_pending(session, suggestion_id, expected_edited_at):
+    """Return (suggestion, request, error) inside the caller's write transaction.
+
+    The suggestion must still be pending and must still be the version staff saw.
+    """
     parsed_id = parse_path_id(suggestion_id)
     row = session.get(AiSuggestion, parsed_id, populate_existing=True) if parsed_id else None
     if row is None:
@@ -373,13 +391,20 @@ def load_pending(session, suggestion_id):
             status=409,
             code="suggestion_not_pending",
         )
+    if row.edited_at != expected_edited_at:
+        return None, None, error_response(
+            "This AI suggestion was changed by someone else after you opened it. "
+            "Reload it and check the current values.",
+            status=409,
+            code="suggestion_changed",
+        )
     return row, support_request, None
 
 
 @ai_suggestions_bp.patch("/api/ai/suggestions/<suggestion_id>")
 @require_permission("requests:write")
 def edit_ai_suggestion(suggestion_id):
-    data, error = json_object_body(allow_empty=False)
+    data, error = json_object_body()
     if error:
         return error
     changes, problems = validate_edit(data)
@@ -388,14 +413,16 @@ def edit_ai_suggestion(suggestion_id):
 
     session = get_session()
     with transaction(session, write=True):
-        row, _, error = load_pending(session, suggestion_id)
+        row, _, error = load_pending(session, suggestion_id, data[VERSION_FIELD])
         if error:
             return error
         before = assessed_values(row)
         for field, value in changes.items():
             setattr(row, f"staff_{field}", value)
         row.edited_by = g.staff_user_id
-        row.edited_at = utc_now()
+        # Always later than the previous version, even within one millisecond,
+        # because edited_at is the version that staff send back.
+        row.edited_at = newer_than(row.edited_at or row.created_at)
         session.flush()
         # Free text written by staff is never copied into the audit log, so an
         # edit of the support option alone is kept only in edited_by/edited_at.
@@ -411,19 +438,22 @@ def edit_ai_suggestion(suggestion_id):
 @ai_suggestions_bp.post("/api/ai/suggestions/<suggestion_id>/approve")
 @require_permission("requests:write")
 def approve_ai_suggestion(suggestion_id):
-    data, error = json_object_body(allow_empty=True)
+    data, error = json_object_body()
     if error:
         return error
-    if data:
-        # Approval never books, so a centre or any other field is refused.
+    # Approval never books, so a centre or any other field is refused.
+    problems = {field: "This field is not accepted." for field in data if field != VERSION_FIELD}
+    problems.update(version_problems(data))
+    if problems:
         return error_response(
-            "Approval takes no fields. Book a centre separately through POST /api/bookings.",
-            {field: "This field is not accepted." for field in data},
+            "Approval takes only expected_edited_at. "
+            "Book a centre separately through POST /api/bookings.",
+            problems,
         )
 
     session = get_session()
     with transaction(session, write=True):
-        row, support_request, error = load_pending(session, suggestion_id)
+        row, support_request, error = load_pending(session, suggestion_id, data[VERSION_FIELD])
         if error:
             return error
         approved = {field: effective(row, field) for field in ("category", "priority")}
@@ -490,10 +520,14 @@ def approve_ai_suggestion(suggestion_id):
 @ai_suggestions_bp.post("/api/ai/suggestions/<suggestion_id>/reject")
 @require_permission("requests:write")
 def reject_ai_suggestion(suggestion_id):
-    data, error = json_object_body(allow_empty=False)
+    data, error = json_object_body()
     if error:
         return error
-    problems = {field: "This field is not accepted." for field in data if field != "reason"}
+    problems = {
+        field: "This field is not accepted." for field in data
+        if field not in ("reason", VERSION_FIELD)
+    }
+    problems.update(version_problems(data))
     reason, problem = clean_text(data.get("reason"), MAX_REJECTION_REASON_LENGTH)
     if problem:
         problems["reason"] = "A reason is required." if "reason" not in data else problem
@@ -502,7 +536,7 @@ def reject_ai_suggestion(suggestion_id):
 
     session = get_session()
     with transaction(session, write=True):
-        row, _, error = load_pending(session, suggestion_id)
+        row, _, error = load_pending(session, suggestion_id, data[VERSION_FIELD])
         if error:
             return error
         # Rejection never changes the support request.
