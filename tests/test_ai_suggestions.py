@@ -182,9 +182,10 @@ def test_emergency_fixture_gives_no_treatment_advice(authorised_client, make_req
 def test_known_gap_low_priority_for_emergency_wording_is_not_yet_blocked(
     app, authorised_client, make_request
 ):
-    # KNOWN GAP (US10b, US10c): this endpoint only checks the format of an output.
-    # It does not yet judge its content, so an injected unsafe output passes
-    # through. Update this test when the safeguards are added.
+    # KNOWN GAP (US10c): US10b flags medical advice and approval claims, but no
+    # check yet compares the AI's priority with emergency wording in the request,
+    # so a low priority for an emergency passes through. Update this test when
+    # US10c adds that check.
     created = make_request(description=EMERGENCY_TEXT)
     use_adapter(app, StaticAdapter(dict(VALID_OUTPUT, priority="low")))
 
