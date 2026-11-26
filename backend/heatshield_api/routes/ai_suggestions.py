@@ -27,6 +27,7 @@ from ..services.ai_suggestion_service import (
     RecordedOutputAdapter,
     build_ai_input,
     generate_suggestion,
+    safety_flags,
 )
 from ..services.audit_service import record_audit_event
 from ..services.request_audit_service import record_request_changes
@@ -91,6 +92,14 @@ def as_response(row):
         "reviewed_at": row.reviewed_at,
         "rejection_reason": row.rejection_reason,
         "request_updated_at": row.request_updated_at,
+        # Worked out from the AI's saved text each time, so no stored value can
+        # drift from the text it describes (US10b).
+        "safety_flags": safety_flags({
+            "summary": row.summary,
+            "reason": row.reason,
+            "support_option": row.support_option,
+            "missing_information": json.loads(row.missing_information),
+        }),
     }
 
 
