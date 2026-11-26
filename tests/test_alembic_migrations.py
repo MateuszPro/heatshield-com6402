@@ -127,3 +127,40 @@ def test_ai_suggestions_migration_keeps_existing_data_and_matches_the_models(tmp
     # The application validates the upgraded schema against the current models.
     app = create_app({"TESTING": True, "DATABASE": str(path)})
     app.extensions["heatshield_engine"].dispose()
+
+
+def test_pre_us08b_database_is_registered_at_baseline_then_upgraded(tmp_path):
+    """A five-table database created by the app before US08b keeps its records.
+
+    It has no alembic_version table. The stamp command must register it at the
+    baseline (not at head, which would wrongly claim ai_suggestions exists), and
+    upgrade head must then add only the US08b table.
+    """
+    path = tmp_path / "pre_us08b.sqlite3"
+    command.upgrade(migration_config(path), BASELINE)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE alembic_version")
+        connection.execute("INSERT INTO cooling_centres (name,capacity) VALUES ('Fictional Centre', 7)")
+        connection.commit()
+
+    adopt(path)
+
+    assert values(path, "SELECT version_num FROM alembic_version") == [(BASELINE,)]
+    assert values(path, "SELECT name FROM sqlite_schema WHERE name='ai_suggestions'") == []
+    command.upgrade(migration_config(path), "head")
+    assert values(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
+    assert values(path, "SELECT name,capacity FROM cooling_centres") == [("Fictional Centre", 7)]
+    app = create_app({"TESTING": True, "DATABASE": str(path)})
+    app.extensions["heatshield_engine"].dispose()
+
+
+def test_stamp_rejects_a_schema_that_is_neither_baseline_nor_current(tmp_path):
+    path = tmp_path / "unknown.sqlite3"
+    command.upgrade(migration_config(path), BASELINE)
+    with sqlite3.connect(path) as connection:
+        connection.execute("DROP TABLE alembic_version")
+        connection.execute("CREATE TABLE fictional_extra (id INTEGER PRIMARY KEY)")
+        connection.commit()
+    with pytest.raises(RuntimeError):
+        adopt(path)
+    assert values(path, "SELECT name FROM sqlite_schema WHERE name='alembic_version'") == []
