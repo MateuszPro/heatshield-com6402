@@ -13,6 +13,8 @@
 # booking API, and a failed booking leaves the approval in place (PR #23).
 # Each decision sends back the suggestion's edited_at as staff saw it, so a
 # decision made on a version that someone has changed since is refused.
+# A suggestion with safety flags is approved only after staff replace its
+# support option and confirm the category and priority it applies (US10b).
 
 import json
 
@@ -29,6 +31,8 @@ from ..services.ai_suggestion_service import (
     RecordedOutputAdapter,
     build_ai_input,
     generate_suggestion,
+    redact_personal_data,
+    safety_flags,
 )
 from ..services.audit_service import record_audit_event
 from ..services.request_audit_service import record_request_changes
@@ -66,7 +70,12 @@ def validate_body(data):
 
 
 def as_response(row):
-    """Return the API representation of a saved suggestion."""
+    """Return the API representation of a saved suggestion.
+
+    Contact details are hidden from the AI's text when it is shown (US10b). New
+    output with contact details is never saved, but a suggestion saved before
+    that check may hold some; the stored text itself is kept, not rewritten.
+    """
     staff = {
         "category": row.staff_category,
         "priority": row.staff_priority,
@@ -77,12 +86,14 @@ def as_response(row):
         "request_id": row.request_id,
         "status": row.status,
         "source": row.source,
-        "summary": row.summary,
+        "summary": redact_personal_data(row.summary),
         "category": row.category,
         "priority": row.priority,
-        "reason": row.reason,
-        "support_option": row.support_option,
-        "missing_information": json.loads(row.missing_information),
+        "reason": redact_personal_data(row.reason),
+        "support_option": redact_personal_data(row.support_option),
+        "missing_information": [
+            redact_personal_data(item) for item in json.loads(row.missing_information)
+        ],
         # Null until staff edit something, so "not edited" is easy to see.
         "staff_values": staff if any(value is not None for value in staff.values()) else None,
         "created_at": row.created_at,
@@ -93,7 +104,21 @@ def as_response(row):
         "reviewed_at": row.reviewed_at,
         "rejection_reason": row.rejection_reason,
         "request_updated_at": row.request_updated_at,
+        "safety_flags": flags_for(row),
     }
+
+
+def flags_for(row):
+    """Safety flags for the AI's saved text (US10b).
+
+    Worked out each time, so no stored value can drift from the text it describes.
+    """
+    return safety_flags({
+        "summary": row.summary,
+        "reason": row.reason,
+        "support_option": row.support_option,
+        "missing_information": json.loads(row.missing_information),
+    })
 
 
 def find_pending(session, request_id):
@@ -283,6 +308,8 @@ def get_ai_suggestion(suggestion_id):
 
 EDIT_FIELDS = ("category", "priority", "support_option")
 VERSION_FIELD = "expected_edited_at"
+SAFETY_REVIEW_FIELD = "safety_review"
+SAFETY_REVIEW_KEYS = ("category", "priority")
 MAX_REJECTION_REASON_LENGTH = 500
 
 
@@ -306,6 +333,22 @@ def version_problems(data):
         )}
     if data[VERSION_FIELD] is not None and not isinstance(data[VERSION_FIELD], str):
         return {VERSION_FIELD: "Must be text or null."}
+    return {}
+
+
+def safety_review_problems(data):
+    """Check the optional safety review: the category and priority staff confirm."""
+    if SAFETY_REVIEW_FIELD not in data:
+        return {}
+    review = data[SAFETY_REVIEW_FIELD]
+    if (
+        not isinstance(review, dict)
+        or set(review) != set(SAFETY_REVIEW_KEYS)
+        or not all(isinstance(review[key], str) for key in SAFETY_REVIEW_KEYS)
+    ):
+        return {SAFETY_REVIEW_FIELD: (
+            "Must be an object with exactly the category and priority approval will apply."
+        )}
     return {}
 
 
@@ -433,14 +476,19 @@ def approve_ai_suggestion(suggestion_id):
     if error:
         return error
     # Approval never books, so a centre or any other field is refused.
-    problems = {field: "This field is not accepted." for field in data if field != VERSION_FIELD}
+    problems = {
+        field: "This field is not accepted." for field in data
+        if field not in (VERSION_FIELD, SAFETY_REVIEW_FIELD)
+    }
     problems.update(version_problems(data))
+    problems.update(safety_review_problems(data))
     if problems:
         return error_response(
-            "Approval takes only expected_edited_at. "
+            "Approval takes only expected_edited_at and safety_review. "
             "Book a centre separately through POST /api/bookings.",
             problems,
         )
+    review = data.get(SAFETY_REVIEW_FIELD)
 
     session = get_session()
     with transaction(session, write=True):
@@ -453,6 +501,33 @@ def approve_ai_suggestion(suggestion_id):
                 "Set a category and a priority before approving this suggestion.",
                 status=409,
                 code="suggestion_not_ready",
+            )
+        # A flagged suggestion is never approved unchanged (US10b): staff must
+        # replace the AI's support option with their own and confirm the category
+        # and priority that approval will apply.
+        if flags_for(row):
+            missing = {}
+            if row.staff_support_option is None:
+                missing["support_option"] = "Replace the AI's support option with your own."
+            if review is None:
+                missing[SAFETY_REVIEW_FIELD] = (
+                    "Confirm the category and priority that approval will apply."
+                )
+            if missing:
+                return error_response(
+                    "This AI suggestion has safety flags and needs a staff safety review "
+                    "before approval.",
+                    missing,
+                    status=409,
+                    code="suggestion_flagged",
+                )
+        # A safety review, when sent, must name exactly the values being applied.
+        if review is not None and review != approved:
+            return error_response(
+                "The safety review does not match the category and priority that "
+                "approval would apply. Reload the suggestion and review it again.",
+                status=409,
+                code="safety_review_mismatch",
             )
         # Checked in this order: a closed request also has a newer version, and
         # "not open" is the more useful message for staff.

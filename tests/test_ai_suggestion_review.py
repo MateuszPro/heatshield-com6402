@@ -19,7 +19,7 @@ AI_FIELDS = (
 SUGGESTION_FIELDS = {
     "id", "request_id", "status", *AI_FIELDS, "staff_values", "created_at", "created_by",
     "edited_by", "edited_at", "reviewed_by", "reviewed_at", "rejection_reason",
-    "request_updated_at",
+    "request_updated_at", "safety_flags",
 }
 VALID_OUTPUT = {
     "summary": "Resident asks for help during a heatwave.",
