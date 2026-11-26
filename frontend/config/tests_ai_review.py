@@ -229,6 +229,28 @@ class AIReviewTests(TestCase):
         self.assertContains(response, "The suggestion changed after you opened it")
         edit.assert_not_called()
 
+    def test_missing_and_duplicate_versions_are_rejected_before_write(self):
+        item = suggestion()
+        for action, extra, write_name in (
+            ("edit", {"category": "welfare_visit"}, "edit_suggestion"),
+            ("approve", {"confirm": "on", "safety_confirm": "on"}, "decide_suggestion"),
+            ("reject", {"reason": "Different need"}, "decide_suggestion"),
+        ):
+            for label, version in (("missing", None), ("duplicate", ["", ""])):
+                data = payload(action, **extra)
+                if version is None:
+                    data.pop("expected_edited_at")
+                else:
+                    data["expected_edited_at"] = version
+                with self.subTest(action=action, case=label), patch(
+                    "config.ai_review.fetch_suggestion", return_value=item
+                ), patch(
+                    "config.ai_review.fetch_suggestions", return_value=[item]
+                ), patch(f"config.ai_review.{write_name}") as write:
+                    response = self.client.post(self.action, data, follow=True)
+                self.assertContains(response, "exactly one version")
+                write.assert_not_called()
+
     def test_partial_edit_and_clearing_staff_values(self):
         with patch("config.ai_review.fetch_suggestion", return_value=suggestion()), patch(
             "config.ai_review.edit_suggestion"

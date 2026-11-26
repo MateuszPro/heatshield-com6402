@@ -228,8 +228,9 @@ class RequestInterfaceIntegrationTests(TestCase):
         data = {"action": action}
         if suggestion_id is not None:
             data["suggestion_id"] = suggestion_id
-        if expected is not None:
-            data["expected_edited_at"] = expected
+        # A never-edited suggestion legitimately submits a blank version, but
+        # the field must still be present exactly once.
+        data["expected_edited_at"] = "" if expected is None else expected
         data.update(fields)
         with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
             return self.client.post(

@@ -226,14 +226,25 @@ def suggestion_action(request, request_id):
         if action not in ("edit", "approve", "reject") or suggestion_id is None:
             messages.error(request, "Choose a valid AI review action and suggestion.")
             return redirect(_detail_url(request_id))
+
+        # The version staff saw is a hidden form value, not the version just
+        # fetched here. A never-edited suggestion legitimately submits a blank
+        # value, but the field must still be present exactly once so a missing
+        # version cannot be mistaken for a null one.
+        versions = request.POST.getlist("expected_edited_at")
+        if len(versions) != 1:
+            messages.error(
+                request,
+                "Refresh the suggestion and submit exactly one version before acting.",
+            )
+            return redirect(_detail_url(request_id, suggestion_id))
+        expected = versions[0] or None
+
         suggestion = fetch_suggestion(request.user, request_id, suggestion_id)
         if suggestion["status"] != "pending":
             messages.error(request, "This suggestion is no longer pending. Review its current status.")
             return redirect(_detail_url(request_id, suggestion_id))
 
-        # The version staff saw is a hidden form value, not the version just
-        # fetched here. Sending the fresh value would hide another staff edit.
-        expected = request.POST.get("expected_edited_at") or None
         if suggestion["edited_at"] != expected:
             messages.error(
                 request,
