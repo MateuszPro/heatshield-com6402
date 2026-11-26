@@ -424,6 +424,30 @@ def test_email_and_phone_numbers_in_the_description_are_removed_before_the_ai(
         ("On 2026-11-24 call 07700 900123", "On 2026-11-24 call [phone number removed]"),
         # Digits shaped like a date but with an impossible month are still removed.
         ("Call 2026-13-12 09 now", "Call [phone number removed] now"),
+        # Digits shaped like a date that does not exist in the calendar are removed.
+        ("Call 2026-02-31 now", "Call [phone number removed] now"),
+        ("Call 31-04-2026 now", "Call [phone number removed] now"),
+        ("Call 2025-02-29 now", "Call [phone number removed] now"),
+        ("Too hot since 2024-02-29", None),  # a real leap day
+        ("Call 2026-11-24 25:00 now", "Call [phone number removed]:00 now"),
+        # A real date is kept even when a phone number is right next to it.
+        (
+            "Heatwave on 2026-11-24. 07700 900123",
+            "Heatwave on 2026-11-24. [phone number removed]",
+        ),
+        ("Call 07700 900123 2026-11-24", "Call [phone number removed] 2026-11-24"),
+        ("On 24/11/2026 07700900123", "On 24/11/2026 [phone number removed]"),
+        (
+            "From 2026-11-24 to 2026-11-30 call 07700 900123",
+            "From 2026-11-24 to 2026-11-30 call [phone number removed]",
+        ),
+        # Part of a longer number is never taken for a date.
+        ("Call 0161-24-11-2026 now", "Call [phone number removed] now"),
+        ("Call 24-11-2026-0161 now", "Call [phone number removed] now"),
+        # Known limit: digits written exactly like a real date or a range of years
+        # are kept, because the text alone cannot show that they are a phone number.
+        ("Call 2025-2026 now", None),
+        ("Call 2026-01-12 now", None),
     ],
 )
 def test_redact_personal_data(text, expected):
