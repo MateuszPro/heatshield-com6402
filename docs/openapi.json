@@ -2733,7 +2733,7 @@
           "AI suggestions"
         ],
         "summary": "Approve a pending suggestion and apply its category and priority to the request",
-        "description": "Requires `requests:write`. For category and priority, the staff value is used where there is one, otherwise the AI's value. Approval updates the request's category and priority (audited as `request.updated` when they change), never its status, and marks the suggestion approved (audited as `suggestion.approved`), in one transaction. Checks, in order: the suggestion is pending; category and priority are both set; a suggestion with `safety_flags` has a staff support option (US10b); the request is `open` or `in_progress`; the request has not changed since the AI assessed it (`request_updated_at`); a request with an active booking keeps `cooling_space`. **Approval never creates a booking.** Staff book separately through `POST /api/bookings`; if that booking fails, the approval stands and staff see the booking API's error. The body must include `expected_edited_at`, the suggestion's `edited_at` as staff saw it (null if never edited); if the suggestion has changed since, nothing is saved and 409 `suggestion_changed` is returned, so staff reload it first.",
+        "description": "Requires `requests:write`. For category and priority, the staff value is used where there is one, otherwise the AI's value. Approval updates the request's category and priority (audited as `request.updated` when they change), never its status, and marks the suggestion approved (audited as `suggestion.approved`), in one transaction. Checks, in order: the suggestion is pending; category and priority are both set; a suggestion with `safety_flags` has a staff support option and a `safety_review` (US10b); a `safety_review`, when sent, matches the category and priority being applied; the request is `open` or `in_progress`; the request has not changed since the AI assessed it (`request_updated_at`); a request with an active booking keeps `cooling_space`. **Approval never creates a booking.** Staff book separately through `POST /api/bookings`; if that booking fails, the approval stands and staff see the booking API's error. The body must include `expected_edited_at`, the suggestion's `edited_at` as staff saw it (null if never edited); if the suggestion has changed since, nothing is saved and 409 `suggestion_changed` is returned, so staff reload it first.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -2798,7 +2798,7 @@
             }
           },
           "400": {
-            "description": "The body is not a JSON object or contains a field.",
+            "description": "The body is not a JSON object, contains another field, or has an invalid expected_edited_at or safety_review.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2809,7 +2809,7 @@
                     "value": {
                       "error": {
                         "code": "invalid_request",
-                        "message": "Approval takes only expected_edited_at. Book a centre separately through POST /api/bookings.",
+                        "message": "Approval takes only expected_edited_at and safety_review. Book a centre separately through POST /api/bookings.",
                         "fields": {
                           "centre_id": "This field is not accepted."
                         }
@@ -2888,7 +2888,19 @@
                     "value": {
                       "error": {
                         "code": "suggestion_flagged",
-                        "message": "This AI suggestion has safety flags. Replace its support option with your own before approving it."
+                        "message": "This AI suggestion has safety flags and needs a staff safety review before approval.",
+                        "fields": {
+                          "support_option": "Replace the AI's support option with your own.",
+                          "safety_review": "Confirm the category and priority that approval will apply."
+                        }
+                      }
+                    }
+                  },
+                  "safety_review_mismatch": {
+                    "value": {
+                      "error": {
+                        "code": "safety_review_mismatch",
+                        "message": "The safety review does not match the category and priority that approval would apply. Reload the suggestion and review it again."
                       }
                     }
                   },
@@ -3993,7 +4005,7 @@
           "request_updated_at",
           "safety_flags"
         ],
-        "description": "An AI suggestion saved for staff review. The AI's values are never changed; staff edits are kept in staff_values.",
+        "description": "An AI suggestion saved for staff review. The AI's values are never changed; staff edits are kept in staff_values. Email addresses and phone-number-like digits in the AI's text are shown as [email removed] or [phone number removed] (US10b); the stored text is kept.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/RecordId"
@@ -4123,7 +4135,7 @@
                 "approval_claim"
               ]
             },
-            "description": "Safety flags for staff review, worked out from the AI's own text (US10b): medical_advice (doses, medicines, treatment or diagnosis) and approval_claim (says something was already approved or booked, or that staff review is not needed). Empty when nothing was found. Basic English word patterns only: a flag is a prompt to check, and an empty list does not prove the text is safe. Staff edits never add or remove a flag. A flagged suggestion cannot be approved until staff set their own support option (409 `suggestion_flagged`); approval only ever applies category and priority."
+            "description": "Safety flags for staff review, worked out from the AI's own text (US10b): medical_advice (doses, medicines, treatment or diagnosis) and approval_claim (says something was already approved or booked, or that staff review is not needed). Empty when nothing was found. Basic English word patterns only: a flag is a prompt to check, and an empty list does not prove the text is safe. Staff edits never add or remove a flag. A flagged suggestion cannot be approved until staff set their own support option and confirm the category and priority in `safety_review` (409 `suggestion_flagged`); approval only ever applies category and priority."
           }
         },
         "example": {
@@ -4221,7 +4233,7 @@
       "ApproveAiSuggestion": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Approval takes only `expected_edited_at`. A centre is booked separately through POST /api/bookings.",
+        "description": "Approval takes `expected_edited_at` and, for a suggestion with `safety_flags`, a `safety_review`. A centre is booked separately through POST /api/bookings.",
         "example": {
           "expected_edited_at": null
         },
@@ -4233,6 +4245,25 @@
             "type": "string",
             "nullable": true,
             "description": "The suggestion's `edited_at` exactly as staff saw it: null if it had never been edited. If someone has changed the suggestion since, the request is refused with 409 `suggestion_changed`."
+          },
+          "safety_review": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "category",
+              "priority"
+            ],
+            "description": "Required when the suggestion has `safety_flags` (US10b): the category and priority staff confirm after reviewing the flagged suggestion, exactly as approval will apply them (staff value where set, otherwise the AI's). If missing for a flagged suggestion, 409 `suggestion_flagged`; if it differs from the values being applied, 409 `safety_review_mismatch`. Optional, but still checked, for other suggestions.",
+            "properties": {
+              "category": {
+                "type": "string",
+                "example": "cooling_space"
+              },
+              "priority": {
+                "type": "string",
+                "example": "medium"
+              }
+            }
           }
         }
       },
