@@ -68,6 +68,7 @@ Body: `{"request_id": 12}` only, as in US08a.
 Query: `request_id` (optional), `status` (optional: `pending`, `approved`, `rejected`).
 
 - `200` with `{"count": 2, "results": [...]}`, newest first. Without `status`, approved and rejected suggestions are included, so the request page can show the review history.
+- `400` for an unknown, repeated or invalid query parameter.
 - Suggestions of a soft-deleted request are not listed. Reading, editing, approving or rejecting one returns `404 request_not_found` **(added)**.
 
 ## GET /api/ai/suggestions/{id}
@@ -92,7 +93,7 @@ Body: `{}`. Approval never creates a booking.
 
 - `200` with the suggestion object (`status: "approved"`, `reviewed_by`, `reviewed_at`).
 - `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`; `409 suggestion_not_ready`; `409 request_not_open`; `409 request_changed`.
-- `409 active_booking_conflict` when the approved category would take an active booking's request away from `cooling_space`, under the same rule as `PATCH /api/requests/{id}`. Nothing changes.
+- `409 active_booking_conflict` when the request has an active booking and the approved category is not `cooling_space`, under the same rule as `PATCH /api/requests/{id}`. Nothing changes.
 - The decision, staff user and time are saved on the suggestion (`reviewed_by`, `reviewed_at`). How the existing audit service records the change to the request, and whether it can include the suggestion ID, is still to be confirmed.
 
 ### Booking after approval
@@ -100,6 +101,8 @@ Body: `{}`. Approval never creates a booking.
 If the approved category is `cooling_space` and the resident needs a place, staff book it as a separate step through the existing `POST /api/bookings`, under its normal rules and permission (`bookings:write`). The interface may offer this as the next step after approval, but it is a second call.
 
 If the booking fails (for example `409 centre_full` or `409 centre_closed`), the approval stands: the request keeps the approved values, the suggestion stays `approved`, and no booking exists. Staff see the booking API's error and can choose another centre or handle the resident manually. The approval is not undone. This is the behaviour evaluation case E03 (stale booking suggestion) checks.
+
+This is how US08b items 6 and 7 are met: the booking goes through Mateusz's booking API and its validation rules, and a closed, full or unavailable centre returns that API's own clear error.
 
 ## POST /api/ai/suggestions/{id}/reject
 
