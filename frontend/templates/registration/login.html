@@ -1,74 +1,128 @@
-
 {% extends "base.html" %}
+{% load static %}
+
+{% block title %}Staff login · HeatShield{% endblock %}
+{% block body_class %} class="login-view"{% endblock %}
+{% block page_header %}{% endblock %}
 
 {% block content %}
 
-<!-- Staff login page using Bootstrap. -->
-<!-- Django handles authentication and CSRF protection. -->
+<div class="login-split">
 
-<div class="row justify-content-center">
-    <div class="col-12 col-md-7 col-lg-5">
+  <section class="login-brand" aria-labelledby="login-brand-title">
+    <div class="login-brand-inner">
+      <a class="login-logo" href="{% url 'login' %}" aria-label="HeatShield staff login">
+        <span class="brand-mark" aria-hidden="true">H</span>
+        <span>HeatShield</span>
+      </a>
 
-        <div class="card shadow-sm border-0">
-            <div class="card-body p-4">
+      <div class="login-brand-copy">
+        <p class="login-eyebrow">Staff workspace</p>
+        <p class="login-brand-title" id="login-brand-title">
+          Community heatwave support, coordinated.
+        </p>
+        <p>
+          HeatShield helps staff review support requests, plan cooling-space
+          bookings and keep a clear record of decisions.
+        </p>
+      </div>
 
-                <h1 class="h3 mb-3">Staff Login</h1>
+      <div class="login-illustration" aria-hidden="true">
+        <img src="{% static 'config/skyline.svg' %}" alt="">
+      </div>
+    </div>
+  </section>
 
-                <p class="text-muted">
-                    Sign in to access HeatShield.
-                </p>
+  <section class="login-panel" aria-labelledby="login-heading">
+    <div class="login-form-shell">
 
-                {% if form.errors %}
-                    <div class="alert alert-danger" role="alert">
-                        Invalid credentials or staff access is not allowed.
-                    </div>
-                {% endif %}
+      <h1 id="login-heading" class="login-heading">Welcome back.</h1>
+      <p class="login-subtitle">Sign in to your HeatShield staff account.</p>
 
-                <form method="post">
-                    {% csrf_token %}
+      {% if form.errors %}
+        <div class="alert alert-danger login-alert" role="alert">
+          Invalid credentials or staff access is not allowed.
+        </div>
+      {% endif %}
 
-                    <div class="mb-3">
-                        <label for="id_username" class="form-label">
-                            Username
-                        </label>
-                        <input
-                            type="text"
-                            name="username"
-                            id="id_username"
-                            class="form-control"
-                            autocomplete="username"
-                            required
-                            autofocus
-                        >
-                    </div>
+      <form method="post" class="login-form">
+        {% csrf_token %}
 
-                    <div class="mb-3">
-                        <label for="id_password" class="form-label">
-                            Password
-                        </label>
-                        <input
-                            type="password"
-                            name="password"
-                            id="id_password"
-                            class="form-control"
-                            autocomplete="current-password"
-                            required
-                        >
-                    </div>
-
-                    {% if next %}
-                        <input type="hidden" name="next" value="{{ next }}">
-                    {% endif %}
-
-                    <button type="submit" class="btn btn-primary w-100">
-                        Sign in
-                    </button>
-                </form>
-
-            </div>
+        <div class="mb-3">
+          <label for="id_username" class="form-label">Username</label>
+          <input
+            type="text"
+            name="username"
+            id="id_username"
+            class="form-control form-control-lg"
+            autocomplete="username"
+            required
+            autofocus
+          >
         </div>
 
+        <div class="mb-4">
+          <label for="id_password" class="form-label">Password</label>
+          <div class="password-field">
+            <input
+              type="password"
+              name="password"
+              id="id_password"
+              class="form-control form-control-lg"
+              autocomplete="current-password"
+              required
+            >
+            <button
+              type="button"
+              class="password-toggle"
+              id="password-toggle"
+              aria-controls="id_password"
+              aria-pressed="false"
+              aria-label="Show password"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"
+                      fill="none" stroke="currentColor" stroke-width="1.8"/>
+                <circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+              </svg>
+              <span class="password-toggle-text" aria-hidden="true">Show</span>
+            </button>
+          </div>
+        </div>
+
+        {% if next %}
+          <input type="hidden" name="next" value="{{ next }}">
+        {% endif %}
+
+        <button type="submit" class="btn btn-primary w-100 login-submit">
+          Sign in
+        </button>
+      </form>
+
     </div>
+  </section>
+
 </div>
+
+<script>
+  (function () {
+    const input = document.getElementById('id_password');
+    const toggle = document.getElementById('password-toggle');
+    if (!input || !toggle) return;
+
+    const label = toggle.querySelector('.password-toggle-text');
+    const setVisible = (visible) => {
+      input.type = visible ? 'text' : 'password';
+      toggle.setAttribute('aria-pressed', String(visible));
+      toggle.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+      if (label) label.textContent = visible ? 'Hide' : 'Show';
+    };
+
+    toggle.addEventListener('click', () => setVisible(input.type === 'password'));
+    input.addEventListener('input', () => {
+      if (input.type === 'text' && input.value.length === 0) setVisible(false);
+    });
+  })();
+</script>
 
 {% endblock %}

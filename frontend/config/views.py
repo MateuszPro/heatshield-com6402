@@ -86,10 +86,10 @@ def home(request):
             status=_status_for_api_error(error),
         )
 
-    outstanding = sum(
-        record["status"] in ("open", "in_progress") for record in records
-    )
-    completed = sum(record["status"] == "resolved" for record in records)
+    statuses = Counter(record["status"] for record in records)
+    outstanding = statuses["open"] + statuses["in_progress"]
+    completed = statuses["resolved"]
+    non_cancelled = len(records) - statuses["cancelled"]
     return render(
         request,
         "home.html",
@@ -97,9 +97,14 @@ def home(request):
             "can_view_requests": True,
             "can_create": can_create,
             "request_counts": {
+                "open": statuses["open"],
+                "in_progress": statuses["in_progress"],
                 "outstanding": outstanding,
                 "completed": completed,
                 "total": len(records),
+                "non_cancelled": non_cancelled,
+                "open_percent": round(statuses["open"] * 100 / outstanding) if outstanding else 0,
+                "resolution_percent": round(completed * 100 / non_cancelled) if non_cancelled else None,
             },
         },
     )

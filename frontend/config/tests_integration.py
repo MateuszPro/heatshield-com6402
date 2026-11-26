@@ -604,10 +604,19 @@ class RequestInterfaceIntegrationTests(TestCase):
 
         self.assertEqual(dashboard.status_code, 200)
         self.assertEqual(dashboard.context["request_counts"], {
+            "open": 1,
+            "in_progress": 1,
             "outstanding": 2,
             "completed": 1,
             "total": 4,
+            "non_cancelled": 3,
+            "open_percent": 50,
+            "resolution_percent": 33,
         })
+        self.assertContains(dashboard, "33%")
+        self.assertContains(dashboard, 'aria-label="Resolution rate: 33 percent"')
+        self.assertContains(dashboard, 'style="width: 50%"')
+        self.assertContains(dashboard, "1 of 3 non-cancelled requests")
         self.assertContains(dashboard, 'href="/requests/?status=open"')
         self.assertContains(dashboard, 'href="/requests/?status=in_progress"')
         self.assertContains(dashboard, 'href="/requests/?status=resolved"')
@@ -626,6 +635,17 @@ class RequestInterfaceIntegrationTests(TestCase):
             [resolved["id"]],
         )
 
+    def test_dashboard_breakdown_uses_relative_status_counts(self):
+        self.create_request_with_status("Fictional Active One", "in_progress")
+        self.create_request_with_status("Fictional Active Two", "in_progress")
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            dashboard = self.client.get("/")
+
+        self.assertEqual(dashboard.context["request_counts"]["open_percent"], 33)
+        self.assertContains(dashboard, 'style="width: 33%"')
+        self.assertContains(dashboard, "In progress: <strong>2</strong>")
+
     def test_dashboard_counts_refresh_after_status_change(self):
         self.client.force_login(self.editor)
         with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
@@ -638,9 +658,12 @@ class RequestInterfaceIntegrationTests(TestCase):
 
         self.assertEqual(before.context["request_counts"]["outstanding"], 1)
         self.assertEqual(before.context["request_counts"]["completed"], 0)
+        self.assertEqual(before.context["request_counts"]["resolution_percent"], 0)
         self.assertEqual(changed.status_code, 302)
         self.assertEqual(after.context["request_counts"]["outstanding"], 0)
         self.assertEqual(after.context["request_counts"]["completed"], 1)
+        self.assertEqual(after.context["request_counts"]["resolution_percent"], 100)
+        self.assertEqual(after.context["request_counts"]["open_percent"], 0)
 
     def test_dashboard_shows_zero_counts_when_no_requests_exist(self):
         deleted = self.flask.test_client().delete(
@@ -655,11 +678,33 @@ class RequestInterfaceIntegrationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["request_counts"], {
+            "open": 0,
+            "in_progress": 0,
             "outstanding": 0,
             "completed": 0,
             "total": 0,
+            "non_cancelled": 0,
+            "open_percent": 0,
+            "resolution_percent": None,
         })
         self.assertContains(response, "No support requests have been created yet.")
+        self.assertContains(response, "No non-cancelled requests")
+
+    def test_dashboard_resolution_rate_is_unavailable_for_only_cancelled_requests(self):
+        response = self.flask.test_client().patch(
+            f"/api/requests/{self.record['id']}",
+            headers={"Authorization": f"Bearer {issue_request_token(self.editor)}"},
+            json={"status": "cancelled"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            dashboard = self.client.get("/")
+
+        self.assertEqual(dashboard.context["request_counts"]["non_cancelled"], 0)
+        self.assertIsNone(dashboard.context["request_counts"]["resolution_percent"])
+        self.assertContains(dashboard, "No non-cancelled requests")
+        self.assertNotContains(dashboard, "No support requests have been created yet.")
 
     def test_dashboard_requires_request_read_permission_without_calling_flask(self):
         self.client.force_login(self.booking_staff)
@@ -695,6 +740,7 @@ class RequestInterfaceIntegrationTests(TestCase):
             status_code=503,
         )
         self.assertNotContains(response, "Outstanding requests", status_code=503)
+        self.assertNotContains(response, "Resolution rate", status_code=503)
 
     def test_request_list_rejects_invalid_dashboard_status_filter(self):
         self.client.force_login(self.viewer)
@@ -1066,10 +1112,11 @@ class BookingInterfaceIntegrationTests(TestCase):
         self.assertContains(detail, "This booking needs reassignment.")
         self.assertContains(centres, "Area: Fictional Ward")
         self.assertContains(centres, "Opening hours: 09:00-17:00")
-        self.assertContains(centres, "Fully booked")
-        self.assertContains(centres, "Active bookings: 1")
+        self.assertContains(centres, ">Full</span>")
+        self.assertContains(centres, "Active bookings: <strong>1</strong>")
         self.assertContains(centres, 'aria-label="Occupancy at Centre A" aria-valuenow="100"')
         self.assertContains(centres, "Closed")
+        self.assertContains(centres, "Availability is zero because this centre is closed.")
 
     def test_booking_count_error_is_not_shown_as_zero(self):
         self.client.force_login(self.viewer)
@@ -1079,7 +1126,30 @@ class BookingInterfaceIntegrationTests(TestCase):
         ):
             response = self.client.get("/centres/")
         self.assertContains(response, "Active booking counts are temporarily unavailable.")
-        self.assertNotContains(response, "Active bookings: 0")
+        self.assertNotContains(response, "Active bookings: <strong>0</strong>")
+        self.assertNotContains(response, 'aria-label="Occupancy at Centre A"')
+
+    def test_closed_centre_occupancy_uses_bookings_not_zero_availability(self):
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import CoolingCentre
+
+        with self.flask.app_context():
+            with transaction(get_session()):
+                get_session().get(CoolingCentre, 1).capacity = 4
+        page = self.book_and_close_source_centre()
+        centre = next(item for item in page.context["centres"] if item["id"] == 1)
+        self.assertEqual(centre["available_places"], 0)
+        self.assertEqual(centre["active_count"], 1)
+        self.assertEqual(centre["occupancy_percent"], 25)
+        self.assertContains(page, 'aria-label="Occupancy at Centre A" aria-valuenow="25"')
+        self.assertContains(page, "Availability is zero because this centre is closed.")
+
+    def test_zero_capacity_has_no_occupancy_percentage(self):
+        self.client.force_login(self.viewer)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            page = self.client.get("/centres/")
+        self.assertContains(page, "Occupancy unavailable at Centre Full: capacity is zero")
+        self.assertNotContains(page, 'aria-label="Occupancy at Centre Full"')
 
     def test_booking_viewer_can_read_booking_but_error_is_not_empty_state(self):
         self.viewer.groups.add(Group.objects.get(name="HeatShield Request Viewers"))
@@ -1249,7 +1319,7 @@ class BookingInterfaceIntegrationTests(TestCase):
                 follow=True,
             )
         self.assertContains(response, "Booking confirmed")
-        self.assertContains(response, "Available places: 0")
+        self.assertContains(response, "Available places: <strong>0</strong>")
         self.assertNotContains(response, f"Request #{self.records[0]['id']}")
         sent = next(item for item in self.outgoing if item.get_method() == "POST")
         self.assertEqual(json.loads(sent.data), {
@@ -1460,7 +1530,7 @@ class BookingInterfaceIntegrationTests(TestCase):
 
         self.assertContains(closed, "Centre closed")
         self.assertContains(closed, "Closed")
-        self.assertContains(closed, "Available places: 0")
+        self.assertContains(closed, "Available places: <strong>0</strong>")
         self.assertContains(closed, "Booking #1")
         self.assertContains(closed, f"Request #{self.records[0]['id']}")
         close_request = next(
@@ -1572,7 +1642,7 @@ class BookingInterfaceIntegrationTests(TestCase):
 
         self.assertContains(response, "Booking #1 reassigned")
         self.assertContains(response, "Centre Destination")
-        self.assertContains(response, "Available places: 1")
+        self.assertContains(response, "Available places: <strong>1</strong>")
         self.assertContains(response, "No active bookings currently need reassignment.")
         reassign_request = next(
             item for item in self.outgoing
@@ -1629,7 +1699,7 @@ class BookingInterfaceIntegrationTests(TestCase):
             "Booking #1 reassigned. Centre availability has been updated.",
         )
         self.assertContains(response, "Centre Destination - 1 places")
-        self.assertContains(response, "Available places: 1")
+        self.assertContains(response, "Available places: <strong>1</strong>")
         self.assertContains(response, "No active bookings currently need reassignment.")
 
         headers = {"Authorization": f"Bearer {issue_booking_token(self.editor)}"}
@@ -1732,7 +1802,7 @@ class BookingInterfaceIntegrationTests(TestCase):
 
         self.assertContains(response, "No places are available at the selected centre.", status_code=409)
         self.assertNotContains(response, "Booking #1 reassigned", status_code=409)
-        self.assertContains(response, "Available places: 0", status_code=409)
+        self.assertContains(response, "Available places: <strong>0</strong>", status_code=409)
         booking = self.flask.test_client().get(
             "/api/bookings/1",
             headers={"Authorization": f"Bearer {issue_booking_token(self.editor)}"},
@@ -1992,7 +2062,7 @@ class DjangoFlaskIntegrationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Cooling Centre A")
-        self.assertContains(response, "Available places: 8")
+        self.assertContains(response, "Available places: <strong>8</strong>")
 
         # Inspect the token sent by Django to Flask.
         api_request = mocked_api.call_args_list[0].args[0]

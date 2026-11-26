@@ -9,6 +9,16 @@ dashboard. Django's `config.api` service uses Python's standard-library
 `http://127.0.0.1:5000`). The shared URL validation requires HTTPS for remote
 servers, bypasses proxies for loopback HTTP and rejects redirects.
 
+## Staff login
+
+The login page uses a desktop split-screen layout: a deep teal branded panel
+with the HeatShield mark and the local skyline/sun artwork, beside a warm ivory
+area containing a compact, centred form. Django's authentication, CSRF token,
+`next` redirect and staff-only checks are unchanged. The form has labelled
+username and password fields, an accessible password visibility toggle, and no
+registration, recovery or remember-me controls. Below 992px the branding and
+form stack into a single column with visible focus indicators.
+
 The support-request frontend uses:
 
 - `GET /api/requests` to list and filter requests.
@@ -169,14 +179,18 @@ restrictions remain enforced by Flask. The statuses `open`, `in_progress`,
 
 Bootstrap 5.3.3 CSS and JavaScript are loaded from jsDelivr with Subresource
 Integrity attributes. Internet access is needed for those assets; the custom
-stylesheet provides only small branding and layout adjustments.
+stylesheet now supplies the HeatShield design tokens, compact components,
+responsive layouts and login split-screen, alongside smaller branding details.
 
 ## Support-request dashboard (US07d)
 
 The staff dashboard at `/` uses the existing `GET /api/requests` endpoint with
 a request-scoped `requests:read` token. It displays the current number of
 outstanding requests (`open` and `in_progress`) and completed requests
-(`resolved`); `cancelled` requests are excluded from both totals. The API
+(`resolved`); `cancelled` requests are excluded from both totals. The dashboard
+shows the open/in-progress breakdown and a resolution rate: resolved divided by
+all non-cancelled requests, rounded to the nearest whole percent. The rate is
+unavailable when there are no non-cancelled requests. The API
 excludes soft-deleted requests. Counts are fetched again on each dashboard
 request, so status changes appear on the next page load.
 
@@ -186,7 +200,7 @@ list URL and applied to the fetched request list in Django; search text and
 location filters remain POST-only. Only staff with
 request-viewer or request-editor access can view dashboard totals. Empty data
 shows zero counts, while permission and API errors are reported without
-displaying partial totals. Advanced statistics and charts are out of scope.
+displaying partial totals. Historical trends are not available.
 
 ## Cooling-space bookings
 
@@ -195,7 +209,8 @@ Area and opening hours show "Not provided" when the API returns no value.
 Active booking counts and occupancy are calculated from the bookings API, not
 from available places (which is always zero for closed centres). Centre and
 booking data are separate API reads and may briefly differ if bookings change
-between them; a failed booking read displays an unavailable message.
+between them; a failed booking read displays an unavailable message. Occupancy
+is shown as unavailable when a centre's capacity is zero.
 Booking editors can submit a request and an open centre with available places.
 With request-viewer or request-editor access, staff can select from cooling-space
 requests that are open or in progress and do not already have an active booking.

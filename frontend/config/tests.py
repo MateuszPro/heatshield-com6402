@@ -160,6 +160,42 @@ class StaffLoginTests(TestCase):
         self.assertContains(response, 'name="username"')
         self.assertContains(response, 'name="password"')
 
+    def test_login_page_has_split_layout_and_labelled_form(self):
+        """Render the branded split layout with a compact, labelled form."""
+
+        response = self.client.get(reverse("login"))
+
+        self.assertContains(response, 'class="login-split"')
+        self.assertContains(response, 'class="login-brand"')
+        self.assertContains(response, 'aria-labelledby="login-heading"')
+        self.assertContains(response, "Welcome back.")
+        self.assertContains(
+            response, "Sign in to your HeatShield staff account."
+        )
+        self.assertContains(response, '<label for="id_username"')
+        self.assertContains(response, '<label for="id_password"')
+        self.assertContains(response, "skyline.svg")
+
+    def test_login_page_has_accessible_password_toggle(self):
+        """Provide a keyboard-accessible password visibility control."""
+
+        response = self.client.get(reverse("login"))
+
+        self.assertContains(response, 'id="password-toggle"')
+        self.assertContains(response, 'type="button"')
+        self.assertContains(response, 'aria-controls="id_password"')
+        self.assertContains(response, 'aria-pressed="false"')
+        self.assertContains(response, 'aria-label="Show password"')
+
+    def test_login_page_has_no_unsupported_account_actions(self):
+        """Do not offer registration, recovery or remember-me features."""
+
+        response = self.client.get(reverse("login"))
+        content = response.content.decode().lower()
+
+        for unsupported in ("forgot password", "remember me", "create account"):
+            self.assertNotIn(unsupported, content)
+
     def test_login_form_has_csrf_protection(self):
         """Render the token and reject valid credentials submitted without it."""
 
@@ -248,6 +284,8 @@ class StaffLoginTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertContains(response, 'class="alert alert-danger login-alert"')
+        self.assertContains(response, "Invalid credentials")
 
     def test_logout_ends_staff_session(self):
         """Remove the staff session when the user logs out."""
@@ -258,3 +296,28 @@ class StaffLoginTests(TestCase):
 
         self.assertRedirects(response, reverse("login"))
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_staff_menu_shows_email_and_logout_remains_csrf_protected(self):
+        self.staff.email = "staff@example.invalid"
+        self.staff.save(update_fields=["email"])
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(self.staff)
+        with patch("config.views.fetch_requests", return_value=[]):
+            response = csrf_client.get(reverse("home"))
+
+        self.assertContains(response, "staff@example.invalid")
+        self.assertContains(response, 'data-bs-toggle="dropdown"')
+        self.assertContains(response, f'method="post" action="{reverse("logout")}"')
+        self.assertEqual(csrf_client.post(reverse("logout")).status_code, 403)
+        token = csrf_client.cookies["csrftoken"].value
+        self.assertRedirects(
+            csrf_client.post(reverse("logout"), {"csrfmiddlewaretoken": token}),
+            reverse("login"),
+        )
+
+    def test_staff_menu_explains_missing_email(self):
+        self.client.force_login(self.staff)
+        with patch("config.views.fetch_requests", return_value=[]):
+            response = self.client.get(reverse("home"))
+
+        self.assertContains(response, "No email provided")
