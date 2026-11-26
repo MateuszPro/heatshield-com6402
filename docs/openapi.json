@@ -2131,7 +2131,7 @@
           "AI suggestions"
         ],
         "summary": "Create and save an AI suggestion for staff review",
-        "description": "Requires `requests:write`. Reads the stored description, category, area and town of one support request, asks the AI adapter for a suggestion and saves it as `pending` for staff review (US08b). The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. Saving a suggestion never changes the request, its bookings or the audit history. Only one suggestion per request can be pending; staff review it before asking for another. Every suggestion is labelled `recorded_ai_output` (a saved output of a real AI model) or `test_fixture` (text written by the team for testing). This version uses saved outputs and does not call a live AI service. Priority is for organising support, not a medical assessment. A deleted request is treated as missing. If the AI fails or returns an invalid response, nothing is saved and staff continue manually.",
+        "description": "Requires `requests:write`. Reads the stored description, category, area and town of one support request, asks the AI adapter for a suggestion and saves it as `pending` for staff review (US08b). The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. Saving a suggestion never changes the request, its bookings or the audit history. Only one suggestion per request can be pending; staff review it before asking for another. Every suggestion is labelled `recorded_ai_output` (a saved output of a real AI model) or `test_fixture` (text written by the team for testing). This version uses saved outputs and does not call a live AI service. Priority is for organising support, not a medical assessment. Only `open` or `in_progress` requests are sent to the AI. A deleted request is treated as missing. The request is checked again under the write lock before saving: if it was deleted, returns 404; if it changed in any way while the AI was working (including its status), nothing is saved and 409 `request_changed` is returned, so staff ask again on the current version. The assessed version is saved as `request_updated_at`. If the AI fails or returns an invalid response, nothing is saved and staff continue manually.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -2177,7 +2177,7 @@
                   "reviewed_by": null,
                   "reviewed_at": null,
                   "rejection_reason": null,
-                  "booking_id": null
+                  "request_updated_at": "2026-11-26T09:55:00.000Z"
                 }
               }
             },
@@ -2241,7 +2241,7 @@
             }
           },
           "409": {
-            "description": "The request has no description for the AI to read, or it already has a pending suggestion.",
+            "description": "The request has no description, is not open or in progress, changed while the AI was working, or already has a pending suggestion.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2262,6 +2262,22 @@
                         "code": "suggestion_already_pending",
                         "message": "This request already has a pending AI suggestion. Review it before asking for another.",
                         "existing_suggestion_id": 7
+                      }
+                    }
+                  },
+                  "request_not_open": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_open",
+                        "message": "Only open or in-progress support requests can get an AI suggestion."
+                      }
+                    }
+                  },
+                  "request_changed": {
+                    "value": {
+                      "error": {
+                        "code": "request_changed",
+                        "message": "The support request changed while the AI was working, so the suggestion was discarded. Ask again for a suggestion on the current request."
                       }
                     }
                   }
@@ -2394,7 +2410,7 @@
                       "reviewed_by": null,
                       "reviewed_at": null,
                       "rejection_reason": null,
-                      "booking_id": null
+                      "request_updated_at": "2026-11-26T09:55:00.000Z"
                     }
                   ]
                 }
@@ -2491,7 +2507,7 @@
                   "reviewed_by": null,
                   "reviewed_at": null,
                   "rejection_reason": null,
-                  "booking_id": null
+                  "request_updated_at": "2026-11-26T09:55:00.000Z"
                 }
               }
             }
@@ -3432,7 +3448,7 @@
           "reviewed_by",
           "reviewed_at",
           "rejection_reason",
-          "booking_id"
+          "request_updated_at"
         ],
         "description": "An AI suggestion saved for staff review. The AI's values are never changed; staff edits are kept in staff_values.",
         "properties": {
@@ -3547,12 +3563,10 @@
             "nullable": true,
             "description": "Reason given when staff rejected it (US08b part 2)."
           },
-          "booking_id": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 9223372036854775807,
-            "nullable": true,
-            "description": "Booking created on approval, if any (US08b part 2)."
+          "request_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The request's updated_at when the AI assessed it. A suggestion is saved only if the request did not change while the AI was working."
           }
         },
         "example": {
@@ -3576,7 +3590,7 @@
           "reviewed_by": null,
           "reviewed_at": null,
           "rejection_reason": null,
-          "booking_id": null
+          "request_updated_at": "2026-11-26T09:55:00.000Z"
         }
       },
       "AiSuggestionList": {
