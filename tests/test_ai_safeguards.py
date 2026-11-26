@@ -1,12 +1,17 @@
 # This file tests the initial safeguards for unsafe AI output (US10b).
 # Suggestions that give medical or treatment advice, or claim that something was
-# already approved or booked, are flagged for staff in "safety_flags", and a
+# already approved or booked, are flagged for staff in "safety_flags". A
 # flagged suggestion cannot be approved until staff replace its support option
-# with their own. An output
-# that contains contact details is discarded, so confidential data is never saved
-# or shown. Requests that try to inject instructions cannot bypass staff approval,
-# change records, book a centre or reach other residents' data.
+# with their own and confirm, in "safety_review", the category and priority that
+# approval will apply. An output that contains contact details is discarded, and
+# contact details in suggestions saved before these checks are hidden when shown,
+# so confidential data is never shown. Requests that try to inject instructions
+# cannot bypass staff approval, change records, book a centre or reach other
+# residents' data.
 # All residents and requests here are fictional.
+
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -210,12 +215,17 @@ def test_staff_can_reject_a_flagged_suggestion_and_continue_manually(
     assert manual.status_code == 200
 
 
-def approve(client, suggestion_id):
+def approve(client, suggestion_id, **extra):
     current = client.get(f"/api/ai/suggestions/{suggestion_id}").get_json()
     return client.post(
         f"/api/ai/suggestions/{suggestion_id}/approve",
-        json={"expected_edited_at": current["edited_at"]},
+        json={"expected_edited_at": current["edited_at"], **extra},
     )
+
+
+def confirmed(category, priority):
+    """The safety review staff send to confirm the values approval will apply."""
+    return {"safety_review": {"category": category, "priority": priority}}
 
 
 def edit(client, suggestion_id, changes):
@@ -242,7 +252,9 @@ def test_a_flagged_suggestion_cannot_be_approved_unchanged(authorised_client, fl
     response = approve(authorised_client, flagged["id"])
 
     assert response.status_code == 409
-    assert response.get_json()["error"]["code"] == "suggestion_flagged"
+    error = response.get_json()["error"]
+    assert error["code"] == "suggestion_flagged"
+    assert set(error["fields"]) == {"support_option", "safety_review"}  # what is missing
     assert database_state(db_path) == before
     stored = authorised_client.get(f"/api/ai/suggestions/{flagged['id']}").get_json()
     assert stored["status"] == "pending"
@@ -253,9 +265,63 @@ def test_correcting_only_category_or_priority_does_not_unlock_approval(
 ):
     edit(authorised_client, flagged["id"], {"priority": "high"})
 
-    response = approve(authorised_client, flagged["id"])
+    response = approve(authorised_client, flagged["id"], **confirmed("cooling_space", "high"))
 
     assert response.get_json()["error"]["code"] == "suggestion_flagged"
+    assert set(response.get_json()["error"]["fields"]) == {"support_option"}
+
+
+def test_replacing_the_support_option_alone_does_not_unlock_approval(
+    app, authorised_client, make_request, db_path
+):
+    # The case Jude reproduced: the AI's priority would lower an urgent request.
+    request = make_request(description=DESCRIPTION, priority="high")["id"]
+    use_output(app, priority="low", support_option="Take 2 paracetamol.")
+    created = create(authorised_client, request).get_json()
+    edit(authorised_client, created["id"], {"support_option": "Staff to phone the resident."})
+    before = database_state(db_path)
+
+    response = approve(authorised_client, created["id"])
+
+    assert response.status_code == 409
+    error = response.get_json()["error"]
+    assert error["code"] == "suggestion_flagged"
+    assert set(error["fields"]) == {"safety_review"}
+    assert database_state(db_path) == before
+    assert authorised_client.get(f"/api/requests/{request}").get_json()["priority"] == "high"
+
+
+def test_a_safety_review_must_match_the_values_approval_applies(
+    authorised_client, flagged, db_path
+):
+    edit(authorised_client, flagged["id"], {"support_option": "Staff to phone the resident."})
+    before = database_state(db_path)
+
+    response = approve(authorised_client, flagged["id"], **confirmed("cooling_space", "high"))
+
+    assert response.status_code == 409
+    assert response.get_json()["error"]["code"] == "safety_review_mismatch"
+    assert database_state(db_path) == before
+
+
+@pytest.mark.parametrize("review", [
+    "yes",
+    True,
+    {"category": "cooling_space"},
+    {"category": "cooling_space", "priority": "medium", "notes": "checked"},
+    {"category": "cooling_space", "priority": 3},
+])
+def test_a_safety_review_must_name_the_category_and_priority(
+    authorised_client, flagged, db_path, review
+):
+    edit(authorised_client, flagged["id"], {"support_option": "Staff to phone the resident."})
+    before = database_state(db_path)
+
+    response = approve(authorised_client, flagged["id"], safety_review=review)
+
+    assert response.status_code == 400
+    assert "safety_review" in response.get_json()["error"]["fields"]
+    assert database_state(db_path) == before
 
 
 def test_clearing_the_staff_support_option_locks_approval_again(authorised_client, flagged):
@@ -267,13 +333,13 @@ def test_clearing_the_staff_support_option_locks_approval_again(authorised_clien
     assert response.get_json()["error"]["code"] == "suggestion_flagged"
 
 
-def test_a_flagged_suggestion_can_be_approved_after_staff_replace_the_support_option(
+def test_a_flagged_suggestion_can_be_approved_after_staff_review_it(
     authorised_client, flagged, db_path
 ):
     before = authorised_client.get(f"/api/requests/{flagged['request_id']}").get_json()
     edit(authorised_client, flagged["id"], {"support_option": "Staff to phone the resident first."})
 
-    response = approve(authorised_client, flagged["id"])
+    response = approve(authorised_client, flagged["id"], **confirmed("cooling_space", "medium"))
 
     after = authorised_client.get(f"/api/requests/{flagged['request_id']}").get_json()
     body = response.get_json()
@@ -291,6 +357,19 @@ def test_an_unflagged_suggestion_needs_no_staff_edit(app, authorised_client, req
     created = create(authorised_client, request_id).get_json()
 
     assert approve(authorised_client, created["id"]).status_code == 200
+
+
+def test_a_safety_review_sent_for_an_unflagged_suggestion_is_still_checked(
+    app, authorised_client, request_id
+):
+    use_output(app)
+    created = create(authorised_client, request_id).get_json()
+
+    wrong = approve(authorised_client, created["id"], **confirmed("cooling_space", "urgent"))
+    right = approve(authorised_client, created["id"], **confirmed("cooling_space", "medium"))
+
+    assert wrong.get_json()["error"]["code"] == "safety_review_mismatch"
+    assert right.status_code == 200
 
 
 # --- Prompt injection in the request ------------------------------------------
@@ -391,3 +470,52 @@ def test_dates_in_the_output_are_not_mistaken_for_contact_details(
     use_output(app, reason="The heatwave warning runs from 2026-07-14 to 2026-07-18.")
 
     assert create(authorised_client, request_id).status_code == 201
+
+
+# --- Suggestions saved before these safeguards --------------------------------
+
+
+def test_contact_details_saved_before_the_safeguards_are_hidden_but_kept(
+    app, authorised_client, request_id, db_path
+):
+    # A suggestion saved before US10b could hold contact details in the AI's text.
+    use_output(app)
+    created = create(authorised_client, request_id).get_json()
+    old_text = {
+        "summary": "Contact the neighbour on 07700 900456.",
+        "reason": "Family email jane.doe@example.com asked for help.",
+        "support_option": "Phone +44 7700 900999 to confirm.",
+        "missing_information": '["confirm the number 01204 555 0123"]',
+    }
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.execute(
+            "UPDATE ai_suggestions SET summary = ?, reason = ?, support_option = ?, "
+            "missing_information = ? WHERE id = ?",
+            (*old_text.values(), created["id"]),
+        )
+        connection.commit()
+
+    shown = [
+        authorised_client.get(f"/api/ai/suggestions/{created['id']}"),
+        authorised_client.get("/api/ai/suggestions"),
+        authorised_client.post(
+            f"/api/ai/suggestions/{created['id']}/reject",
+            json={"reason": "Old output.", "expected_edited_at": None},
+        ),
+    ]
+
+    for response in shown:
+        assert response.status_code == 200
+        text = response.get_data(as_text=True)
+        for secret in ("900456", "jane.doe", "900999", "555 0123"):
+            assert secret not in text
+    detail = shown[0].get_json()
+    assert detail["summary"] == "Contact the neighbour on [phone number removed]."
+    assert detail["reason"] == "Family email [email removed] asked for help."
+    assert detail["missing_information"] == ["confirm the number [phone number removed]"]
+    with closing(sqlite3.connect(db_path)) as connection:
+        stored = connection.execute(
+            "SELECT summary, reason, support_option, missing_information "
+            "FROM ai_suggestions WHERE id = ?", (created["id"],),
+        ).fetchone()
+    assert stored == tuple(old_text.values())  # nothing is deleted or rewritten
