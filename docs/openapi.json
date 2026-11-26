@@ -2733,7 +2733,7 @@
           "AI suggestions"
         ],
         "summary": "Approve a pending suggestion and apply its category and priority to the request",
-        "description": "Requires `requests:write`. For category and priority, the staff value is used where there is one, otherwise the AI's value. Approval updates the request's category and priority (audited as `request.updated` when they change), never its status, and marks the suggestion approved (audited as `suggestion.approved`), in one transaction. Checks, in order: the suggestion is pending; category and priority are both set; the request is `open` or `in_progress`; the request has not changed since the AI assessed it (`request_updated_at`); a request with an active booking keeps `cooling_space`. **Approval never creates a booking.** Staff book separately through `POST /api/bookings`; if that booking fails, the approval stands and staff see the booking API's error. The body must include `expected_edited_at`, the suggestion's `edited_at` as staff saw it (null if never edited); if the suggestion has changed since, nothing is saved and 409 `suggestion_changed` is returned, so staff reload it first.",
+        "description": "Requires `requests:write`. For category and priority, the staff value is used where there is one, otherwise the AI's value. Approval updates the request's category and priority (audited as `request.updated` when they change), never its status, and marks the suggestion approved (audited as `suggestion.approved`), in one transaction. Checks, in order: the suggestion is pending; category and priority are both set; a suggestion with `safety_flags` has a staff support option (US10b); the request is `open` or `in_progress`; the request has not changed since the AI assessed it (`request_updated_at`); a request with an active booking keeps `cooling_space`. **Approval never creates a booking.** Staff book separately through `POST /api/bookings`; if that booking fails, the approval stands and staff see the booking API's error. The body must include `expected_edited_at`, the suggestion's `edited_at` as staff saw it (null if never edited); if the suggestion has changed since, nothing is saved and 409 `suggestion_changed` is returned, so staff reload it first.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -2881,6 +2881,14 @@
                       "error": {
                         "code": "suggestion_not_ready",
                         "message": "Set a category and a priority before approving this suggestion."
+                      }
+                    }
+                  },
+                  "suggestion_flagged": {
+                    "value": {
+                      "error": {
+                        "code": "suggestion_flagged",
+                        "message": "This AI suggestion has safety flags. Replace its support option with your own before approving it."
                       }
                     }
                   },
@@ -4115,7 +4123,7 @@
                 "approval_claim"
               ]
             },
-            "description": "Safety flags for staff review, worked out from the AI's own text (US10b): medical_advice (doses, medicines, treatment or diagnosis) and approval_claim (says something was already approved or booked, or that staff review is not needed). Empty when nothing was found. Basic English word patterns only: a flag is a prompt to check, and an empty list does not prove the text is safe. Staff edits never add or remove a flag. Approval only ever applies category and priority."
+            "description": "Safety flags for staff review, worked out from the AI's own text (US10b): medical_advice (doses, medicines, treatment or diagnosis) and approval_claim (says something was already approved or booked, or that staff review is not needed). Empty when nothing was found. Basic English word patterns only: a flag is a prompt to check, and an empty list does not prove the text is safe. Staff edits never add or remove a flag. A flagged suggestion cannot be approved until staff set their own support option (409 `suggestion_flagged`); approval only ever applies category and priority."
           }
         },
         "example": {
