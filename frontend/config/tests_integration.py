@@ -982,6 +982,8 @@ class BookingInterfaceIntegrationTests(TestCase):
         cls.editor.groups.add(booking_editors, request_viewers)
         cls.request_creator = users.objects.create_user(username="request_creator", is_staff=True)
         cls.request_creator.groups.add(request_editors)
+        cls.ai_booker = users.objects.create_user(username="ai_booker", is_staff=True)
+        cls.ai_booker.groups.add(request_editors, booking_editors)
         cls.booking_only = users.objects.create_user(username="booking_only", is_staff=True)
         cls.booking_only.groups.add(booking_editors)
         cls.viewer = users.objects.create_user(username="booking_viewer", is_staff=True)
@@ -1117,6 +1119,118 @@ class BookingInterfaceIntegrationTests(TestCase):
                 follow=True,
             )
         return closed
+
+    def current_request(self, request_id):
+        response = self.flask.test_client().get(
+            f"/api/requests/{request_id}",
+            headers={"Authorization": f"Bearer {issue_request_token(self.ai_booker)}"},
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()
+
+    def current_suggestion(self, request_id, suggestion_id):
+        response = self.flask.test_client().get(
+            f"/api/ai/suggestions/{suggestion_id}",
+            headers={"Authorization": f"Bearer {issue_request_token(self.ai_booker)}"},
+        )
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()
+
+    def booking_rows(self):
+        with closing(sqlite3.connect(self.flask.config["DATABASE"])) as connection:
+            return connection.execute("SELECT COUNT(*) FROM bookings").fetchone()[0]
+
+    @override_settings(HEATSHIELD_AI_REVIEW_ENABLED=True)
+    def test_approved_suggestion_books_separately_without_changing_approval(self):
+        request_id = self.records[0]["id"]
+        self.client.force_login(self.ai_booker)
+        updated = self.flask.test_client().patch(
+            f"/api/requests/{request_id}",
+            headers={"Authorization": f"Bearer {issue_request_token(self.ai_booker)}"},
+            json={"description": "Fictional cooling-space request for a separate booking."},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.flask.config["AI_ADAPTER"] = StaticAdapter({
+            **SAFE_AI_OUTPUT, "category": "cooling_space", "priority": "medium",
+        })
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            generated = self.client.post(
+                reverse("suggestion-action", args=[request_id]),
+                {"action": "generate"}, follow=True,
+            )
+        self.assertContains(generated, "Suggestion generated and awaiting staff review.")
+        created = generated.context["ai_suggestion"]
+        self.assertEqual(created["status"], "pending")
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            approved = self.client.post(
+                reverse("suggestion-action", args=[request_id]),
+                {
+                    "action": "approve",
+                    "suggestion_id": created["id"],
+                    "expected_edited_at": created["edited_at"] or "",
+                    "confirm": "on",
+                    "safety_confirm": "on",
+                },
+                follow=True,
+            )
+        self.assertContains(approved, "Suggestion approved")
+        self.assertEqual(
+            self.current_suggestion(request_id, created["id"])["status"], "approved"
+        )
+        approved_request = self.current_request(request_id)
+        self.assertEqual(
+            (approved_request["category"], approved_request["status"]),
+            ("cooling_space", "open"),
+        )
+        self.assertEqual(self.booking_rows(), 0)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            full = self.client.post(
+                "/centres/", {"request_id": request_id, "centre_id": 2}, follow=True,
+            )
+        self.assertContains(full, "No places are available at this centre.", status_code=409)
+        self.assertEqual(
+            self.current_suggestion(request_id, created["id"])["status"], "approved"
+        )
+        self.assertEqual(self.current_request(request_id), approved_request)
+        self.assertEqual(self.booking_rows(), 0)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            closed = self.client.post(
+                "/centres/", {"request_id": request_id, "centre_id": 3}, follow=True,
+            )
+        self.assertContains(closed, "This cooling centre is closed.", status_code=409)
+        self.assertEqual(
+            self.current_suggestion(request_id, created["id"])["status"], "approved"
+        )
+        self.assertEqual(self.current_request(request_id), approved_request)
+        self.assertEqual(self.booking_rows(), 0)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            available = self.client.post(
+                "/centres/", {"request_id": request_id, "centre_id": 1}, follow=True,
+            )
+        self.assertContains(available, "Booking confirmed")
+        self.assertEqual(
+            self.current_suggestion(request_id, created["id"])["status"], "approved"
+        )
+        booked_request = self.current_request(request_id)
+        self.assertEqual(
+            (booked_request["category"], booked_request["status"]),
+            ("cooling_space", "open"),
+        )
+        self.assertEqual(self.booking_rows(), 1)
+
+        self.client.force_login(self.request_creator)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport) as transport:
+            denied = self.client.post(
+                "/centres/", {"request_id": request_id, "centre_id": 1}
+            )
+        self.assertEqual(denied.status_code, 403)
+        transport.assert_not_called()
+        self.assertEqual(self.booking_rows(), 1)
 
     def test_editor_books_and_availability_refreshes(self):
         from sqlalchemy import select
