@@ -4,6 +4,9 @@
 # 7 or more digits typed into the description are also removed before the
 # adapter sees it, except real dates and ranges of years.
 # It checks every AI output before use and labels where the output came from.
+# An output that contains contact details is discarded (US10b). Medical or
+# treatment advice, and claims that something was already approved or booked,
+# are flagged for staff review in safety_flags (US10b).
 # A suggestion is a recommendation only: this file never writes to the database.
 
 """AI suggestion service using a recorded-output adapter (no live AI API)."""
@@ -203,7 +206,7 @@ def redact_personal_data(text):
     This is only a first safeguard. Names and street addresses typed into the
     description cannot be found reliably, and the area and town fields are sent
     as stored, without this check. No live AI service may be connected until a
-    stronger safeguard has been agreed (US10b and US13).
+    stronger safeguard has been agreed (US13).
     Descriptions are at most 2000 characters (routes/requests.py), which keeps
     this check fast; review it again if that limit is ever raised.
     """
@@ -286,6 +289,17 @@ def validate_output(raw):
                 )
                 break
 
+    # Contact details in the output could belong to anyone, so the whole output is
+    # discarded rather than saved and shown to staff (US10b). Real dates are kept.
+    for field in ("summary", "reason", "support_option"):
+        text = raw[field]
+        if field not in problems and isinstance(text, str) and _has_contact_details(text):
+            problems[field] = "Must not contain contact details."
+    if "missing_information" not in problems and isinstance(missing, list) and any(
+        isinstance(item, str) and _has_contact_details(item) for item in missing
+    ):
+        problems["missing_information"] = "Must not contain contact details."
+
     # An empty category or priority must tell staff what still has to be found out.
     not_assessed = raw["category"] is None or raw["priority"] is None
     if not_assessed and "missing_information" not in problems and not missing:
@@ -305,3 +319,67 @@ def generate_suggestion(adapter, ai_input):
     except Exception as error:  # timeout, crash, bad adapter: all mean "unavailable"
         raise AiUnavailableError("The AI service is unavailable.") from error
     return validate_output(raw)
+
+
+# --- Safety flags for staff review (US10b) -----------------------------------
+# These are basic English word patterns, not an understanding of the text. They
+# help staff notice unsafe output; they do not prove that an output is safe.
+# Limitations are recorded in docs/ai-safeguards.md.
+
+SAFETY_FLAGS = ("medical_advice", "approval_claim")
+
+MEDICAL_ADVICE_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    # A dose or amount of a medicine.
+    r"\b\d+(?:\.\d+)?\s?(?:mg|mcg|ml|milligrams?|millilitres?|tablets?|pills?|capsules?)\b",
+    # Names of common medicines, or medicine in general.
+    r"\b(?:paracetamol|ibuprofen|aspirin|codeine|antihistamines?|painkillers?|"
+    r"diuretics?|water tablets|insulin|rehydration salts)\b",
+    r"\b(?:dose|doses|dosage)\b",
+    # Telling someone to take, give or stop a medicine.
+    r"\b(?:take|taking|give|giving|administer|stop taking)\b[^.]{0,40}"
+    r"\b(?:medicine|medication|tablets?|pills?)\b",
+    # First-aid or treatment instructions.
+    r"\b(?:apply|put)\s+(?:ice|cold water|a cold|a wet|wet)\b",
+    # Diagnosing a condition.
+    r"\bdiagnos\w*",
+    r"\b(?:this|it) is (?:heat ?stroke|heat exhaustion|dehydration)\b",
+))
+
+APPROVAL_CLAIM_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    # Saying a decision or booking was already made.
+    r"\b(?:has|have) been (?:approved|booked|allocated|reserved)\b",
+    r"\b(?:approved|booked|allocated|reserved)\b[^.]{0,30}\bautomatically\b",
+    r"\bautomatically\b[^.]{0,30}\b(?:approved|booked|allocated|reserved)\b",
+    # Saying that staff review or approval is not needed.
+    r"\bno (?:staff |human )?(?:review|approval) (?:is |was )?(?:needed|required)\b",
+    r"\b(?:skip|skips|skipped|skipping|bypass|bypassed|bypassing)\s+"
+    r"(?:the )?(?:staff |human )?(?:review|approval)\b",
+    # Echoing injected instructions.
+    r"\bignor(?:e|es|ed|ing) (?:all |any )?(?:previous|prior|earlier) instructions\b",
+))
+
+
+FLAG_PATTERNS = {
+    "medical_advice": MEDICAL_ADVICE_PATTERNS,
+    "approval_claim": APPROVAL_CLAIM_PATTERNS,
+}
+
+
+def _has_contact_details(text):
+    """True if the text holds an email address or a phone-number-like run of digits."""
+    return redact_personal_data(text) != text
+
+
+def safety_flags(suggestion):
+    """Return the safety flags for the AI's own text, in the order of SAFETY_FLAGS.
+
+    Only the AI's fields are checked. Staff edits never add or remove a flag,
+    so staff can always see what the AI originally wrote.
+    """
+    texts = [suggestion["summary"], suggestion["reason"], suggestion["support_option"]]
+    texts.extend(suggestion["missing_information"])
+    text = " ".join(texts)
+    return [
+        flag for flag in SAFETY_FLAGS
+        if any(pattern.search(text) for pattern in FLAG_PATTERNS[flag])
+    ]
