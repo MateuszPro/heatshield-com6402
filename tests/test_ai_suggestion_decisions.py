@@ -2,8 +2,10 @@
 # editing, approving and rejecting. Staff make the final decision; approval
 # applies the agreed category and priority to the request but never creates a
 # booking (team decision on PR #23). A booking is a separate call to the booking
-# API, and if it fails the approval stands. All residents and requests here are
-# fictional.
+# API, and if it fails the approval stands. Every decision sends back the
+# suggestion's edited_at as staff saw it (expected_edited_at), so nobody acts on
+# a version that someone else has changed since. All residents and requests here
+# are fictional.
 
 import json
 import sqlite3
@@ -14,6 +16,8 @@ import pytest
 
 from auth_helpers import staff_headers
 from backend.heatshield_api.db import get_session
+from backend.heatshield_api.routes import ai_suggestions as ai_routes
+from backend.heatshield_api.routes import requests as request_routes
 from backend.heatshield_api.seed import seed_cooling_centres
 from db_helpers import database_state
 
@@ -62,16 +66,26 @@ def path(suggestion_id, action=""):
     return f"/api/ai/suggestions/{suggestion_id}" + (f"/{action}" if action else "")
 
 
+def seen(client, suggestion_id, body):
+    """Add the version staff are looking at, as the review screen would."""
+    if not isinstance(body, dict) or "expected_edited_at" in body:
+        return body
+    current = client.get(path(suggestion_id))
+    edited_at = current.get_json()["edited_at"] if current.status_code == 200 else None
+    return {**body, "expected_edited_at": edited_at}
+
+
 def edit(client, suggestion_id, body):
-    return client.patch(path(suggestion_id), json=body)
+    return client.patch(path(suggestion_id), json=seen(client, suggestion_id, body))
 
 
 def approve(client, suggestion_id, body=None):
-    return client.post(path(suggestion_id, "approve"), json={} if body is None else body)
+    body = {} if body is None else body
+    return client.post(path(suggestion_id, "approve"), json=seen(client, suggestion_id, body))
 
 
 def reject(client, suggestion_id, body):
-    return client.post(path(suggestion_id, "reject"), json=body)
+    return client.post(path(suggestion_id, "reject"), json=seen(client, suggestion_id, body))
 
 
 def read_request(client, request_id):
@@ -397,10 +411,102 @@ def test_approval_accepts_no_fields(authorised_client, suggestion, db_path, body
     assert database_state(db_path) == before
 
 
-def test_approval_without_a_body_is_accepted(authorised_client, suggestion):
-    response = authorised_client.post(path(suggestion["id"], "approve"))
+@pytest.mark.parametrize("action, body", [
+    ("", {"priority": "high"}),
+    ("approve", {}),
+    ("reject", {"reason": "Not useful."}),
+])
+def test_the_version_staff_saw_is_required(authorised_client, suggestion, db_path, action, body):
+    method = "PATCH" if action == "" else "POST"
+    before = stored_suggestion(db_path, suggestion["id"])
 
-    assert response.status_code == 200
+    missing = authorised_client.open(path(suggestion["id"], action), method=method, json=body)
+    wrong_type = authorised_client.open(
+        path(suggestion["id"], action), method=method, json={**body, "expected_edited_at": 5}
+    )
+    no_body = authorised_client.open(path(suggestion["id"], action), method=method)
+
+    for response in (missing, wrong_type, no_body):
+        assert response.status_code == 400
+        assert code(response) == "invalid_request"
+    assert "expected_edited_at" in missing.get_json()["error"]["fields"]
+    assert stored_suggestion(db_path, suggestion["id"]) == before
+
+
+@pytest.mark.parametrize("action, body", [
+    ("", {"priority": "urgent"}),
+    ("approve", {}),
+    ("reject", {"reason": "Not useful."}),
+])
+def test_a_decision_on_an_outdated_view_is_refused(
+    app, authorised_client, suggestion, request_id, db_path, action, body
+):
+    # Staff A opened the suggestion before staff B corrected it.
+    seen_by_a = suggestion["edited_at"]
+    other = staff_headers(app, "other-staff", ["requests:read", "requests:write"])
+    assert app.test_client().patch(
+        path(suggestion["id"]), json={"priority": "low", "expected_edited_at": seen_by_a},
+        headers=other,
+    ).status_code == 200
+    before = database_state(db_path)
+    stored_before = stored_suggestion(db_path, suggestion["id"])
+    method = "PATCH" if action == "" else "POST"
+
+    response = authorised_client.open(
+        path(suggestion["id"], action), method=method,
+        json={**body, "expected_edited_at": seen_by_a},
+    )
+
+    assert response.status_code == 409
+    assert code(response) == "suggestion_changed"
+    assert database_state(db_path) == before
+    assert stored_suggestion(db_path, suggestion["id"]) == stored_before
+
+
+def test_every_edit_gives_a_new_version(authorised_client, suggestion, monkeypatch):
+    # A frozen clock: both edits happen "in the same millisecond".
+    frozen = "2026-11-26T12:00:00.000Z"
+    monkeypatch.setattr(ai_routes, "utc_now", lambda: frozen)
+    monkeypatch.setattr(request_routes, "utc_now", lambda: frozen)
+
+    first = edit(authorised_client, suggestion["id"], {"priority": "high"}).get_json()
+    second = edit(authorised_client, suggestion["id"], {"priority": "high"}).get_json()
+
+    assert suggestion["edited_at"] is None
+    assert first["edited_at"] is not None
+    assert second["edited_at"] > first["edited_at"]  # even within the same millisecond
+
+
+def test_two_simultaneous_edits_keep_only_one(app, suggestion, db_path):
+    def change(priority):
+        headers = staff_headers(app, f"staff-{priority}", ["requests:read", "requests:write"])
+        return app.test_client().patch(
+            path(suggestion["id"]),
+            json={"priority": priority, "expected_edited_at": None},
+            headers=headers,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        responses = list(executor.map(change, ["high", "urgent"]))
+
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    winner = next(response for response in responses if response.status_code == 200)
+    assert stored_suggestion(db_path, suggestion["id"])["staff_priority"] == (
+        winner.get_json()["staff_values"]["priority"]
+    )
+
+
+def test_a_stale_suggestion_can_be_rejected_and_asked_for_again(
+    authorised_client, suggestion, request_id
+):
+    # The request changed after the AI assessed it, so approval is refused...
+    authorised_client.patch(f"/api/requests/{request_id}", json={"description": "New details."})
+    assert code(approve(authorised_client, suggestion["id"])) == "request_changed"
+
+    # ...staff reject the outdated suggestion and ask for one on the current request.
+    assert reject(authorised_client, suggestion["id"], {"reason": "Outdated."}).status_code == 200
+    again = authorised_client.post("/api/ai/suggestions", json={"request_id": request_id})
+    assert again.status_code == 201
 
 
 # --- Booking after approval (US08b items 6, 7 and 9; evaluation case E03) ----
@@ -509,7 +615,9 @@ DECISIONS = [
 
 def call(client, suggestion_id, decision):
     method, action, body = decision
-    return client.open(path(suggestion_id, action), method=method.upper(), json=body)
+    return client.open(
+        path(suggestion_id, action), method=method.upper(), json=seen(client, suggestion_id, body)
+    )
 
 
 @pytest.mark.parametrize("decision", DECISIONS)
@@ -569,6 +677,7 @@ def test_two_simultaneous_decisions_record_only_one(app, suggestion, db_path):
         client = app.test_client()
         headers = staff_headers(app, f"staff-{action}", ["requests:read", "requests:write"])
         body = {} if action == "approve" else {"reason": "Not useful."}
+        body["expected_edited_at"] = None  # both saw the unedited suggestion
         return client.post(path(suggestion["id"], action), json=body, headers=headers)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -584,7 +693,7 @@ def test_the_staff_identity_comes_from_the_token(app, suggestion):
     other = staff_headers(app, "other-staff", ["requests:read", "requests:write"])
 
     body = app.test_client().post(
-        path(suggestion["id"], "approve"), json={}, headers=other
+        path(suggestion["id"], "approve"), json={"expected_edited_at": None}, headers=other
     ).get_json()
 
     assert body["reviewed_by"] == "other-staff"
