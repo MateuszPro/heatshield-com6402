@@ -355,7 +355,7 @@ class RequestInterfaceIntegrationTests(TestCase):
             )
         self.assertContains(page, "Medical or treatment advice")
         self.assertContains(page, "Claims the request was already approved or booked")
-        self.assertContains(page, "A staff-written support option and an explicit confirmation")
+        self.assertContains(page, "A staff-entered support option and an explicit confirmation")
         self.assertContains(page, "I confirm approval will apply Cooling space and Medium")
 
         blocked = self.post_suggestion_action(

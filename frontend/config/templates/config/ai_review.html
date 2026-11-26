@@ -56,19 +56,25 @@
           </form>
           <hr>
           <h3 class="h6">Approve suggestion</h3>
-          <form method="post" action="{% url 'suggestion-action' record.id %}">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="approve">
-            <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
-            <p class="small text-secondary">Approval will not create a booking. Staff can book separately afterwards.</p>
-            {% if ai_display.flagged %}
-              <p class="alert alert-warning" role="alert">This suggestion has safety flags. A staff-written support option and an explicit confirmation of the category and priority are required before approval.</p>
-            {% endif %}
-            <div class="form-check mb-3">{{ ai_approve_form.confirm }} <label class="form-check-label" for="{{ ai_approve_form.confirm.id_for_label }}">{{ ai_approve_form.confirm.label }}</label></div>
-            <div class="form-check mb-3">{{ ai_approve_form.safety_confirm }} <label class="form-check-label" for="{{ ai_approve_form.safety_confirm.id_for_label }}">{{ ai_approve_form.safety_confirm.label }}</label></div>
-            {{ ai_approve_form.expected_edited_at }}
-            <button type="submit" class="btn btn-primary">Approve suggestion</button>
-          </form>
+          {% if ai_can_approve %}
+            <form method="post" action="{% url 'suggestion-action' record.id %}">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="approve">
+              <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
+              <p class="small text-secondary">Approval will not create a booking. Staff can book separately afterwards.</p>
+              {% if ai_display.flagged %}
+                <p class="alert alert-warning" role="alert">This suggestion has safety flags. A staff-entered support option and an explicit confirmation of the category and priority are required before approval.</p>
+              {% endif %}
+              <div class="form-check mb-3">{{ ai_approve_form.confirm }} <label class="form-check-label" for="{{ ai_approve_form.confirm.id_for_label }}">{{ ai_approve_form.confirm.label }}</label></div>
+              <div class="form-check mb-3">{{ ai_approve_form.safety_confirm }} <label class="form-check-label" for="{{ ai_approve_form.safety_confirm.id_for_label }}">{{ ai_approve_form.safety_confirm.label }}</label></div>
+              {{ ai_approve_form.expected_edited_at }}
+              <button type="submit" class="btn btn-primary">Approve suggestion</button>
+            </form>
+          {% elif not ai_request_active %}
+            <p class="alert alert-secondary" role="status">This request is resolved or cancelled, so this suggestion cannot be approved. You can still reject it and review its history.</p>
+          {% else %}
+            <p class="alert alert-warning" role="alert">The request changed after this suggestion was assessed. Approval is unavailable. Reject this suggestion and generate a new one, or manage the request manually.</p>
+          {% endif %}
           <hr>
           <h3 class="h6">Reject suggestion</h3>
           <form method="post" action="{% url 'suggestion-action' record.id %}">
@@ -84,11 +90,13 @@
         <p>No suggestion is awaiting review.</p>
       {% endif %}
       {% if ai_can_edit and not ai_pending %}
-        {% if record.description %}
+        {% if ai_can_generate %}
           <form method="post" action="{% url 'suggestion-action' record.id %}">
             {% csrf_token %}<input type="hidden" name="action" value="generate">
             <button type="submit" class="btn btn-outline-primary">Generate AI suggestion</button>
           </form>
+        {% elif not ai_request_active %}
+          <p class="text-secondary mb-0">This request is resolved or cancelled, so a new suggestion cannot be generated.</p>
         {% else %}
           <p class="text-secondary mb-0">A request description is required before generating a suggestion.</p>
         {% endif %}

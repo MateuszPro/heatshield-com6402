@@ -651,7 +651,14 @@ def request_detail(request, request_id):
             booking_context["bookings"] = _annotate_reassignment_bookings(bookings, centres)
         except (APIError, FlaskAPIError):
             booking_context["booking_error"] = "Booking information is temporarily unavailable."
-    ai_context = suggestion_context(request, record)
+    bookings_available = (
+        bool(booking_context.get("can_view_bookings"))
+        and "booking_error" not in booking_context
+    )
+    has_active_booking = bool(booking_context.get("bookings"))
+    ai_context = suggestion_context(
+        request, record, bookings_available, has_active_booking
+    )
     if request.method == "POST":
         status = request.POST.get("status", "")
         if status not in {choice[0] for choice in STATUSES}:

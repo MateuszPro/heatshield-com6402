@@ -106,7 +106,7 @@ class AIReviewTests(TestCase):
             page = self.client.get(self.detail)
         self.assertContains(page, "Medical or treatment advice")
         self.assertContains(page, "Claims the request was already approved or booked")
-        self.assertContains(page, "A staff-written support option and an explicit confirmation")
+        self.assertContains(page, "A staff-entered support option and an explicit confirmation")
         self.assertContains(page, "I confirm approval will apply Cooling space and High")
         self.assertEqual(page.context["ai_approve_form"].fields["safety_confirm"].label,
                          "I confirm approval will apply Cooling space and High.")
@@ -455,6 +455,130 @@ class AIReviewTests(TestCase):
             page = self.client.get(self.detail, {"suggestion": 12})
             self.assertContains(page, "Book a cooling centre separately")
             self.assertContains(page, 'href="/centres/"')
+
+    def test_generate_is_unavailable_for_inactive_requests(self):
+        for status in ("resolved", "cancelled"):
+            record = {**RECORD, "status": status}
+            with self.subTest(status=status), patch(
+                "config.views.fetch_request", return_value=record
+            ), patch("config.ai_review.fetch_suggestions", return_value=[]):
+                page = self.client.get(self.detail)
+            self.assertContains(
+                page, "resolved or cancelled, so a new suggestion cannot be generated"
+            )
+            self.assertNotContains(page, "Generate AI suggestion")
+            with self.subTest(status=status, action="post"), patch(
+                "config.ai_review.fetch_request", return_value=record
+            ), patch(
+                "config.ai_review.fetch_suggestions", return_value=[]
+            ), patch("config.ai_review.generate_suggestion") as generate:
+                response = self.client.post(
+                    self.action, payload("generate"), follow=True
+                )
+            self.assertContains(
+                response, "Only open or in-progress requests can generate"
+            )
+            generate.assert_not_called()
+
+    def test_approve_is_unavailable_for_inactive_request(self):
+        record = {**RECORD, "status": "resolved"}
+        item = suggestion()
+        with patch("config.views.fetch_request", return_value=record), patch(
+            "config.ai_review.fetch_suggestions", return_value=[item]
+        ):
+            page = self.client.get(self.detail)
+        self.assertContains(
+            page, "resolved or cancelled, so this suggestion cannot be approved"
+        )
+        self.assertNotContains(page, 'name="action" value="approve"')
+        self.assertContains(page, "Reject suggestion")
+        self.assertContains(page, "Review history")
+        with patch("config.ai_review.fetch_request", return_value=record), patch(
+            "config.ai_review.fetch_suggestion", return_value=item
+        ), patch(
+            "config.ai_review.fetch_suggestions", return_value=[item]
+        ), patch("config.ai_review.decide_suggestion") as decide:
+            response = self.client.post(
+                self.action,
+                payload("approve", confirm="on", safety_confirm="on"),
+                follow=True,
+            )
+        self.assertContains(
+            response, "Only open or in-progress requests can be approved"
+        )
+        decide.assert_not_called()
+
+    def test_approve_is_unavailable_for_stale_suggestion_but_reject_remains(self):
+        item = suggestion(request_updated_at="2026-11-24T10:00:00Z")
+        with patch("config.ai_review.fetch_suggestions", return_value=[item]):
+            page = self.client.get(self.detail)
+        self.assertContains(page, "changed after this suggestion was assessed")
+        self.assertNotContains(page, 'name="action" value="approve"')
+        self.assertContains(page, "Reject suggestion")
+        with patch("config.ai_review.fetch_suggestion", return_value=item), patch(
+            "config.ai_review.decide_suggestion"
+        ) as decide:
+            self.client.post(self.action, payload("reject", reason="Outdated request"))
+        self.assertEqual(decide.call_args.args[3], "reject")
+
+    def test_booking_link_requires_current_eligibility(self):
+        reviewed = suggestion(status="approved")
+        cases = (
+            ("eligible", RECORD.copy(), [], True),
+            ("resolved", {**RECORD, "status": "resolved"}, [], False),
+            ("category_changed", {**RECORD, "category": "welfare_visit"}, [], False),
+            ("already_booked", RECORD.copy(), [{"id": 99, "centre_id": 1}], False),
+        )
+        for label, record, bookings, expected in cases:
+            with self.subTest(label=label), patch(
+                "config.views.fetch_request", return_value=record
+            ), patch(
+                "config.ai_review.fetch_suggestions", return_value=[reviewed]
+            ), patch(
+                "config.ai_review.fetch_suggestion", return_value=reviewed
+            ), patch(
+                "config.views.fetch_active_bookings", return_value=bookings
+            ), patch(
+                "config.views.get_cooling_centres",
+                return_value=[{"id": 1, "name": "Centre A"}],
+            ):
+                self.client.force_login(self.both)
+                page = self.client.get(self.detail, {"suggestion": 12})
+            if expected:
+                self.assertContains(page, "Book a cooling centre separately")
+            else:
+                self.assertNotContains(page, "Book a cooling centre separately")
+
+    def test_booking_link_is_hidden_when_booking_state_is_unknown(self):
+        reviewed = suggestion(status="approved")
+        with patch(
+            "config.ai_review.fetch_suggestions", return_value=[reviewed]
+        ), patch(
+            "config.ai_review.fetch_suggestion", return_value=reviewed
+        ), patch(
+            "config.views.fetch_active_bookings",
+            side_effect=APIError("unavailable", "unavailable", 503),
+        ):
+            self.client.force_login(self.both)
+            page = self.client.get(self.detail, {"suggestion": 12})
+        self.assertNotContains(page, "Book a cooling centre separately")
+
+    def test_centre_errors_do_not_claim_a_pending_suggestion(self):
+        with patch(
+            "config.ai_review.fetch_suggestion", return_value=suggestion()
+        ), patch(
+            "config.ai_review.fetch_suggestions", return_value=[suggestion()]
+        ), patch(
+            "config.ai_review.decide_suggestion",
+            side_effect=APIError("centre_full", "full", 409),
+        ):
+            response = self.client.post(
+                self.action,
+                payload("approve", confirm="on", safety_confirm="on"),
+                follow=True,
+            )
+        self.assertContains(response, "approval is unchanged")
+        self.assertNotContains(response, "remains pending")
 
     def test_conflicts_and_uncertain_outcomes_do_not_repeat_writes(self):
         for code, expected in (

@@ -79,7 +79,7 @@ def _present_suggestion(suggestion):
     }
 
 
-def suggestion_context(request, record):
+def suggestion_context(request, record, bookings_available=False, has_active_booking=False):
     context = {"ai_enabled": settings.HEATSHIELD_AI_REVIEW_ENABLED}
     if not context["ai_enabled"]:
         return context
@@ -116,12 +116,30 @@ def suggestion_context(request, record):
     context["ai_pending"] = pending
     context["ai_history"] = [_present_suggestion(item) for item in history]
     context["ai_can_edit"] = request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists()
+    context["ai_request_active"] = record.get("status") in ("open", "in_progress")
+    context["ai_can_generate"] = (
+        context["ai_can_edit"]
+        and not pending
+        and context["ai_request_active"]
+        and bool(record.get("description"))
+    )
     if not suggestion:
         return context
     context["ai_display"] = _present_suggestion(suggestion)
+    context["ai_stale"] = suggestion["request_updated_at"] != record.get("updated_at")
+    context["ai_can_approve"] = (
+        context["ai_can_edit"]
+        and suggestion["status"] == "pending"
+        and context["ai_request_active"]
+        and not context["ai_stale"]
+    )
     context["ai_can_book_separately"] = (
         suggestion["status"] == "approved"
         and _effective_value(suggestion, "category") == "cooling_space"
+        and record.get("category") == "cooling_space"
+        and context["ai_request_active"]
+        and bookings_available
+        and not has_active_booking
         and request.user.groups.filter(name=EDITORS_GROUP).exists()
     )
     if suggestion["status"] != "pending" or not context["ai_can_edit"]:
@@ -158,8 +176,8 @@ def _error_message(error):
             + "."
         )
     return {
-        "centre_full": "The selected cooling centre is full. The suggestion remains pending; refresh availability.",
-        "centre_closed": "The selected cooling centre is closed. The suggestion remains pending; refresh availability.",
+        "centre_full": "The selected cooling centre is full. The suggestion's approval is unchanged.",
+        "centre_closed": "The selected cooling centre is closed. The suggestion's approval is unchanged.",
         "centre_not_found": "The selected cooling centre was not found. Refresh availability.",
         "duplicate_active_booking": "This request already has an active booking. Check the request details.",
         "request_not_bookable": "This request is no longer eligible for a booking.",
@@ -211,6 +229,9 @@ def suggestion_action(request, request_id):
     try:
         record = fetch_request(request.user, request_id)
         if action == "generate":
+            if record.get("status") not in ("open", "in_progress"):
+                messages.error(request, "Only open or in-progress requests can generate a suggestion.")
+                return redirect(_detail_url(request_id))
             if not record.get("description"):
                 messages.error(request, "A request description is required before generating a suggestion.")
                 return redirect(_detail_url(request_id))
@@ -279,6 +300,17 @@ def suggestion_action(request, request_id):
             if "centre_id" in request.POST:
                 messages.error(request, "Approval does not create a booking. Approve first, then book separately.")
                 return redirect(_detail_url(request_id, suggestion_id))
+            if record.get("status") not in ("open", "in_progress"):
+                messages.error(request, "Only open or in-progress requests can be approved.")
+                return redirect(_detail_url(request_id, suggestion_id))
+            if suggestion["request_updated_at"] != record["updated_at"]:
+                messages.error(
+                    request,
+                    "This suggestion was assessed against an older version of the "
+                    "request. Refresh it, reject the stale suggestion and ask for a "
+                    "new one, or manage the request manually.",
+                )
+                return redirect(_detail_url(request_id, suggestion_id))
             display = _present_suggestion(suggestion)
             form = SuggestionApprovalForm(
                 request.POST,
@@ -289,14 +321,6 @@ def suggestion_action(request, request_id):
             )
             if not form.is_valid():
                 messages.error(request, _form_errors(form))
-                return redirect(_detail_url(request_id, suggestion_id))
-            if suggestion["request_updated_at"] != record["updated_at"]:
-                messages.error(
-                    request,
-                    "This suggestion was assessed against an older version of the "
-                    "request. Refresh it, reject the stale suggestion and ask for a "
-                    "new one, or manage the request manually.",
-                )
                 return redirect(_detail_url(request_id, suggestion_id))
             values = {
                 "expected_edited_at": expected,
