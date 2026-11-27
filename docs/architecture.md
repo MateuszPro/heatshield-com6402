@@ -36,6 +36,14 @@ Writes use SQLAlchemy sessions and SQLite `BEGIN IMMEDIATE` before validation re
 
 Closing a centre marks it unavailable and flags active bookings for manual reassignment. A move validates that the selected destination is different, open and has free capacity; the existing booking ID is retained. Cancelled bookings do not consume capacity.
 
+Opening hours are informational. The stored minute pair does not determine
+whether a centre is operationally open, and booking services do not compare it
+with the current clock. Three non-unique indexes support active bookings by
+centre, all booking history by request and the reassignment queue. They retain
+the existing partial unique index and all booking rules. The
+[benchmark record](booking-index-green.md) documents actual bound SQL, measured
+benefits, storage/write costs and planner limitations.
+
 ## Database schema and operational boundaries
 
 Flask startup creates the schema from SQLAlchemy metadata for a database with no schema objects. For an existing business database it validates tables, indexes, constraints and immutable-history triggers against the declared model. An incompatible database fails startup without automatic repair or modification. Schema evolution therefore requires an explicit data-preservation plan.
@@ -61,15 +69,50 @@ other storage classes. The capacity check therefore tests `typeof(capacity)`
 after affinity, rejecting fractional values and non-numeric text while retaining
 legitimate integer storage. API input validation remains a separate contract.
 
+Structured opening hours replace the `opening_hours` text column with nullable
+`opens_at_minutes` and `closes_at_minutes` integers. The named pair constraint
+requires both NULL or both present; each value's named check requires integer
+storage after SQLite affinity and a range of 0–1439 inclusive. ORM parsing and
+formatting retain constructor/setter compatibility, optional blank input and
+ordinary, overnight and equal times. Equal times are not interpreted as either
+closed or open all day. The public `opening_hours` string/NULL is derived;
+internal minute columns are not exposed to Flask API or Django consumers.
+
+## Normalisation assessment
+
+The assessment follows the attributes and dependencies required by the current
+application. Every entity has a single-column primary key, so there are no
+partial dependencies on a composite primary key. Historical observations and
+document payloads are distinguished from duplicated current business facts.
+
+| Entity | First Normal Form | Second Normal Form | Third Normal Form |
+| --- | --- | --- | --- |
+| `SupportRequest` | One request per row with scalar resident, location and workflow fields; no repeating groups. | Fields depend on the request ID. | Current request facts depend on that request; no guaranteed town/area dependency justifies a new location table. |
+| `CoolingCentre` | The composite display string is replaced by two atomic minute values, allowing each time to be validated. | Name, location, capacity and operational state depend on the centre ID. | Availability and formatted hours are derived, avoiding duplicated stored facts. |
+| `Booking` | One request/centre assignment per row with scalar status and reassignment flag. | Fields depend on the booking ID. | Foreign keys reference requests and centres without copying their descriptive data. Reassignment is workflow state, not a copy of current centre closure. |
+| `AuditLog` | One event per row; before/after JSON is an intentionally retained document payload, not a relational list used for filtering. | Fields and snapshots depend on the event ID. | Actor, action and snapshots describe the historical event; decomposing them into current records would lose its meaning. |
+| `DuplicateReview` | One canonical pair/version decision per row; no repeating groups. | The decision depends on the complete pair/version identity as well as its surrogate ID. | Request versions preserve what staff reviewed; they are historical observations rather than redundant current request values. |
+| `AiSuggestion` | One recommendation per row; JSON missing-information output is a document payload rather than separately queried entities. | Recommendation and review attributes depend on the suggestion ID. | Original AI output and subsequent staff edits/decisions are distinct historical facts, not unnecessary duplication. |
+
+Structured hours address the confirmed requirement to store and validate the
+two clock values independently. A display string alone is not universally a
+normalisation defect; its composite meaning matters here. The application needs
+one optional opening/closing pair per centre, so a separate hours table or
+weekly schedule would add complexity without an established requirement.
+The JSON payloads are intentional document boundaries; relational queries over
+their individual items would require a separate design review. No other entity
+requires decomposition for the current workflows.
+
 ## Versioned integrity upgrade
 
 The revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI suggestions),
-then `hs_0003` (Phase 1 constraints). The released earlier definitions remain
+`hs_0003` (Phase 1 constraints), then `hs_0004` (structured hours and booking
+indexes). The released `hs_0001`–`hs_0003` definitions remain
 unchanged. The integrity migration validates the exact historical schema and
 records before modifying it; incompatible capacities or request choices are
 reported without rounding, replacement or deletion.
 
-The Alembic environment owns one `BEGIN IMMEDIATE` transaction through the
+For `hs_0003`, the Alembic environment owns one `BEGIN IMMEDIATE` transaction through the
 revision update. Foreign keys remain enabled. Untyped temporary copies preserve
 stored values while referencing child tables are removed before their parents.
 Parents are recreated and restored before children. Audit logs remain in place;
@@ -79,7 +122,22 @@ indexes, triggers and the support-request autoincrement sequence, including
 previously deleted high IDs. Only the intended capacity and request-choice
 constraints change. Any failure rolls back schema, data and revision changes.
 
-Registration recognises exact unversioned `hs_0001`, `hs_0002` and current
+The combined `hs_0004` revision validates the complete frozen `hs_0003` schema,
+including all indexes and triggers, before writes. Historical hours are checked
+as full stored bytes: only NULL or exact ASCII `HH:MM-HH:MM` text is accepted.
+This rejects embedded NULs and trailing content that the historical SQLite text
+constraint could accept, as well as invalid UTF-8; no trimming or repair occurs.
+Every supported string must reconstruct exactly after conversion to minutes.
+
+Untyped temporary snapshots verify all six entities. Only bookings and cooling
+centres are rebuilt: bookings are removed first, and centres are restored first.
+Foreign keys remain enabled. Existing indexes, triggers, unrelated values and
+storage types, relationships, audit/review/AI history and autoincrement metadata
+are preserved. The three booking indexes are created after record restoration.
+Validation, rebuilding, index creation and the Alembic marker share one
+`BEGIN IMMEDIATE` transaction; any failure rolls them back together.
+
+Registration recognises exact frozen unversioned `hs_0001` through `hs_0004`
 schemas and assigns the matching revision. It rechecks schema and integrity
 under the write lock before stamping. Unknown schemas remain rejected; an
 old schema must not be stamped at the current head to bypass an upgrade.
@@ -91,6 +149,8 @@ schemas, incompatible historical data and automatic downgrades require a
 separate reviewed plan. See the [README procedure](../README.md#versioned-flask-database-migrations)
 and [persistence decision](decisions/sqlalchemy-orm.md). Successful isolated
 tests do not establish that the demonstration database has been migrated.
+André's emergency migration is planned as `hs_0005`, following this combined
+revision; it is not part of this implementation.
 
 ## Integrity verification
 
@@ -105,6 +165,6 @@ fixtures provide temporary databases and Django retains its separate test runner
 
 ## Current implementation scope
 
-The Flask API supports health, requests, centres, bookings, duplicate reviews, reporting and staff-reviewed AI suggestions. Phase 1 changes database integrity without changing API contracts or Django workflows. Approving an AI suggestion still does not create a booking; staff use the separate booking API and its current availability checks.
+The Flask API supports health, requests, centres, bookings, duplicate reviews, reporting and staff-reviewed AI suggestions. The integrity, structured-hours and booking-index changes preserve API contracts and Django workflows. Approving an AI suggestion still does not create a booking; staff use the separate booking API and its current availability checks.
 
 The SQLite design is appropriate for the assessed local prototype. It is not a claim of high-throughput production scalability. Swagger documentation is available only with explicit local debug/testing opt-in and cannot execute requests.

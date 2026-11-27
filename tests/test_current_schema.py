@@ -170,10 +170,10 @@ def protected_database(tmp_path):
     ('UPDATE support_requests SET description=? WHERE id=1', ('invalid\x00text',)),
     ('UPDATE cooling_centres SET area=? WHERE id=1', ('x' * 101,)),
     ('UPDATE cooling_centres SET area=? WHERE id=1', ('fictional\x00area',)),
-    ("UPDATE cooling_centres SET opening_hours='24:00-18:00' WHERE id=1", ()),
-    ("UPDATE cooling_centres SET opening_hours='09:60-18:00' WHERE id=1", ()),
-    ("UPDATE cooling_centres SET opening_hours='09:00-25:00' WHERE id=1", ()),
-    ("UPDATE cooling_centres SET opening_hours='9:00-18:00' WHERE id=1", ()),
+    ("UPDATE cooling_centres SET opens_at_minutes=1440,closes_at_minutes=1080 WHERE id=1", ()),
+    ("UPDATE cooling_centres SET opens_at_minutes=540.5,closes_at_minutes=1080 WHERE id=1", ()),
+    ("UPDATE cooling_centres SET opens_at_minutes=540,closes_at_minutes=1500 WHERE id=1", ()),
+    ("UPDATE cooling_centres SET opens_at_minutes='9:00',closes_at_minutes=1080 WHERE id=1", ()),
     ("INSERT INTO duplicate_reviews (request_id_low,request_id_high,version_low,version_high,decision,"
      "staff_user_id,created_at) VALUES (1,2,'v1','v1','accepted','fictional-staff','x')", ()),
 ])
@@ -192,7 +192,10 @@ def test_rowid_defaults_and_partial_unique_index(protected_database):
     # Explicit NULL rowid means allocate an ID; it never becomes a stored NULL.
     centre = db.execute("INSERT INTO cooling_centres (id,name,capacity) VALUES (NULL,'Fictional New Hall',1)").lastrowid
     assert centre > 1
-    assert db.execute('SELECT is_open,area,opening_hours FROM cooling_centres WHERE id=?', (centre,)).fetchone() == (1, None, None)
+    assert db.execute(
+        'SELECT is_open,area,opens_at_minutes,closes_at_minutes FROM cooling_centres WHERE id=?',
+        (centre,),
+    ).fetchone() == (1, None, None, None)
     # Cancelled history does not conflict with an active booking for the request.
     db.execute("INSERT INTO bookings (request_id,centre_id,status,created_at,updated_at) VALUES (1,1,'cancelled','x','x')")
     assert db.execute('SELECT count(*) FROM bookings WHERE request_id=1').fetchone()[0] == 2
