@@ -2,7 +2,8 @@
 # Suggestions that give medical or treatment advice, or claim that something was
 # already approved or booked, are flagged for staff in "safety_flags". A
 # flagged suggestion cannot be approved until staff replace its support option
-# with their own and confirm, in "safety_review", the category and priority that
+# with their own (a copy of the AI's text, apart from letter case and spacing, is
+# refused) and confirm, in "safety_review", the category and priority that
 # approval will apply. An output that contains contact details is discarded, and
 # contact details in suggestions saved before these checks are hidden when shown,
 # so confidential data is never shown. Requests that try to inject instructions
@@ -236,17 +237,22 @@ def edit(client, suggestion_id, changes):
     )
 
 
+AI_TEXT = "Take 2 paracetamol. A place has been booked."  # the flagged fixture's option
+
+
 @pytest.fixture
 def flagged(app, authorised_client, make_request):
     """A flagged suggestion for a request whose category the AI wants to change."""
     request = make_request(description=DESCRIPTION, category="welfare_visit")["id"]
-    use_output(app, support_option="Take 2 paracetamol. A place has been booked.")
+    use_output(app, support_option=AI_TEXT)
     created = create(authorised_client, request).get_json()
     assert created["safety_flags"] == ["medical_advice", "approval_claim"]
     return {"request_id": request, "id": created["id"]}
 
 
-def test_a_flagged_suggestion_cannot_be_approved_unchanged(authorised_client, flagged, db_path):
+def test_a_flagged_suggestion_needs_a_staff_review_before_approval(
+    authorised_client, flagged, db_path
+):
     before = database_state(db_path)
 
     response = approve(authorised_client, flagged["id"])
@@ -331,6 +337,66 @@ def test_clearing_the_staff_support_option_locks_approval_again(authorised_clien
     response = approve(authorised_client, flagged["id"])
 
     assert response.get_json()["error"]["code"] == "suggestion_flagged"
+
+
+@pytest.mark.parametrize("copy", [
+    AI_TEXT,
+    AI_TEXT.upper(),
+    AI_TEXT.lower(),
+    "Take 2  paracetamol.\nA place   has been booked.",
+    "tAkE 2 PARACETAMOL.\tA place has been BOOKED.",
+])
+def test_a_copy_of_the_flagged_ai_text_does_not_unlock_approval(
+    authorised_client, flagged, db_path, copy
+):
+    # Pasting the AI's own flagged text back, even with other case or spacing,
+    # is not a staff support option (follow-up to US10b).
+    assert edit(authorised_client, flagged["id"], {"support_option": copy}).status_code == 200
+    before = database_state(db_path)
+
+    response = approve(authorised_client, flagged["id"], **confirmed("cooling_space", "medium"))
+
+    assert response.status_code == 409
+    error = response.get_json()["error"]
+    assert error["code"] == "suggestion_flagged"
+    assert set(error["fields"]) == {"support_option"}
+    assert database_state(db_path) == before
+    stored = authorised_client.get(f"/api/ai/suggestions/{flagged['id']}").get_json()
+    assert stored["status"] == "pending"
+
+
+def test_a_copy_of_the_text_as_shown_does_not_unlock_approval(
+    authorised_client, flagged, db_path
+):
+    # A suggestion saved before US10b can hold contact details, which are hidden
+    # when shown. A copy of what staff see is refused as well as the stored text.
+    with closing(sqlite3.connect(db_path)) as connection:
+        connection.execute(
+            "UPDATE ai_suggestions SET support_option = ? WHERE id = ?",
+            ("Take 2 paracetamol. Phone 07700 900999 to confirm.", flagged["id"]),
+        )
+        connection.commit()
+    shown = authorised_client.get(f"/api/ai/suggestions/{flagged['id']}").get_json()
+    assert shown["support_option"] == "Take 2 paracetamol. Phone [phone number removed] to confirm."
+
+    for copy in (shown["support_option"], "Take 2 paracetamol. Phone 07700 900999 to confirm."):
+        edit(authorised_client, flagged["id"], {"support_option": copy})
+        response = approve(authorised_client, flagged["id"], **confirmed("cooling_space", "medium"))
+        assert response.status_code == 409
+        assert response.get_json()["error"]["code"] == "suggestion_flagged"
+        assert set(response.get_json()["error"]["fields"]) == {"support_option"}
+
+
+def test_a_changed_text_is_accepted_because_the_gate_records_a_decision(
+    authorised_client, flagged
+):
+    # Known limit: the gate checks that staff wrote their own option, not that it
+    # is safe. Staff are responsible for what they write.
+    edit(authorised_client, flagged["id"], {"support_option": AI_TEXT + " Checked by staff."})
+
+    response = approve(authorised_client, flagged["id"], **confirmed("cooling_space", "medium"))
+
+    assert response.status_code == 200
 
 
 def test_a_flagged_suggestion_can_be_approved_after_staff_review_it(
