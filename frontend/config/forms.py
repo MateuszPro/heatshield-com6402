@@ -59,6 +59,151 @@ class SupportRequestForm(forms.Form):
                 })
 
 
+NO_CHANGE = ""
+CLEAR_STAFF_VALUE = "__clear__"
+
+
+def _label(choices, value):
+    return dict(choices).get(value, "Not assessed")
+
+
+class SuggestionEditForm(forms.Form):
+    """Save only the fields staff explicitly change or clear.
+
+    Blank means "leave this field alone"; the clear choice restores the AI
+    value by sending JSON null, which is the Flask PATCH contract.
+    """
+
+    category = forms.ChoiceField(
+        label="Category", required=False,
+        choices=((NO_CHANGE, "No change"), (CLEAR_STAFF_VALUE, "Use AI value (clear)"),
+                 *CATEGORIES),
+    )
+    priority = forms.ChoiceField(
+        label="Operational priority", required=False,
+        choices=((NO_CHANGE, "No change"), (CLEAR_STAFF_VALUE, "Use AI value (clear)"),
+                 *PRIORITIES),
+    )
+    support_option = forms.CharField(
+        label="Support option", required=False, max_length=200,
+        widget=forms.Textarea(attrs={"rows": 3}),
+    )
+    clear_support_option = forms.BooleanField(
+        label="Clear the staff support option and use the AI value", required=False,
+    )
+    expected_edited_at = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(attrs={"id": "id_edit_expected_edited_at"}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            if isinstance(field.widget, forms.HiddenInput):
+                continue
+            if isinstance(field.widget, forms.CheckboxInput):
+                field.widget.attrs["class"] = "form-check-input"
+            else:
+                field.widget.attrs["class"] = (
+                    "form-select" if isinstance(field.widget, forms.Select)
+                    else "form-control"
+                )
+
+    def clean(self):
+        cleaned = super().clean()
+        changes = {}
+        for field in ("category", "priority"):
+            value = cleaned.get(field)
+            if value == CLEAR_STAFF_VALUE:
+                changes[field] = None
+            elif value:
+                changes[field] = value
+        support = (cleaned.get("support_option") or "").strip()
+        if cleaned.get("clear_support_option") and support:
+            self.add_error(
+                "support_option", "Enter text or clear the staff value, not both."
+            )
+        elif cleaned.get("clear_support_option"):
+            changes["support_option"] = None
+        elif support:
+            changes["support_option"] = support
+        if not changes and not self.errors:
+            raise forms.ValidationError(
+                "Choose at least one field to change or clear."
+            )
+        cleaned["changes"] = changes
+        cleaned["expected_edited_at"] = cleaned.get("expected_edited_at") or None
+        return cleaned
+
+
+class SuggestionApprovalForm(forms.Form):
+    """Record explicit confirmation of the values approval will apply."""
+
+    confirm = forms.BooleanField(
+        label="I confirm I have reviewed this suggestion and want to approve it."
+    )
+    safety_confirm = forms.BooleanField(
+        label="Confirm the category and priority shown for approval."
+    )
+    expected_edited_at = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(attrs={"id": "id_approve_expected_edited_at"}),
+    )
+
+    def __init__(self, *args, category=None, priority=None, flagged=False,
+                 has_staff_support_option=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.effective_category = category
+        self.effective_priority = priority
+        self.flagged = flagged
+        self.has_staff_support_option = has_staff_support_option
+        self.fields["confirm"].widget.attrs["class"] = "form-check-input"
+        self.fields["safety_confirm"].widget.attrs["class"] = "form-check-input"
+        self.fields["safety_confirm"].label = (
+            "I confirm approval will apply "
+            f"{_label(CATEGORIES, category)} and {_label(PRIORITIES, priority)}."
+        )
+
+    def clean(self):
+        cleaned = super().clean()
+        problems = []
+        if self.effective_category is None or self.effective_priority is None:
+            problems.append("Save an assessed category and priority before approval.")
+        if self.flagged and not self.has_staff_support_option:
+            problems.append(
+                "Replace the AI support option with your own before approving a "
+                "suggestion with safety flags."
+            )
+        if not cleaned.get("confirm"):
+            problems.append("Confirm that you want to approve this suggestion.")
+        if not cleaned.get("safety_confirm"):
+            problems.append("Confirm the category and priority approval will apply.")
+        if problems:
+            raise forms.ValidationError(problems)
+        cleaned["safety_review"] = {
+            "category": self.effective_category,
+            "priority": self.effective_priority,
+        }
+        cleaned["expected_edited_at"] = cleaned.get("expected_edited_at") or None
+        return cleaned
+
+
+class SuggestionRejectionForm(forms.Form):
+    reason = forms.CharField(
+        label="Reason for rejection", min_length=1, max_length=500,
+        widget=forms.Textarea(attrs={"class": "form-control", "rows": 3}),
+    )
+    expected_edited_at = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(attrs={"id": "id_reject_expected_edited_at"}),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        cleaned["expected_edited_at"] = cleaned.get("expected_edited_at") or None
+        return cleaned
+
+
 class BookingForm(forms.Form):
     request_id = forms.IntegerField(label="Support request")
     centre_id = forms.IntegerField(label="Cooling centre")

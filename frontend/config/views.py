@@ -13,6 +13,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 
+from .ai_review import suggestion_context
 from .api import APIError, APIUnavailable, RequestNotFound
 from .api import close_cooling_centre, create_booking, create_support_request
 from .api import fetch_active_booking_request_ids, fetch_active_bookings, fetch_reassignment_bookings
@@ -650,6 +651,14 @@ def request_detail(request, request_id):
             booking_context["bookings"] = _annotate_reassignment_bookings(bookings, centres)
         except (APIError, FlaskAPIError):
             booking_context["booking_error"] = "Booking information is temporarily unavailable."
+    bookings_available = (
+        bool(booking_context.get("can_view_bookings"))
+        and "booking_error" not in booking_context
+    )
+    has_active_booking = bool(booking_context.get("bookings"))
+    ai_context = suggestion_context(
+        request, record, bookings_available, has_active_booking
+    )
     if request.method == "POST":
         status = request.POST.get("status", "")
         if status not in {choice[0] for choice in STATUSES}:
@@ -664,6 +673,7 @@ def request_detail(request, request_id):
                     "categories": CATEGORIES,
                     "statuses": STATUSES,
                     **booking_context,
+                    **ai_context,
                 },
                 status=400,
             )
@@ -682,6 +692,7 @@ def request_detail(request, request_id):
                     "categories": CATEGORIES,
                     "statuses": STATUSES,
                     **booking_context,
+                    **ai_context,
                 },
                 status=_status_for_api_error(error),
             )
@@ -697,5 +708,6 @@ def request_detail(request, request_id):
             "categories": CATEGORIES,
             "statuses": STATUSES,
             **booking_context,
+            **ai_context,
         },
     )

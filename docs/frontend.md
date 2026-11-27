@@ -75,6 +75,80 @@ list without saving. A request viewer should not see the buttons and cannot
 open or submit the creation page. Run automated checks with
 `python frontend/manage.py test config` and `python -m pytest tests -q`.
 
+## AI-assisted triage (US08c integration)
+
+The request detail page keeps the original request separate from the AI review
+section. A suggestion is a recommendation, not a medical assessment or an
+approved decision. The interface displays its source as either recorded AI
+output or a team-written test fixture; missing category or priority is shown
+as "Not assessed". A missing description prevents generation.
+
+The interface is disabled by default (`HEATSHIELD_AI_REVIEW_ENABLED` is false)
+and leaves manual request and booking workflows available. It now targets the
+final Flask contract in `docs/api.md` and `docs/openapi.json`, including the
+US08b decision endpoints and US10b safeguards. Keep it disabled until the
+integration evidence below has been reviewed for the deployment concerned.
+No live AI service is configured: generation uses Flask's recorded-output or
+test-fixture adapter only.
+
+The client requests all suggestions with
+`GET /api/ai/suggestions?request_id=<id>`, retaining the API's newest-first
+order. It requires the exact `{"count", "results"}` list shape and validates
+each suggestion's `request_updated_at`, `safety_flags`, version fields and
+`staff_values` before rendering it. Reviewed suggestions are read-only. A
+duplicate generation conflict is resolved by finding the pending suggestion in
+the list and retrieving it by ID. Review history shows status, reviewer, review
+time and rejection reason; original values, staff amendments and effective
+values can be expanded separately.
+
+Edits are partial. A blank choice means "no change"; the explicit "Use AI value
+(clear)" choice sends JSON `null` to restore the AI value. Every PATCH,
+approval and rejection carries `expected_edited_at`, copied from the exact
+`edited_at` on the page. The view blocks a write when that visible version is
+already stale, and surfaces Flask's `409 suggestion_changed` when another
+staff member edits between the read and the write. Flask keeps the AI's
+original values unchanged and records staff amendments in nullable
+`staff_values`; a non-null staff value takes precedence for category and
+priority. If every staff value is cleared, Flask returns `staff_values: null`,
+which the client confirms as a successful clear rather than a failed edit.
+
+Approval shows the effective category and priority and requires two explicit
+confirmations. It sends `safety_review` with exactly those values. A flagged
+suggestion additionally requires staff to replace the AI support option before
+approval; the warning explains that flags are prompts, not proof that
+unflagged text is safe. Approval applies only category and priority to an open
+or in-progress request, checks the assessed request version and active booking
+rules, and never changes request status or creates a booking. Booking editors
+may use the existing centres page afterwards; a failed booking leaves the
+approval in place. Contact details in AI-written text are displayed by Flask
+as `[email removed]` or `[phone number removed]`, with the stored text kept.
+
+Request viewers can read suggestions. Request editors can generate, edit,
+approve and reject them. Flask remains authoritative: its validation,
+permissions, audit records and version checks are not weakened by the forms.
+Conflict codes such as `suggestion_not_ready`, `suggestion_flagged`,
+`safety_review_mismatch`, `request_changed` and `active_booking_conflict` are
+shown as staff messages with a manual next step. On `request_changed`, staff
+reject the stale suggestion and ask for a fresh assessment.
+
+Failed or unavailable AI reads do not disable manual actions. Write failures
+with uncertain outcomes are never retried automatically: further AI actions
+in that session are blocked until the latest suggestion state can be retrieved.
+If an edit, approval or rejection receives a successful write response but
+the updated state cannot be confirmed, the interface distinguishes that from
+a rejected write and asks staff to refresh and verify the suggestion, request
+and booking status before acting again. Edit confirmation also checks that
+the returned staff values match the submitted amendments. A refresh alone
+cannot guarantee that a delayed server operation will never finish.
+
+Run the mocked client tests with
+`python frontend/manage.py test config.tests_ai_review`. Mocked tests do not
+demonstrate Flask integration or a live AI service. In-process Django-to-Flask
+tests in `config.tests_integration` use isolated fictional SQLite databases
+and cover generation, partial edits and clearing, stale versions, flagged
+approval, rejection and regeneration, masked legacy text, request-scoped JWTs
+and approval without a booking.
+
 ## Security and integration limitations
 
 The pages require active Django staff and the `HeatShield Request Viewers` or

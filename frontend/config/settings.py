@@ -30,6 +30,9 @@ SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 # Shared secret used for server-to-server Flask authentication.
 HEATSHIELD_API_JWT_SECRET = os.getenv("HEATSHIELD_API_JWT_SECRET")
 
+# Enable only after the provisional US08b contract has been verified.
+HEATSHIELD_AI_REVIEW_ENABLED = os.getenv("HEATSHIELD_AI_REVIEW_ENABLED", "false").lower() == "true"
+
 # Address of the Flask API used by Django.
 HEATSHIELD_FLASK_API_URL = os.getenv(
     "HEATSHIELD_FLASK_API_URL",
