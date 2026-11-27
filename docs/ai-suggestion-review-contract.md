@@ -138,7 +138,7 @@ Only approval checks the request. Editing (`PATCH`) and rejecting a pending sugg
 
 ## Follow-up
 
-- Refuse, on the server, a staff support option that is an unchanged copy of a flagged AI support option, with a test. Raised in Mateusz's review of PR #23 and in the description of PR #29 (Jude); it is separate backend work, not part of this document. Even then, a different text is not proof that it is safe: the gate records a staff decision, it does not judge it.
+- Refuse, on the server, a staff support option that is an unchanged copy of a flagged AI support option, with a test. Raised in Mateusz's review of PR #23 and in the description of PR #29 (Jude); it is separate backend work, not part of this document. Even then, a different text is not proof that it is safe: the gate records a staff decision, it does not judge it. In progress in #37.
 
 ## Design history
 
