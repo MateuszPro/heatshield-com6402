@@ -30,6 +30,8 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | PATCH | `/api/ai/suggestions/{id}` | Correct a pending suggestion's category, priority or support option | `requests:write` |
 | POST | `/api/ai/suggestions/{id}/approve` | Approve; apply the category and priority to the request (never books) | `requests:write` |
 | POST | `/api/ai/suggestions/{id}/reject` | Reject with a reason | `requests:write` |
+| GET | `/api/requests/{id}/emergency-flags` | Read a request's emergency-flag history, with notes (US10c) | `requests:read` |
+| POST | `/api/emergency-flags/{id}/close` | Escalate (simulated) or dismiss an open emergency flag (US10c) | `requests:write` |
 
 Django calls the Flask API server-side over HTTP/JSON. The configured `HEATSHIELD_FLASK_API_URL` is the server root (for example `http://127.0.0.1:5000`), without the `/api` suffix. The client requires HTTPS except on exact loopback destinations, validates URLs, rejects redirects and applies a five-second timeout.
 
@@ -147,9 +149,9 @@ Initial safeguards for unsafe AI output (US10b): an output that contains contact
 
 The default adapter is `RecordedOutputAdapter`: no paid API and no live model call. It holds correct saved outputs for three example requests (no exact address, an unclear need and emergency wording); any other text gets a "not assessed" fixture. Deliberately unsafe outputs exist only inside tests. Its output is validated before it is returned. Unknown fields, wrong types, unknown categories or priorities and over-long text are rejected with `502 ai_invalid_response`. An adapter failure returns `503 ai_unavailable` without exposing the exception text. A request with no stored description returns `409 request_description_missing`, and an unknown or soft-deleted request returns `404 request_not_found`.
 
-## Emergency-language flags — US10c (agreed contract, not yet implemented)
+## Emergency-language flags — US10c
 
-This section is the contract agreed by the team on 27 November 2026, so the Django integration can start against mocked responses. Nothing here is implemented yet; the endpoints are added to the table above and to `docs/openapi.json` when they are. The escalation is simulated: HeatShield never contacts 999, NHS 111 or any other service and gives no medical advice. A flag means "a person should read this now", not that an emergency exists, and no flag does not mean no emergency.
+This section is the contract agreed by the team on 27 November 2026 (PR #38), now implemented in the Flask API and described in `docs/openapi.json`. The word patterns are in `backend/heatshield_api/services/emergency_service.py`; the database rules are in `models.py` and `sqlite_integrity.py`. The escalation is simulated: HeatShield never contacts 999, NHS 111 or any other service and gives no medical advice. A flag means "a person should read this now", not that an emergency exists, and no flag does not mean no emergency.
 
 **When a flag is raised.** When a request is created, its description changes, or a `resolved` or `cancelled` request is reopened, the Flask API checks the description against fixed English word patterns in seven groups (unresponsive, seizure, breathing, confusion, heatstroke signs, chest pain, explicit emergency words), in the same transaction as the save. If a group matches and the request has no open flag, an open flag is stored with the matched group names (never the text). Changing only the priority, category or other fields does not run the check. The check works with the AI off or unavailable, and the AI cannot close or hide a flag. Each request has a `description_revision`, starting at 1 and increased by one whenever the description changes, so every flag and decision records which version of the text it covers.
 
@@ -182,7 +184,19 @@ Staff close the flag first; the request's priority, status and bookings are neve
 
 **Showing decisions.** Django shows the revision each decision covers. When `closed_for_revision` differs from the request's current `description_revision`, it says so, for example "This decision covers description version 1; the current description is version 2."
 
-**Still to confirm with the Product Owner:** the exact wording groups, whether dismissing should need a more senior permission than `requests:write`, and whether over-flagging is acceptable. Answers may change the patterns, not the fields or endpoints above.
+**Details settled during implementation** (within the agreed contract):
+
+- Approval checks the open flag first, before its other `409`s, because it is the most urgent problem for staff.
+- A `PATCH` that would close the request (`resolved` or `cancelled`) and at the same time adds emergency wording to the description is refused with `409 emergency_review_required`, and nothing is saved, so a new flag cannot be hidden in the same step.
+- The flag check comes after the existing `active_booking_conflict` check on `PATCH` and `DELETE`.
+- On close, `409 flag_not_open` is reported before `409 request_changed`. Invalid IDs return `400 invalid_request`, as for other endpoints.
+- Raising a flag is not audited (it is not a staff action); closing is audited as `emergency_flag.closed` with only `status` and `request_id`.
+
+**Existing data (`hs_0005`).** The migration gives every existing request `description_revision = 1` and raises an open flag for each `open` or `in_progress`, undeleted request whose description matches the patterns frozen in the migration. Resolved, cancelled and deleted requests are not flagged; one that is reopened later is checked then. This backfill policy is proposed by the team and still to be confirmed with the Product Owner.
+
+**Limitations.** The patterns are fixed English phrases matched as whole words, ignoring case, spacing and curly apostrophes. They miss other wording, misspellings and other languages, and they can flag text that only mentions a phrase (for example "no ambulance needed"). A flag is a prompt for a person, not a diagnosis. Nothing notifies staff outside HeatShield: open flags are shown first in the list, and Django must display them.
+
+**Still to confirm with the Product Owner:** the exact wording groups, whether dismissing should need a more senior permission than `requests:write`, whether over-flagging is acceptable, and the backfill policy above. Answers may change the patterns, not the fields or endpoints above.
 
 ## Errors, database integrity and privacy
 
@@ -198,7 +212,7 @@ IDs are positive integers within SQLite's signed 64-bit range. SQLAlchemy ORM ow
 
 ## API documentation and validation
 
-`docs/openapi.json` describes the 24 implemented business/health operations. To view read-only Swagger locally:
+`docs/openapi.json` describes the 26 implemented business/health operations. To view read-only Swagger locally:
 
 ```powershell
 $env:HEATSHIELD_API_DOCS = '1'
