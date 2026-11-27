@@ -22,7 +22,7 @@ Examples:
 5. Describe the changes, link the Trello card and include test evidence (tests added or run and their result, or "documentation only").
 6. Ask another team member to review the code.
 7. Address any important review comments.
-8. Merge only after at least one approving review from another team member and a passing CI run (the Tests workflow).
+8. Merge only after at least one approving review from another team member and a passing CI run (the Tests workflow). This is a team convention: GitHub does not enforce it, because only the repository owner can turn on branch protection.
 
 Keep Pull Requests small: one user story, or one part of it, per Pull Request. Split larger work into parts (for example US08b part 1 and part 2) so each can be reviewed in one sitting.
 
