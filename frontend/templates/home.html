@@ -1,17 +1,26 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Staff Dashboard · HeatShield{% endblock %}
 
-{% block content %}
-<header class="workspace-heading mb-4">
-    <h1 class="h2 mb-1">Staff Dashboard</h1>
-    <p class="text-secondary mb-0">Welcome, {{ request.user.username }}. Review the current support-request workload.</p>
+{% block header_label %}Staff dashboard{% endblock %}
+{% block header_title %}{% if can_view_requests %}Support request overview{% else %}Cooling-space bookings{% endif %}{% endblock %}
+{% block header_description %}{% if can_view_requests %}Review the current support-request workload and keep our community safe and cool.{% else %}Manage cooling-space availability and bookings.{% endif %}{% endblock %}
+{% block header_actions %}
     {% if can_create %}
-        <a class="btn btn-primary mt-3" href="{% url 'request-create' %}">New support request</a>
+        <a class="btn btn-primary" href="{% url 'request-create' %}">New support request</a>
     {% endif %}
-</header>
+{% endblock %}
 
-{% if dashboard_error %}
+{% block content %}
+{% if not can_view_requests %}
+    <div class="card request-card">
+        <div class="card-body p-4">
+            <p class="mb-3">{{ dashboard_error }}</p>
+            <a class="btn btn-primary" href="{% url 'centres' %}">Cooling centres</a>
+        </div>
+    </div>
+{% elif dashboard_error %}
     <div class="alert alert-warning" role="alert">{{ dashboard_error }}</div>
 {% endif %}
 
@@ -19,17 +28,30 @@
     <div class="row g-3">
         <section class="col-12 col-md-6" aria-labelledby="outstanding-heading">
             <div class="card request-card h-100">
-                <div class="card-body d-flex flex-column align-items-start">
-                    <h2 class="h5" id="outstanding-heading">Outstanding requests</h2>
-                    <p class="display-4 fw-semibold mb-2"
-                       aria-label="{{ request_counts.outstanding }} outstanding requests">
-                        {{ request_counts.outstanding }}
-                    </p>
-                    <p class="text-secondary">
-                        Open and in-progress requests. Cancelled requests are excluded.
-                    </p>
-                    <div class="d-flex flex-wrap gap-2 mt-auto">
-                        <a class="btn btn-outline-primary"
+                <div class="card-body dashboard-card">
+                    <div class="dashboard-title">
+                        <span class="feature-icon feature-icon-amber" aria-hidden="true"><svg><use href="{% static 'config/icons.svg' %}#requests"></use></svg></span>
+                        <div><h2 class="h5" id="outstanding-heading">Outstanding requests</h2>
+                        <p class="text-secondary mb-0">Open and in-progress requests. Cancelled requests are excluded.</p></div>
+                    </div>
+                    <div class="dashboard-metrics">
+                        <p class="dashboard-total" aria-label="{{ request_counts.outstanding }} outstanding requests">{{ request_counts.outstanding }}</p>
+                        <div class="dashboard-breakdown">
+                            <p class="dashboard-metric-label">Outstanding breakdown</p>
+                            <div class="dashboard-bar" aria-hidden="true">
+                                {% if request_counts.outstanding %}
+                                    <span class="dashboard-bar-open" style="width: {{ request_counts.open_percent }}%"></span>
+                                    <span class="dashboard-bar-progress"></span>
+                                {% endif %}
+                            </div>
+                            <div class="dashboard-legend">
+                                <span><i class="dashboard-key dashboard-key-open" aria-hidden="true"></i>Open: <strong>{{ request_counts.open }}</strong></span>
+                                <span><i class="dashboard-key dashboard-key-progress" aria-hidden="true"></i>In progress: <strong>{{ request_counts.in_progress }}</strong></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dashboard-actions">
+                        <a class="btn btn-primary"
                            href="{% url 'request-list' %}?status=open">View open requests</a>
                         <a class="btn btn-outline-primary"
                            href="{% url 'request-list' %}?status=in_progress">View in-progress requests</a>
@@ -39,17 +61,38 @@
         </section>
         <section class="col-12 col-md-6" aria-labelledby="completed-heading">
             <div class="card request-card h-100">
-                <div class="card-body d-flex flex-column align-items-start">
-                    <h2 class="h5" id="completed-heading">Completed requests</h2>
-                    <p class="display-4 fw-semibold mb-2"
-                       aria-label="{{ request_counts.completed }} completed requests">
-                        {{ request_counts.completed }}
-                    </p>
-                    <p class="text-secondary">
-                        Resolved requests. Cancelled requests are excluded.
-                    </p>
-                    <a class="btn btn-outline-primary mt-auto"
-                       href="{% url 'request-list' %}?status=resolved">View resolved requests</a>
+                <div class="card-body dashboard-card">
+                    <div class="dashboard-title">
+                        <span class="feature-icon feature-icon-green" aria-hidden="true"><svg><use href="{% static 'config/icons.svg' %}#check"></use></svg></span>
+                        <div><h2 class="h5" id="completed-heading">Completed requests</h2>
+                        <p class="text-secondary mb-0">Resolved requests. Cancelled requests are excluded.</p></div>
+                    </div>
+                    <div class="dashboard-metrics">
+                        <p class="dashboard-total" aria-label="{{ request_counts.completed }} completed requests">{{ request_counts.completed }}</p>
+                        <div class="dashboard-resolution">
+                            {% if request_counts.resolution_percent is not None %}
+                                <div class="resolution-ring" role="img" aria-label="Resolution rate: {{ request_counts.resolution_percent }} percent" style="--resolution: {{ request_counts.resolution_percent }}%">
+                                    <span aria-hidden="true">{{ request_counts.resolution_percent }}%</span>
+                                </div>
+                            {% else %}
+                                <div class="resolution-ring resolution-ring-empty" role="img" aria-label="Resolution rate unavailable">
+                                    <span aria-hidden="true">N/A</span>
+                                </div>
+                            {% endif %}
+                            <div>
+                                <p class="dashboard-metric-label">Resolution rate</p>
+                                {% if request_counts.resolution_percent is not None %}
+                                    <p class="dashboard-metric-detail">{{ request_counts.completed }} of {{ request_counts.non_cancelled }} non-cancelled requests</p>
+                                {% else %}
+                                    <p class="dashboard-metric-detail">No non-cancelled requests</p>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="dashboard-actions">
+                        <a class="btn btn-primary"
+                           href="{% url 'request-list' %}?status=resolved">View resolved requests</a>
+                    </div>
                 </div>
             </div>
         </section>

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240">
+  <defs>
+    <linearGradient id="fade-horizontal">
+      <stop stop-color="white" stop-opacity="0"/>
+      <stop offset=".18" stop-color="white"/>
+      <stop offset=".85" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="fade-vertical" x2="0" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".78" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#f8c982"/>
+      <stop offset="1" stop-color="#ffe8be"/>
+    </linearGradient>
+    <linearGradient id="distant-hills" x2="0" y2="1">
+      <stop stop-color="#efe7da"/>
+      <stop offset="1" stop-color="#f8f5ef"/>
+    </linearGradient>
+    <linearGradient id="near-hills" x2="0" y2="1">
+      <stop stop-color="#bfd8d1"/>
+      <stop offset="1" stop-color="#edf1e9"/>
+    </linearGradient>
+    <linearGradient id="buildings" x2="0" y2="1">
+      <stop stop-color="#83b5b3"/>
+      <stop offset="1" stop-color="#d5e5de"/>
+    </linearGradient>
+    <mask id="horizontal" maskContentUnits="objectBoundingBox">
+      <rect width="1" height="1" fill="url(#fade-horizontal)"/>
+    </mask>
+    <mask id="vertical" maskContentUnits="objectBoundingBox">
+      <rect width="1" height="1" fill="url(#fade-vertical)"/>
+    </mask>
+  </defs>
+  <g mask="url(#horizontal)">
+    <g mask="url(#vertical)">
+      <circle cx="650" cy="93" r="77" fill="url(#sun)" opacity=".8"/>
+      <path d="M0 176C130 136 202 118 303 151S456 174 558 132s168-40 263-3 167 2 242-31 99-26 137-19v161H0Z" fill="url(#distant-hills)"/>
+      <path d="M0 195c121-22 204-58 318-35s170 57 272 25 176-52 272-19 194 24 338-11v85H0Z" fill="url(#near-hills)" opacity=".75"/>
+      <g fill="url(#buildings)" opacity=".76">
+        <path d="M477 211v-21h22v21h9v-35h20v35h12v-25h25v25h11v-47h24v47h12v-28h21v28h13v-38h26v38h9v-55h24v55h12v-32h25v32h10v-70h28v70h12v-43h24v43h11v-85h22v85h12v-58h28v58h11v-37h25v37h9v-64h21v64h14v-26h25v26Z"/>
+        <path d="M858 126v-12h5v12m-3-12V83h2v31m80 33v-13h4v13m-2-13v-31h2v31"/>
+        <path d="M941 103a5 5 0 1 0 10 0 5 5 0 0 0-10 0Z"/>
+      </g>
+      <g fill="#88b7b2" opacity=".7">
+        <path d="M1013 214v-25h3v25m22 0v-31h3v31m29 0v-28h3v28m21 0v-24h3v24"/>
+        <path d="M991 187c-1-8 5-13 12-13 1-11 11-16 20-11 6-10 20-7 23 3 11-1 16 11 10 19 6 8 0 17-11 17h-38c-12 0-19-7-16-15Z"/>
+        <path d="M1047 190c-2-9 5-16 13-16 3-11 16-14 23-5 8-7 20-2 20 9 10 3 12 16 3 21h-46c-8 0-15-3-13-9Z"/>
+        <path d="M1100 199c-2-7 3-12 10-13 2-9 12-12 18-6 7-5 16 0 16 8 8 2 10 11 4 16h-38c-6 0-11-2-10-5Z"/>
+      </g>
+      <path d="M0 219c159-12 230-34 343-20s174 33 287 18 174-31 271-20 174 16 299-9v52H0Z" fill="#99c3bb" opacity=".55"/>
+    </g>
+  </g>
+</svg>

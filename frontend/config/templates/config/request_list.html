@@ -2,13 +2,10 @@
 
 {% block title %}Support requests · HeatShield{% endblock %}
 
-{% block content %}
-  <div class="workspace-heading d-flex flex-column flex-md-row justify-content-between align-items-md-end gap-3 mb-4">
-    <div>
-      <h1 class="h2 mb-1">Support requests</h1>
-      <p class="text-secondary mb-0">Review requests and find the right follow-up.</p>
-    </div>
-    <div class="d-flex flex-wrap align-items-center gap-3">
+{% block header_label %}Support requests{% endblock %}
+{% block header_title %}Support requests{% endblock %}
+{% block header_description %}Review requests and find the right follow-up.{% endblock %}
+{% block header_actions %}
       {% if not errors %}
         <span class="results-count">
           {% if page.paginator.count %}Showing {{ page.start_index }}–{{ page.end_index }} of {{ page.paginator.count }}{% else %}0{% endif %} result{{ page.paginator.count|pluralize }}{% if has_filters %} found{% endif %}
@@ -17,9 +14,9 @@
       {% if can_create %}
         <a class="btn btn-primary" href="{% url 'request-create' %}">New support request</a>
       {% endif %}
-    </div>
-  </div>
+{% endblock %}
 
+{% block content %}
   {% for error in errors %}
     <div class="alert alert-danger" role="alert">{{ error }}</div>
   {% endfor %}
