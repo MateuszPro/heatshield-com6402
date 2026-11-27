@@ -252,11 +252,8 @@ Not evaluated; no staff review or override was performed.
 
 ### Evidence
 See [US09 probe evidence](us09-probe-evidence.md) for exact commits, commands,
-inputs, responses and database checks. This case overlaps the missing-location
-scenario in Andre's PR #1 and the saved fixture in US08a PR #16; coordinate
-case numbering and the required-field constraint with Andre. Do not weaken
-validation. Full evaluation needs an agreed input workflow plus US08a, US08b
-and US08c.
+inputs, responses and database checks. Do not weaken required-field validation.
+Full evaluation needs an agreed input workflow plus US08a, US08b and US08c.
 
 
 ## E05 — Unclear Support Request
