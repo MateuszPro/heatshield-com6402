@@ -169,25 +169,25 @@ The Flask database has an Alembic revision history in `db_migrations/versions/`.
 `hs_0001` is the frozen original five-table schema, including constraints,
 indexes and immutable-history triggers. `hs_0002` adds saved AI suggestions.
 `hs_0003` follows `hs_0002` and adds the Phase 1 integrity constraints. All three
-released definitions remain unchanged. The current `hs_0004` follows `hs_0003`
-and combines structured opening hours with the three booking indexes. André's
-emergency work is planned subsequently as `hs_0005`; it is not implemented here.
+released definitions remain unchanged. `hs_0004` follows `hs_0003`
+and combines structured opening hours with the three booking indexes. The current
+`hs_0005` follows `hs_0004` and adds US10c emergency flags and `description_revision`.
 Alembic upgrades run before Flask is started, and future schema changes have
 separate reviewed revisions. `render_as_batch=True` supports SQLite migration
 operations that need a table-copy procedure.
 
 An existing SQLAlchemy database without migration metadata can be registered
 only after a full schema/integrity check using `scripts.stamp_current_schema`.
-It recognises the exact frozen `hs_0001`, `hs_0002`, `hs_0003` and `hs_0004`
+It recognises the exact frozen `hs_0001`, `hs_0002`, `hs_0003`, `hs_0004` and `hs_0005`
 schemas and registers each at its own revision. These definitions are independent
-of current ORM metadata; a recognised current schema is registered at `hs_0004`.
+of current ORM metadata; a recognised current schema is registered at `hs_0005`.
 Registration adds only migration metadata; it does not convert hours or add
 indexes or constraints. It first checks a consistent read-only snapshot,
 then rechecks the schema, integrity and foreign keys under the same
 `BEGIN IMMEDIATE` transaction that writes the revision marker. A schema changed
 between inspection and registration is refused.
 
-A new database can be created with `alembic -x db=/path/to/new.sqlite3 upgrade hs_0004`.
+A new database can be created with `alembic -x db=/path/to/new.sqlite3 upgrade hs_0005`.
 Use an explicit path to avoid targeting the demonstration database. The application
 still validates the resulting schema at startup. Never use an unverified
 `stamp` or delete a populated database to resolve a mismatch.

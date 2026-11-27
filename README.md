@@ -10,7 +10,7 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre closure and reassignment, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
-| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 21 implemented API operations |
+| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 26 implemented API operations |
 | GitHub Actions | Python 3.12 dependency, backend and Django test checks |
 
 Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. `POST /api/ai/suggestions` (US08a, US08b) saves an AI suggestion as pending for staff review, from saved test fixtures with no live AI service; it never changes a request or booking. `GET /api/ai/suggestions` and `GET /api/ai/suggestions/{id}` list and show saved suggestions. Staff can edit, approve or reject a pending suggestion through the Flask API (US08b part 2); approval updates the request's category and priority but never creates a booking. The Django review screens (US08c) and the AI evaluation workflow are not implemented yet.
@@ -263,11 +263,13 @@ columns to a populated database does not require deleting its records.
 | `hs_0002` | AI suggestions table and indexes |
 | `hs_0003` | Named capacity, request status and request priority checks |
 | `hs_0004` | Structured opening hours and the three approved booking indexes |
+| `hs_0005` | US10c emergency flags and support-request `description_revision` |
 
-`hs_0001`, `hs_0002` and `hs_0003` remain unchanged. The current head is
-`hs_0004`, directly following `hs_0003`; upgrading an existing database remains
-an explicit operator action. André's emergency work is planned after this
-revision as `hs_0005` and is not implemented here.
+`hs_0001`, `hs_0002` and `hs_0003` remain unchanged. `hs_0004` directly follows
+`hs_0003`, and the current head is `hs_0005` (US10c), directly following `hs_0004`;
+upgrading an existing database remains an explicit operator action. `hs_0005`
+also raises open emergency flags for current requests whose description matches
+its frozen word patterns.
 
 **Back up an existing Flask database first.** Stop both development servers
 and any other writers. Select the actual Flask business database, not Django's
@@ -357,6 +359,7 @@ and foreign keys before writing only a revision marker:
 | Six-table schema with AI suggestions, before the integrity checks | `hs_0002` |
 | Six-table schema with capacity/request checks and stored opening-hours text | `hs_0003` |
 | Structured opening hours and all three booking indexes | `hs_0004` |
+| Emergency flags and `description_revision` (US10c) | `hs_0005` |
 
 Each definition is frozen independently of current ORM metadata. Table count
 alone is not sufficient. Registration rechecks the schema and
@@ -368,11 +371,11 @@ make its records compatible with the stricter checks; the upgrade validates
 them separately.
 
 **Apply outstanding revisions.** This also applies to databases already
-registered at `hs_0001`, `hs_0002` or `hs_0003`; do not register them again. With a verified
+registered at `hs_0001`, `hs_0002`, `hs_0003` or `hs_0004`; do not register them again. With a verified
 backup and writers still stopped, run:
 
 ```powershell
-python -m alembic -c alembic.ini -x "db=$flaskDb" upgrade hs_0004
+python -m alembic -c alembic.ini -x "db=$flaskDb" upgrade hs_0005
 if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed; stop and inspect the diagnostic.' }
 ```
 
@@ -406,6 +409,16 @@ active and cancelled bookings, reassignment flags, existing indexes and triggers
 and the unchanged request sequence. The stored opening-hours column is replaced
 and the three approved indexes are added; no other schema change is intended.
 
+`hs_0005` (US10c) validates the complete frozen `hs_0004` schema, then rebuilds
+support requests to add `description_revision` (1 for every existing request).
+Bookings, duplicate reviews and AI suggestions are rebuilt with it because they
+reference support requests; audit logs and cooling centres stay in place. It adds
+the `emergency_flags` table, its indexes and triggers, and raises an open flag for
+each open or in-progress, undeleted request whose description matches the word
+patterns frozen in the migration (group names only; no audit entries; request
+values and `updated_at` unchanged). The same record, storage-type, sequence and
+`user_version` checks apply.
+
 Alembic owns one `BEGIN IMMEDIATE` transaction through validation, rebuilding,
 verification and the revision update. A failure rolls back schema, records and
 revision changes together. The migration
@@ -429,8 +442,8 @@ from backend.heatshield_api import create_app
 
 path = Path(sys.argv[1]).resolve()
 with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as database:
-    if database.execute('SELECT version_num FROM alembic_version').fetchall() != [('hs_0004',)]:
-        raise RuntimeError('Expected Alembic revision hs_0004.')
+    if database.execute('SELECT version_num FROM alembic_version').fetchall() != [('hs_0005',)]:
+        raise RuntimeError('Expected Alembic revision hs_0005.')
     if database.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
         raise RuntimeError('Database integrity check failed.')
     if database.execute('PRAGMA foreign_key_check').fetchall():
@@ -443,7 +456,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Verification failed; do not restart the applic
 ```
 
 After a successful upgrade and verification, the selected database should be
-at `hs_0004`. Compare the retained records with the rehearsal/backup and check
+at `hs_0005`. Compare the retained records with the rehearsal/backup and check
 the request, booking, review and audit workflows before retiring the backup.
 Restart Flask with its database configuration pointing to this same file.
 These instructions and the isolated test results do not mean that the existing
@@ -455,7 +468,7 @@ API, rather than relying on the default demonstration database path:
 ```powershell
 $newFlaskDb = 'C:\path\to\new-heatshield.sqlite3'
 if (Test-Path -LiteralPath $newFlaskDb) { throw 'Choose a new path or follow the existing-database procedure.' }
-python -m alembic -c alembic.ini -x "db=$newFlaskDb" upgrade hs_0004
+python -m alembic -c alembic.ini -x "db=$newFlaskDb" upgrade hs_0005
 if ($LASTEXITCODE -ne 0) { throw 'Database creation failed; inspect the diagnostic.' }
 python -m alembic -c alembic.ini -x "db=$newFlaskDb" current
 ```
@@ -467,8 +480,8 @@ another new file explicitly. Application startup can also create a genuinely
 empty database; use the validated registration command above to adopt that
 schema into Alembic.
 
-**A Flask database already registered at `hs_0001`, `hs_0002` or `hs_0003`:** use the
-backup, `upgrade hs_0004` and verification procedure above. Do not run a registration
+**A Flask database already registered at `hs_0001`, `hs_0002`, `hs_0003` or `hs_0004`:** use the
+backup, `upgrade hs_0005` and verification procedure above. Do not run a registration
 command or reset the database to resolve a startup mismatch.
 
 **Future schema change:** update `models.py`, then create and inspect a versioned
