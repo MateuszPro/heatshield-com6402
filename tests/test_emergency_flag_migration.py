@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 
 import pytest
 from alembic import command
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 from backend.heatshield_api import create_app
 from opening_hours_migration_helpers import (
@@ -143,6 +145,7 @@ def test_the_frozen_patterns_follow_the_documented_matching_rules():
     assert matched("he won’t   wake up") == ["unresponsive"]
     assert matched("Call 999 now") == ["explicit_emergency"]
     assert matched("Flat 19990") == []
+    assert matched("Since 1999") == []
     assert matched("fit and well") == []
     assert matched(None) == []
     assert matched("") == []
@@ -222,26 +225,26 @@ def test_an_unrecognised_database_is_refused_without_changes(previous_database, 
     assert previous_database.read_bytes() == before
 
 
-def test_a_late_failure_rolls_back_schema_records_flags_and_revision(
-    previous_database, monkeypatch,
-):
-    module = migration_module()
-    original = module._validate_schema
-    calls = []
+@pytest.mark.parametrize("stage", ["INSERT INTO MAIN.EMERGENCY_FLAGS", "UPDATE ALEMBIC_VERSION"])
+def test_a_late_failure_rolls_back_schema_records_flags_and_revision(previous_database, stage):
+    before, original_bytes = snapshot(previous_database), previous_database.read_bytes()
+    injected = []
 
-    def fail_on_final_check(connection, definitions):
-        calls.append(definitions)
-        if len(calls) == 2:
-            raise RuntimeError("fictional failure after the rebuild")
-        return original(connection, definitions)
+    def inject(connection, _cursor, sql, _parameters, _context, _many):
+        if " ".join(sql.split()).upper().startswith(stage):
+            assert connection.connection.driver_connection.in_transaction
+            injected.append(stage)
+            raise RuntimeError(f"Injected hs_0005 failure: {stage}")
 
-    monkeypatch.setattr(module, "_validate_schema", fail_on_final_check)
-    before = previous_database.read_bytes()
-    with pytest.raises(RuntimeError, match="fictional failure"):
-        upgrade(previous_database)
-    assert len(calls) == 2
-    assert previous_database.read_bytes() == before
-    assert query(previous_database, "SELECT version_num FROM alembic_version") == [(PREVIOUS,)]
+    event.listen(Engine, "after_cursor_execute", inject)
+    try:
+        with pytest.raises(RuntimeError, match="Injected hs_0005 failure"):
+            upgrade(previous_database)
+    finally:
+        event.remove(Engine, "after_cursor_execute", inject)
+    assert injected == [stage]
+    assert snapshot(previous_database) == before
+    assert previous_database.read_bytes() == original_bytes
 
 
 def test_an_unversioned_current_schema_is_registered_at_hs0005(app, db_path):
