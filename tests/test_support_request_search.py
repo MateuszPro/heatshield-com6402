@@ -87,6 +87,8 @@ def test_list_returns_all_requests_with_count_in_id_order(client, seeded):
         "created_at",
         "updated_at",
         "description",
+        "description_revision",
+        "emergency",
     }
 
 
