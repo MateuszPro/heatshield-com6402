@@ -14,4 +14,4 @@ User story: <!-- link to the Trello card -->
 - [ ] Tests added or updated, or not needed (say why)
 - [ ] Small enough to review in one sitting; otherwise split into parts
 - [ ] Reviewer requested (see `docs/collaboration.md`)
-- [ ] AI use recorded in the AI-use register, if any
+- [ ] AI use recorded in your Individual AI Log (the tutor's "COM6402 – Heat Shield Individual AI Log", kept outside the repository), if any
