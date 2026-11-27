@@ -30,6 +30,7 @@ from .routes.reports import reports_bp
 from .routes.duplicates import duplicates_bp
 from .routes.documentation import documentation_bp
 from .routes.ai_suggestions import ai_suggestions_bp
+from .routes.emergency_flags import emergency_flags_bp
 
 from .seed import seed_centres_command
 
@@ -70,5 +71,7 @@ def create_app(test_config=None):
     app.register_blueprint(documentation_bp)
     # Register the AI suggestion endpoint (read-only, no live AI call).
     app.register_blueprint(ai_suggestions_bp)
+    # Emergency-language flags (US10c): history and closing.
+    app.register_blueprint(emergency_flags_bp)
 
     return app

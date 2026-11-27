@@ -12,6 +12,10 @@ from ..auth import require_permission
 from ..db import get_session, transaction
 from ..models import Booking, SupportRequest, optional_text
 from ..services.audit_service import PRIVATE_REQUEST_FIELDS
+from ..services.emergency_service import (
+    CLOSED_REQUEST_STATUSES, has_open_flag, matched_groups, open_flag_exists,
+    raise_flag_if_needed, request_response, request_responses,
+)
 from ..services.request_audit_service import record_request_changes, record_request_deletion
 from .validation import parse_path_id
 
@@ -27,7 +31,8 @@ CREATE_FIELDS = REQUIRED_FIELDS + ("priority", "description")
 UPDATE_FIELDS = CREATE_FIELDS + ("status",)
 SEARCH_FIELDS = ("town_city", "area")
 FILTER_CHOICES = {"category": CATEGORIES, "status": STATUSES, "priority": PRIORITIES}
-LIST_PARAMETERS = ("q", "area") + tuple(FILTER_CHOICES)
+# US10c: "emergency=open" lists only requests with an open emergency flag.
+LIST_PARAMETERS = ("q", "area", "emergency") + tuple(FILTER_CHOICES)
 MAX_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 2000
 PHONE_FORMAT = re.compile(r"^\+?[0-9 ()-]+$")
@@ -133,6 +138,14 @@ def validate(data, allowed_fields, require_all):
     return clean, problems
 
 
+def emergency_review_required(action):
+    return error_response(
+        f"This request has an open emergency flag. Escalate or dismiss the flag before {action}.",
+        status=409,
+        code="emergency_review_required",
+    )
+
+
 def find_request(session, request_id):
     """Return the model for a valid SQLite URL ID, or None if invalid or missing."""
     parsed_id = parse_path_id(request_id)
@@ -161,7 +174,8 @@ def create_request():
         row = SupportRequest(**clean, created_at=now, updated_at=now)
         session.add(row)
         session.flush()
-        saved = row.as_dict()
+        raise_flag_if_needed(session, row, now)
+        saved = request_response(session, row)
     response = jsonify(saved)
     response.status_code = 201
     response.headers["Location"] = f"/api/requests/{saved['id']}"
@@ -215,6 +229,20 @@ def update_request(request_id):
                     status=409,
                     code="active_booking_conflict",
                 )
+        # US10c: an open flag, or one this change would raise, cannot be hidden
+        # by closing the request.
+        if changes.get("status") in CLOSED_REQUEST_STATUSES and (
+            has_open_flag(session, row.id)
+            or ("description" in changes and matched_groups(changes["description"]))
+        ):
+            return emergency_review_required("closing the request")
+        # The check runs again when the description changes or a closed request reopens.
+        check_emergency = "description" in changes or (
+            row.status in CLOSED_REQUEST_STATUSES
+            and changes.get("status") not in (None, *CLOSED_REQUEST_STATUSES)
+        )
+        if "description" in changes:
+            changes["description_revision"] = row.description_revision + 1
         if changes:
             # Retain the locked row and project only approved audit values.
             # Private values and the server timestamp never reach the audit writer.
@@ -229,6 +257,8 @@ def update_request(request_id):
             for field, value in changes.items():
                 setattr(row, field, value)
             session.flush()
+            if check_emergency:
+                raise_flag_if_needed(session, row, changes["updated_at"])
             record_request_changes(
                 session,
                 row.id,
@@ -237,7 +267,7 @@ def update_request(request_id):
                 changed_private_fields=private_fields,
             )
 
-        return jsonify(row.as_dict())
+        return jsonify(request_response(session, row))
 
 
 @requests_bp.get("/api/requests")
@@ -259,6 +289,12 @@ def list_requests():
                 problems[name] = choices_message(choices)
             else:
                 conditions.append(getattr(SupportRequest, name) == value)
+
+    if "emergency" in request.args and "emergency" not in problems:
+        if request.args["emergency"].strip() != "open":
+            problems["emergency"] = "Must be open."
+        else:
+            conditions.append(open_flag_exists(SupportRequest.id))
 
     for name in ("area", "q"):
         if name not in request.args or name in problems:
@@ -287,8 +323,11 @@ def list_requests():
 
     session = get_session()
     with transaction(session, write=False):
-        rows = session.scalars(select(SupportRequest).where(*conditions).order_by(SupportRequest.id))
-        results = [row.as_dict() for row in rows]
+        # Requests with an open emergency flag come first (US10c).
+        rows = session.scalars(select(SupportRequest).where(*conditions).order_by(
+            open_flag_exists(SupportRequest.id).desc(), SupportRequest.id,
+        ))
+        results = request_responses(session, rows)
     return jsonify({"count": len(results), "results": results})
 
 
@@ -315,6 +354,8 @@ def delete_request(request_id):
                 "Cancel the active booking before deleting its support request.",
                 status=409, code="active_booking_conflict",
             )
+        if has_open_flag(session, row.id):
+            return emergency_review_required("deleting the request")
         row.deleted_at = utc_now()
         row.updated_at = newer_than(row.updated_at)
         session.flush()

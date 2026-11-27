@@ -10,7 +10,12 @@ Matching ignores letter case and spacing, treats straight and curly apostrophes
 the same, and uses whole words, so "999" inside a longer number does not match.
 """
 
+import json
 import re
+
+from sqlalchemy import exists, func, select
+
+from ..models import EmergencyFlag
 
 # Group name -> phrases. The order of the groups is the order they are reported.
 GROUPS = {
@@ -56,3 +61,85 @@ def matched_groups(text):
         group for group, patterns in _PATTERNS.items()
         if any(pattern.search(normalised) for pattern in patterns)
     ]
+
+
+# --- Stored flags ----------------------------------------------------------------
+# The functions below run inside the caller's database transaction.
+
+CLOSED_REQUEST_STATUSES = ("resolved", "cancelled")
+OUTCOMES = ("escalated", "dismissed")
+
+
+def open_flag_exists(request_id_column):
+    """SQL condition: the request has an open flag (for filters and ordering)."""
+    return exists().where(
+        EmergencyFlag.request_id == request_id_column, EmergencyFlag.status == "open",
+    )
+
+
+def has_open_flag(session, request_id):
+    return session.scalar(select(EmergencyFlag.id).where(
+        EmergencyFlag.request_id == request_id, EmergencyFlag.status == "open",
+    )) is not None
+
+
+def raise_flag_if_needed(session, support_request, now):
+    """Store an open flag when the description matches and none is open yet.
+
+    Only the matched group names are stored, never the text.
+    """
+    groups = matched_groups(support_request.description)
+    if not groups or has_open_flag(session, support_request.id):
+        return
+    session.add(EmergencyFlag(
+        request_id=support_request.id,
+        groups=json.dumps(groups),
+        raised_for_revision=support_request.description_revision,
+        raised_at=now,
+        status="open",
+    ))
+    session.flush()
+
+
+def flag_response(flag, with_note=False):
+    """A flag as the API shows it. The note appears only in the flag history."""
+    shown = {
+        "id": flag.id,
+        "status": flag.status,
+        "groups": json.loads(flag.groups),
+        "raised_for_revision": flag.raised_for_revision,
+        "raised_at": flag.raised_at,
+        "closed_by": flag.closed_by,
+        "closed_at": flag.closed_at,
+        "closed_for_revision": flag.closed_for_revision,
+    }
+    if with_note:
+        shown["note"] = flag.note
+    return shown
+
+
+def request_responses(session, rows):
+    """Request dictionaries with their latest flag, read in one query."""
+    rows = list(rows)
+    latest = {}
+    if rows:
+        newest_ids = select(func.max(EmergencyFlag.id)).where(
+            EmergencyFlag.request_id.in_([row.id for row in rows]),
+        ).group_by(EmergencyFlag.request_id)
+        for flag in session.scalars(select(EmergencyFlag).where(EmergencyFlag.id.in_(newest_ids))):
+            latest[flag.request_id] = flag
+    return [
+        {**row.as_dict(), "emergency": flag_response(latest[row.id]) if row.id in latest else None}
+        for row in rows
+    ]
+
+
+def request_response(session, row):
+    return request_responses(session, [row])[0]
+
+
+def flag_history(session, request_id):
+    flags = session.scalars(select(EmergencyFlag).where(
+        EmergencyFlag.request_id == request_id,
+    ).order_by(EmergencyFlag.id.desc()))
+    return [flag_response(flag, with_note=True) for flag in flags]

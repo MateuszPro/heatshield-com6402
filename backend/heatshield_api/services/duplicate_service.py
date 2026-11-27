@@ -22,6 +22,7 @@ from sqlalchemy.orm import aliased
 from ..db import get_session, transaction
 from ..models import DuplicateReview, SupportRequest
 from .audit_service import record_audit_event
+from .emergency_service import request_response
 
 
 class DuplicateReviewError(Exception):
@@ -86,7 +87,8 @@ class DuplicateService:
 
     def get_request(self, request_id):
         with _read_snapshot() as db:
-            return _request(db, request_id).as_dict()
+            # US10c: the single-request response also shows the latest emergency flag.
+            return request_response(db, _request(db, request_id))
 
     def list_candidates(self, request_id):
         with _read_snapshot() as db:
