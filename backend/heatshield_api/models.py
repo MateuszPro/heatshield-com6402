@@ -64,6 +64,10 @@ class SupportRequest(Base):
     __table_args__ = (
         CheckConstraint("category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"),
         CheckConstraint("description IS NULL OR (typeof(description) = 'text' AND length(description) <= 2000 AND instr(description, char(0)) = 0)"),
+        CheckConstraint("status IN ('open', 'in_progress', 'resolved', 'cancelled')",
+                        name='ck_support_requests_status'),
+        CheckConstraint("priority IN ('low', 'medium', 'high', 'urgent')",
+                        name='ck_support_requests_priority'),
         {'sqlite_autoincrement': True},
     )
 
@@ -103,7 +107,8 @@ class CoolingCentre(Base):
     __tablename__ = 'cooling_centres'
     __table_args__ = (
         CheckConstraint('length(trim(name)) > 0'),
-        CheckConstraint('capacity >= 0'),
+        CheckConstraint("typeof(capacity) = 'integer' AND capacity >= 0",
+                        name='ck_cooling_centres_capacity'),
         CheckConstraint('is_open IN (0, 1)'),
         CheckConstraint("area IS NULL OR (typeof(area) = 'text' AND length(area) <= 100 AND instr(area, char(0)) = 0)"),
         CheckConstraint("opening_hours IS NULL OR (typeof(opening_hours) = 'text' AND length(opening_hours) = 11 AND opening_hours GLOB '[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9]' AND substr(opening_hours, 1, 2) <= '23' AND substr(opening_hours, 7, 2) <= '23')"),
