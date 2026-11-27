@@ -1,6 +1,6 @@
-# AI suggestion review — US08b API contract (draft)
+# AI suggestion review — US08b API contract and design record
 
-Status: draft, based on the design agreed with Jude on 25 Nov 2026 for US08c, updated on 26 Nov 2026 to the team decision that approval never creates a booking (option B, proposed by Mateusz), and again on 26 Nov after Mateusz's review: decisions name the version staff saw, and a flagged suggestion is never approved unchanged. Implemented in PR #25 (US08b part 2) and PR #27 (US10b). Points marked **(added)** were not discussed with Jude; they are proposals for him to check. US08b is being implemented against this file. When each operation is implemented, it moves into `docs/openapi.json` and `docs/api.md`; until then this file is the reference, because the contract test only accepts documented operations that exist.
+Status: implemented in PR #24 (US08b part 1), PR #25 (US08b part 2) and PR #27 (US10b). The current reference for these endpoints is `docs/api.md` and `docs/openapi.json`; if this file disagrees with them, they are right. This file describes the contract as implemented and keeps the design decisions behind it in the design history at the end. As `docs/api.md` says, no live AI service may be connected until a stronger safeguard is agreed (US13); until then the feature is used with fictional data only.
 
 Builds on US08a (`POST /api/ai/suggestions`, PR #16). Errors use the existing envelope: `{"error": {"code": "...", "message": "..."}}`.
 
@@ -48,11 +48,11 @@ The AI's original values are never changed. Staff edits are kept separately in `
 
 - `status`: `pending`, `approved` or `rejected`. Approved and rejected are final.
 - `category` and `priority` may be `null` (not assessed); `missing_information` then says what staff must find out.
-- `staff_values`: `null` until someone edits; then `{"category": ..., "priority": ..., "support_option": ...}`, where a field that was not edited is `null`. If staff clear every edited field, `staff_values` goes back to `null` **(added)**.
+- `staff_values`: `null` until someone edits; then `{"category": ..., "priority": ..., "support_option": ...}`, where a field that was not edited is `null`. If staff clear every edited field, `staff_values` goes back to `null`.
 - `edited_at` is also the suggestion's version: every edit gives a strictly later value, and edit, approve and reject must send it back as `expected_edited_at` (see below).
 - `safety_flags` (US10b) lists `medical_advice` and/or `approval_claim` found in the AI's own text; empty when none.
 - Email addresses and phone-number-like digits in the AI's text are shown as `[email removed]` or `[phone number removed]` (US10b); the stored text is kept.
-- `edited_by` and `reviewed_by` are staff user IDs, as in duplicate reviews. `created_by` (the staff user who generated the suggestion) is **(added)**.
+- `edited_by` and `reviewed_by` are staff user IDs, as in duplicate reviews. `created_by` is the staff user who generated the suggestion.
 - `request_updated_at` is the request's `updated_at` when the AI assessed it. Approval is refused if the request has changed since then (see below).
 - There is no `booking_id`: a suggestion never creates or records a booking.
 - Text written by staff (`staff_values.support_option`, `rejection_reason`) is never sent to the AI.
@@ -64,7 +64,7 @@ Body: `{"request_id": 12}` only, as in US08a.
 - `201` with the suggestion object and a `Location` header.
 - `409 request_not_open` when the request is not `open` or `in_progress`.
 - `409 request_changed` when the request was edited (including closed) while the AI was assessing it. Nothing is saved; staff can try again.
-- `409 suggestion_already_pending` when the request already has a pending suggestion. Only one pending suggestion per request. The existing ID is returned as `error.existing_suggestion_id` **(added)**: `{"error": {"code": "suggestion_already_pending", "message": "...", "existing_suggestion_id": 7}}`.
+- `409 suggestion_already_pending` when the request already has a pending suggestion. Only one pending suggestion per request. The existing ID is returned as `error.existing_suggestion_id`: `{"error": {"code": "suggestion_already_pending", "message": "...", "existing_suggestion_id": 7}}`.
 - As in US08a: `400` invalid body, `404 request_not_found`, `409 request_description_missing`, `502 ai_invalid_response`, `503 ai_unavailable`. Nothing is saved on any error.
 
 ## GET /api/ai/suggestions
@@ -73,7 +73,7 @@ Query: `request_id` (optional), `status` (optional: `pending`, `approved`, `reje
 
 - `200` with `{"count": 2, "results": [...]}`, newest first. Without `status`, approved and rejected suggestions are included, so the request page can show the review history.
 - `400` for an unknown, repeated or invalid query parameter.
-- Suggestions of a soft-deleted request are not listed. Reading, editing, approving or rejecting one returns `404 request_not_found` **(added)**.
+- Suggestions of a soft-deleted request are not listed. Reading, editing, approving or rejecting one returns `404 request_not_found`.
 
 ## GET /api/ai/suggestions/{id}
 
@@ -85,26 +85,26 @@ Every body includes `expected_edited_at`: the suggestion's `edited_at` exactly a
 
 ## PATCH /api/ai/suggestions/{id}
 
-Body: `expected_edited_at` and a non-empty subset of `{"category", "priority", "support_option"}`. Values use the same rules as AI output (category and priority from the request API's lists; support option 1–200 characters). `null` clears that staff value, so the AI's value applies again **(added)**.
+Body: `expected_edited_at` and a non-empty subset of `{"category", "priority", "support_option"}`. Values use the same rules as AI output (category and priority from the request API's lists; support option 1–200 characters). `null` clears that staff value, so the AI's value applies again.
 
 - `200` with the full updated suggestion object; `edited_by` and `edited_at` are set.
 - `400` invalid body or unknown field; `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`; `409 suggestion_changed`.
-- Audited as `suggestion.edited` when the category or priority staff would approve changes. An edit of the support option alone is kept in `edited_by`/`edited_at` but not in the audit log, because free text is never copied there and the audit writer refuses an unchanged before/after; how to record it is an open question for Mateusz (below).
+- Audited as `suggestion.edited` when the category or priority staff would approve changes; the audit allowlist for that action (`status`, `category`, `priority`, `centre_id`) stays as it is. An edit of the support option alone writes no audit event, because free text is never copied into the audit log and the audit writer refuses an unchanged before/after. It is recorded only as the suggestion's latest `edited_by` and `edited_at`, which the next edit overwrites, so it is not a permanent edit event (see Known limitations).
 
 ## POST /api/ai/suggestions/{id}/approve
 
-Body: `{"expected_edited_at": ...}`, plus `"safety_review": {"category": ..., "priority": ...}` for a flagged suggestion (step 3), and nothing else. Approval never creates a booking.
+Body: `{"expected_edited_at": ...}`, plus `"safety_review": {"category": ..., "priority": ...}`, which a flagged suggestion needs (step 3), and nothing else. Approval never creates a booking.
 
 1. For category and priority, the staff value is used where there is one, otherwise the AI's value, field by field.
-2. If either is still `null`, approval is refused with a `409`. The code name `suggestion_not_ready` is **(added)**.
-3. If the suggestion has `safety_flags`, approval is refused with `409 suggestion_flagged` (US10b) until staff have written their own support option **and** the body has a `safety_review` naming the category and priority from step 1; `error.fields` says which is missing. A `safety_review`, when sent, must equal those values, otherwise `409 safety_review_mismatch`. A flagged suggestion is never approved unchanged, and the approver confirms exactly what changes on the request (Jude's review on PR #27).
+2. If either is still `null`, approval is refused with `409 suggestion_not_ready`.
+3. If the suggestion has `safety_flags`, approval is refused with `409 suggestion_flagged` (US10b) until staff have set a staff support option (`staff_values.support_option`) **and** the body has a `safety_review` naming the category and priority from step 1; `error.fields` says which is missing. A `safety_review`, whenever it is sent (also for an unflagged suggestion), must equal those values, otherwise `409 safety_review_mismatch` (Jude's review on PR #27). This guarantees that a flagged suggestion is approved only after an explicit staff override of the support option and an explicit confirmation of the category and priority that will be applied; nothing is applied automatically, and approval never books. It does not guarantee that the staff text differs from the AI's: the server does not compare them, so staff could paste the original flagged text back as their own (see Limitations in `docs/ai-safeguards.md`, and Follow-up below).
 4. Approval is refused with `409 request_not_open` if the request is no longer `open` or `in_progress`, and otherwise with `409 request_changed` if the request's `updated_at` is no longer the suggestion's `request_updated_at`. Both checks run inside the write transaction, in that order.
-5. The request's category and priority are updated and the suggestion is marked approved, in one transaction. The request's status is not changed **(added)**.
+5. The request's category and priority are updated and the suggestion is marked approved, in one transaction. The request's status is not changed.
 
 - `200` with the suggestion object (`status: "approved"`, `reviewed_by`, `reviewed_at`).
 - `404 suggestion_not_found`; `404 request_not_found` if the request was soft-deleted; `409 suggestion_not_pending`; `409 suggestion_changed`; `409 suggestion_not_ready`; `409 suggestion_flagged`; `409 safety_review_mismatch`; `409 request_not_open`; `409 request_changed`.
 - `409 active_booking_conflict` when the request has an active booking and the approved category is not `cooling_space`, under the same rule as `PATCH /api/requests/{id}`. Nothing changes.
-- The decision, staff user and time are saved on the suggestion (`reviewed_by`, `reviewed_at`). The change to the request is audited as `request.updated` (only when category or priority change) and the decision as `suggestion.approved`, in the same transaction. The support option staff act on afterwards is `staff_values.support_option` where set, otherwise the AI's; both stay on the suggestion.
+- The decision, staff user and time are saved on the suggestion (`reviewed_by`, `reviewed_at`). The change to the request is audited as `request.updated` (only when category or priority change) and the decision as `suggestion.approved`, in the same transaction. The `safety_review` is checked but not stored. The support option staff act on afterwards is `staff_values.support_option` where set, otherwise the AI's; both stay on the suggestion.
 
 ### Booking after approval
 
@@ -127,11 +127,23 @@ Body: `{"reason": "Resident already has a booking.", "expected_edited_at": null}
 
 Staff can always manage requests and bookings without the AI, through `PATCH /api/requests/{id}` and `POST /api/bookings`, which do not depend on it (US08b item 8). When the AI is unavailable (`503 ai_unavailable`) or a suggestion is rejected, nothing blocks the manual workflow.
 
-## Known limitation
+## Stale or closed requests
 
-`edited_by` and `edited_at` keep only the last edit: after staff B edits a suggestion that staff A edited before, only B is recorded on it. The AI's original values and the final values are always kept. Accepted for now.
+Only approval checks the request. Editing (`PATCH`) and rejecting a pending suggestion are allowed even when the request has changed since the AI assessed it or is no longer `open` or `in_progress`, because neither changes the request. Approval is refused in those cases (`409 request_not_open` or `409 request_changed`, step 4). Rejection must stay allowed, because it is how staff close an outdated suggestion and ask for a new one. Rejecting after a change to the request is tested (`test_a_stale_suggestion_can_be_rejected_and_asked_for_again`); editing after a change, and editing or rejecting on a closed request, have no dedicated test yet.
 
-## Open questions
+## Known limitations
 
-- Should editing (`PATCH`) also be refused when the request has changed or is no longer open, or only approval? Currently only approval checks this.
-- Audit for an edit of the support option alone (question for Mateusz): could `suggestion.edited` accept a privacy-safe `changed_fields` list such as `["support_option"]`? That needs a change to the audit service, so it is not done without his agreement.
+- `edited_by` and `edited_at` keep only the last edit: after staff B edits a suggestion that staff A edited before, only B is recorded on it. The AI's original values and the final values are always kept. Accepted for now.
+- So there is no permanent record of an edit to the support option alone. An event that records only which fields changed (for example `["support_option"]`, never the text) could be considered separately; it would need a reviewed change to the audit schema, agreed with Mateusz, and rollback tests. This document leaves the audit allowlist as it is.
+
+## Follow-up
+
+- Refuse, on the server, a staff support option that is an unchanged copy of a flagged AI support option, with a test. Raised in Mateusz's review of PR #23 and in the description of PR #29 (Jude); it is separate backend work, not part of this document. Even then, a different text is not proof that it is safe: the gate records a staff decision, it does not judge it.
+
+## Design history
+
+- 25 Nov 2026: design agreed with Jude for US08c.
+- 26 Nov 2026: approval never creates a booking (option B, proposed by Mateusz).
+- 26 Nov 2026, after Mateusz's review: decisions name the version staff saw (`expected_edited_at`), and a flagged suggestion needs a staff support option.
+- 26 Nov 2026, after Jude's review on PR #27: a flagged suggestion also needs a matching `safety_review`, and contact details in the AI's text are hidden in responses.
+- Some details were first proposed by André without discussion with Jude, then implemented in PR #24 or PR #25 and approved in their reviews: `staff_values` going back to `null`, `created_by`, `error.existing_suggestion_id`, `404 request_not_found` for a soft-deleted request, `null` clearing a staff value, the code `suggestion_not_ready`, and approval not changing the request's status.
