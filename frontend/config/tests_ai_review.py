@@ -651,6 +651,20 @@ class AIReviewTests(TestCase):
         self.assertIn("safety flags", messages_text(response))
         self.assertIn("staff support option", messages_text(response))
         self.assertEqual(decide.call_count, 1)
+        # US10b: the API also refuses a copy of the AI's flagged text, with the same
+        # field, so the message must not suggest that no option was entered.
+        with patch("config.ai_review.fetch_suggestion", return_value=suggestion()), patch(
+            "config.ai_review.decide_suggestion", side_effect=APIError(
+                "suggestion_flagged", "flagged", 409,
+                {"support_option": "Write your own support option; a copy of the AI's "
+                                   "flagged text is not accepted."},
+            )
+        ):
+            response = self.client.post(self.action, payload(
+                "approve", confirm="on", safety_confirm="on"
+            ))
+        self.assertIn("support option of your own", messages_text(response))
+        self.assertIn("a copy of the AI's text is not accepted", messages_text(response))
         with patch("config.ai_review.fetch_suggestion", return_value=suggestion()), patch(
             "config.ai_review.decide_suggestion", side_effect=APIUnavailable()
         ) as decide:
