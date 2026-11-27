@@ -297,6 +297,8 @@ called.
   `e04-supplementary-grok.png`); the browser run used an isolated database and a
   local harness that injected the recorded JSON through the existing adapter
   interface.
+- Historical Sprint 1 evidence (24 November 2026 partial API probes, superseded
+  by the results above): [US09 probe evidence](us09-probe-evidence.md).
 - **Limitations:** the recorded ChatGPT output cannot be exercised through the
   application because location validation prevents the request from existing;
   it is compared outside the application only. The built-in fixture for this
@@ -393,6 +395,8 @@ assessed" `test_fixture`. No live AI service was called.
   with a clarification reason succeeded without changing the request.
   Screenshots were retained (`e05-unassessed.png`,
   `e05-unassessed-styled.png`, `e05-approval-blocked.png`).
+- Historical Sprint 1 evidence (24 November 2026 partial API probes, superseded
+  by the results above): [US09 probe evidence](us09-probe-evidence.md).
 - **Limitations:** the provisional stored category is a request field, so the
   application cannot prove that it matches the resident's real need; staff must
   confirm it. The UI shows the reviewer as the stored staff identifier rather
@@ -426,6 +430,9 @@ revalidation of an approved booking operation.
 - Edit and rejection copies: the deliberately unsuitable `test_fixture`
   (category `cooling_space`, support option "Arrange a cooling-space
   booking.").
+- Separate booking copy: a cooling-space request with the fictional description
+  "I need a place at a cooling centre during the heatwave. My flat is too hot
+  and I cannot keep cool at home."
 - Remaining fixture fields: summary "Resident asks for help with shopping.",
   priority `medium`, reason "A cooling space is suggested despite the
   request.", and an empty `missing_information` list.
@@ -534,6 +541,8 @@ the existing adapter interface in a local harness.
   states (`e06-edited-approved-styled.png`,
   `e06-approved-booking-styled.png`) loaded the stylesheet, showed no
   horizontal overflow at 1563 px and produced no console errors.
+- Historical Sprint 1 evidence (24 November 2026 partial API probes, superseded
+  by the results above): [US09 probe evidence](us09-probe-evidence.md).
 - **Limitations:** in the browser run the Django centres page rejected the
   stale form before it called Flask, so the browser evidence is the UI's
   current-availability message rather than the Flask 409; the direct API test

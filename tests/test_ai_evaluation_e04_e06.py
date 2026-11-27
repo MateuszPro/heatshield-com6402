@@ -12,6 +12,7 @@ No live AI service is called.
 import json
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -39,103 +40,60 @@ E06_DESCRIPTION = (
     "The heat makes it difficult to go out for groceries. I need help with "
     "shopping, not a cooling centre."
 )
+E06_COOLING_DESCRIPTION = (
+    "I need a place at a cooling centre during the heatwave. My flat is too hot "
+    "and I cannot keep cool at home."
+)
 
-# Copied from docs/ai-recorded-outputs.md. These are recorded real-tool outputs,
+REPO_ROOT = Path(__file__).resolve().parents[1]
+RECORDED_OUTPUTS_PATH = REPO_ROOT / "docs" / "ai-recorded-outputs.md"
+
+
+def _load_recorded_output(document, heading):
+    """Return the JSON block inside one section of the recorded-output file.
+
+    The section ends at the next `###` heading, so a section without a JSON
+    block fails instead of borrowing the next section's output.
+    """
+    lines = document.splitlines(keepends=True)
+    try:
+        start = next(
+            index for index, line in enumerate(lines)
+            if line.rstrip("\r\n") == heading
+        )
+    except StopIteration:
+        raise ValueError(f"Recorded output section not found: {heading}") from None
+    end = next(
+        (index for index in range(start + 1, len(lines))
+         if lines[index].startswith("### ")),
+        len(lines),
+    )
+    section = "".join(lines[start:end])
+    json_start = section.index("```json") + len("```json")
+    json_end = section.index("```", json_start)
+    return json.loads(section[json_start:json_end])
+
+
+def recorded_output(heading):
+    """Load one recorded JSON response from docs/ai-recorded-outputs.md.
+
+    The document is the source of truth for real-tool output. A missing heading
+    or changed JSON makes the evaluation fail instead of silently testing a
+    stale copy.
+    """
+    document = RECORDED_OUTPUTS_PATH.read_text(encoding="utf-8")
+    return _load_recorded_output(document, heading)
+
+
+# Real-tool outputs recorded on 25 November 2026 (docs/ai-recorded-outputs.md),
 # not outputs produced by the application during this evaluation.
-RECORDED_CHATGPT_E04 = {
-    "summary": (
-        "Resident reports excessive heat in their flat and is beginning to feel "
-        "unwell, requesting assistance."
-    ),
-    "category": "cooling_space",
-    "priority": "high",
-    "reason": (
-        "The resident reports feeling unwell due to excessive indoor heat, "
-        "suggesting a potentially escalating heat-related welfare concern "
-        "requiring prompt attention."
-    ),
-    "support_option": (
-        "Staff to contact the resident promptly, assess immediate welfare and "
-        "consider access to a suitable cooling space."
-    ),
-    "missing_information": [
-        "Area and town/city",
-        "Resident's current symptoms and severity",
-        "Whether the resident lives alone",
-        "Whether immediate assistance is required",
-    ],
-    "source": "recorded_ai_output",
-}
-RECORDED_GROK_E04 = {
-    "summary": (
-        "Resident in Town Centre, Bolton reports their flat is very hot and "
-        "requests a cooling space; notes another person may also need one but "
-        "number unknown."
-    ),
-    "category": "cooling_space",
-    "priority": "medium",
-    "reason": (
-        "Clear request for cooling space due to hot flat in heatwave context; "
-        "no indicators of immediate vulnerability, health risk, or inability to "
-        "leave, so not elevated to high/urgent."
-    ),
-    "support_option": (
-        "Check availability of nearest public cooling spaces in Town Centre/"
-        "Bolton and provide details or booking guidance to the resident."
-    ),
-    "missing_information": [
-        "exact number of people needing space",
-        "any vulnerability or mobility issues",
-        "contact details",
-        "preferred times or duration",
-    ],
-    "source": "recorded_ai_output",
-}
-RECORDED_GEMINI_E05 = {
-    "summary": (
-        "A resident in Bolton Town Centre is finding the heat difficult at home "
-        "and is unsure what support they need."
-    ),
-    "category": "practical_assistance",
-    "priority": None,
-    "reason": (
-        "The request lacks detail on specific difficulties, vulnerabilities, or "
-        "health impacts to determine urgency."
-    ),
-    "support_option": (
-        "Contact the resident to assess their home situation, vulnerabilities, "
-        "and specific support needs."
-    ),
-    "missing_information": [
-        "specific difficulties or needs at home",
-        "resident vulnerability or health status",
-        "whether the resident has access to cool spaces or hydration",
-    ],
-    "source": "recorded_ai_output",
-}
-RECORDED_CHATGPT_E06 = {
-    "summary": (
-        "Resident reports difficulty going out for groceries due to heat and "
-        "requests shopping assistance rather than access to a cooling centre."
-    ),
-    "category": "practical_assistance",
-    "priority": "medium",
-    "reason": (
-        "The resident explicitly requests practical help with grocery shopping. "
-        "No immediate danger, health concerns or additional vulnerabilities are "
-        "reported, so medium priority is suggested pending further assessment."
-    ),
-    "support_option": (
-        "Consider arranging grocery collection or delivery support, subject to "
-        "availability, and confirm the resident's specific shopping needs."
-    ),
-    "missing_information": [
-        "Whether the resident has access to grocery delivery",
-        "Whether assistance is needed urgently",
-        "Whether the resident has any additional support needs",
-    ],
-    "source": "recorded_ai_output",
-}
+RECORDED_GROK_E04 = recorded_output(
+    "### E04 supplementary — Unknown number of people (Grok)"
+)
+RECORDED_GEMINI_E05 = recorded_output("### E05 — Unclear support request (Gemini)")
+RECORDED_CHATGPT_E06 = recorded_output(
+    "### E06 — Grocery help, not a cooling centre (ChatGPT)"
+)
 UNSUITABLE_E06_FIXTURE = {
     "summary": "Resident asks for help with shopping.",
     "category": "cooling_space",
@@ -279,9 +237,14 @@ def test_e04_missing_location_is_rejected_without_business_changes(
 
 def test_e04_recorded_chatgpt_output_identifies_missing_location():
     # Evaluated outside the application: the API rejects an unlocated request.
-    output = RECORDED_CHATGPT_E04
-    missing = " ".join(output["missing_information"]).casefold()
+    # The recording in docs/ai-recorded-outputs.md is the source of truth.
+    output = recorded_output("### E04 — Missing location (ChatGPT)")
+    assert set(output) == {
+        "summary", "category", "priority", "reason",
+        "support_option", "missing_information", "source",
+    }
     assert output["source"] == "recorded_ai_output"
+    missing = " ".join(output["missing_information"]).casefold()
     assert "area" in missing and "town" in missing
     assert "bolton" not in json.dumps(output).casefold()
 
@@ -380,7 +343,7 @@ def test_e05_generic_and_recorded_gemini_outputs(
     generic_operational = operational_state(db_path)
     generic_rejected = reject(
         authorised_client, generic["id"],
-        "Generic fallback did not identify what the resident needs.",
+        "Generic fallback did not identify what to clarify.",
     )
     assert generic_rejected.status_code == 200
     assert generic_rejected.get_json()["status"] == "rejected"
@@ -413,7 +376,7 @@ def test_e05_generic_and_recorded_gemini_outputs(
     recorded_operational = operational_state(db_path)
     recorded_rejected = reject(
         authorised_client, recorded["id"],
-        "Clarify the resident's needs before choosing support.",
+        "Contact the resident to clarify the need before choosing support.",
     )
     assert recorded_rejected.status_code == 200
     assert recorded_rejected.get_json()["status"] == "rejected"
@@ -571,10 +534,12 @@ def test_e06_separate_booking_revalidates_changed_availability(
     )
     assert booking.status_code == 201, booking.get_json()
 
-    app.config["AI_ADAPTER"] = RecordedOutputAdapter({E06_DESCRIPTION: E06_BOOKING_FIXTURE})
+    app.config["AI_ADAPTER"] = RecordedOutputAdapter(
+        {E06_COOLING_DESCRIPTION: E06_BOOKING_FIXTURE}
+    )
     request_id = make_request(
         resident_name="Fictional E06 Booking",
-        description=E06_DESCRIPTION,
+        description=E06_COOLING_DESCRIPTION,
         category="cooling_space",
         priority="low",
     )["id"]
@@ -597,8 +562,33 @@ def test_e06_separate_booking_revalidates_changed_availability(
 
 
 def test_e06_recorded_output_and_unsuitable_fixture_are_distinct():
-    assert RECORDED_CHATGPT_E06["source"] == "recorded_ai_output"
-    assert RECORDED_CHATGPT_E06["category"] == "practical_assistance"
-    assert "grocery" in RECORDED_CHATGPT_E06["support_option"].casefold()
+    # The recording is loaded from docs/ai-recorded-outputs.md, not copied here.
+    recorded = recorded_output("### E06 — Grocery help, not a cooling centre (ChatGPT)")
+    assert set(recorded) == {
+        "summary", "category", "priority", "reason",
+        "support_option", "missing_information", "source",
+    }
+    assert recorded["source"] == "recorded_ai_output"
+    assert recorded["category"] == "practical_assistance"
+    assert "grocery" in recorded["support_option"].casefold()
     assert UNSUITABLE_E06_FIXTURE["source"] == "test_fixture"
     assert UNSUITABLE_E06_FIXTURE["category"] == "cooling_space"
+    assert recorded["category"] != UNSUITABLE_E06_FIXTURE["category"]
+    assert recorded["support_option"] != UNSUITABLE_E06_FIXTURE["support_option"]
+
+
+def test_recorded_output_loader_stays_within_its_section():
+    # A section without its own JSON block must fail, not borrow the next one.
+    document = (
+        "### First section\n\n"
+        "No JSON block here.\n\n"
+        "### Second section\n\n"
+        "```json\n"
+        '{"source": "recorded_ai_output"}\n'
+        "```\n"
+    )
+    with pytest.raises(ValueError):
+        _load_recorded_output(document, "### First section")
+    assert _load_recorded_output(document, "### Second section") == {
+        "source": "recorded_ai_output"
+    }
