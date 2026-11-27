@@ -80,6 +80,11 @@ def run_migrations_online():
                 transactional_ddl=True,
             )
             with context.begin_transaction():
+                # Registration must revalidate after acquiring the write lock;
+                # its earlier read-only inspection cannot prevent a later writer.
+                validate_registration = config.attributes.get("validate_registration")
+                if validate_registration is not None:
+                    validate_registration(connection)
                 context.run_migrations()
     finally:
         engine.dispose()

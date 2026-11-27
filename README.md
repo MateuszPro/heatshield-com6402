@@ -71,7 +71,28 @@ In `http://127.0.0.1:8000/admin/`, create these **exact** Django group names and
 
 Staff users must be active, marked as staff and assigned to the relevant groups. A Django superuser does not automatically receive Flask API permissions. There is **no public registration endpoint**; staff accounts are provisioned through Django administration. Django issues five-minute HS256 JWTs for authorised server-to-server API requests.
 
-Flask stores requests, cooling centres, bookings, audit entries and duplicate-review decisions in its own SQLite database, configured as `app.instance_path/heatshield.sqlite3` by default. `backend/heatshield_api/models.py` defines the business schema; `db.py` creates a genuinely empty database from SQLAlchemy metadata and validates a populated schema at application startup. Schema incompatibilities cause a startup error without modifying existing records. An existing database must not be deleted or replaced without a separate data-preservation decision. Django migrations apply only to the Django database.
+Flask stores requests, cooling centres, bookings, audit entries, duplicate-review decisions and AI suggestions in its own SQLite database, configured as `app.instance_path/heatshield.sqlite3` by default. `backend/heatshield_api/models.py` defines the business schema; `db.py` creates a genuinely empty database from SQLAlchemy metadata and validates a populated schema at application startup. Schema incompatibilities cause a startup error without modifying existing records. An existing database must not be deleted or replaced without a separate data-preservation decision. Django migrations apply only to the Django database.
+
+Phase 1 adds these named database checks, retaining the existing `NOT NULL`
+requirements and defaults:
+
+| Field | Constraint | Accepted stored values |
+| --- | --- | --- |
+| Centre `capacity` | `ck_cooling_centres_capacity` | SQLite `integer`, greater than or equal to zero |
+| Request `status` | `ck_support_requests_status` | `open`, `in_progress`, `resolved`, `cancelled`; default `open` |
+| Request `priority` | `ck_support_requests_priority` | `low`, `medium`, `high`, `urgent`; default `medium` |
+
+API validation provides useful errors and enforces workflow rules; database
+checks also protect records written through direct SQL or other application
+paths. SQLite's `INTEGER` declaration alone does not require integer storage.
+The capacity check uses `typeof(capacity) = 'integer' AND capacity >= 0` after
+SQLite applies type affinity: `10.0`, `'10'` and `'10.0'` can become integer
+`10`, whereas `1.5`, `'1.5'` and non-numeric text cannot satisfy the check.
+These storage rules do not change API input contracts or booking validation.
+
+Before seeding or starting Flask with an older populated database, follow the
+[versioned migration instructions](#versioned-flask-database-migrations).
+Startup does not apply the new constraints to an existing schema automatically.
 
 Seed three fictional cooling centres after setting up the environment:
 
@@ -123,8 +144,14 @@ View `http://127.0.0.1:5000/api/docs/` or the machine-readable document at `/api
 
 The codebase has separate pytest and Django test suites. They run against isolated fictional-data databases and do not require the development servers to be running.
 
+The root `pytest.ini` sets `testpaths = tests`. Running pytest without an
+explicit path from the repository root discovers the backend suite in `tests/`
+instead of searching the frontend and temporary database directories. Explicit
+test paths still work. This setting does not alter assertions, configure
+database isolation or run Django's separate test suite.
+
 ```powershell
-python -m pytest tests -q
+python -m pytest -q
 python frontend/manage.py test frontend -v 1
 python frontend/manage.py check
 python -m pip check
@@ -140,9 +167,37 @@ python -m pytest tests/test_booking_integrity.py -v
 python -m pytest tests/test_centre_operations.py -v
 python -m pytest tests/test_duplicate_reviews.py -v
 python -m pytest tests/test_current_schema.py -v
+python -m pytest tests/test_database_integrity_constraints.py tests/test_database_integrity_migration.py tests/test_alembic_migrations.py -v
 ```
 
 The suite covers invalid input, permissions, booking capacity, active-booking uniqueness, concurrent operations, centre closure, reassignment, audit rollback, immutable review history, database schema validation, reports and API contract behaviour. Django tests cover its staff-facing workflows and token clients. Automated in-process integration tests are not browser-level or production deployment tests.
+
+**Recorded Phase 1 TDD results:**
+
+| Verification | Verified result |
+| --- | --- |
+| RED, before the constraint fixes | 10 expected failures and 33 passing tests |
+| GREEN, original integrity tests without weakened assertions | All 43 passed |
+| Independent targeted verification | 73 passed across the three files in the combined command above |
+
+The targeted check covers [database integrity tests](tests/test_database_integrity_constraints.py),
+[migration tests](tests/test_database_integrity_migration.py) and
+[Alembic/registration tests](tests/test_alembic_migrations.py). The RED failures
+showed that direct SQLite inserts and updates accepted invalid stored values.
+The passing cases cover legitimate boundaries, SQLite affinity, supported
+choices and defaults. Migration tests cover all six entities, preservation and
+injected failures. These results concern isolated fictional databases; they
+do not record a migration of the demonstration database or a new CI run.
+
+If Windows denies access to pytest's existing temporary directory, choose a
+new directory for that run. Never reuse a database or backup directory as
+`--basetemp`: pytest clears an existing base directory.
+
+```powershell
+$pytestTemp = Join-Path (Get-Location).Path ('instance\pytest-phase1-' + [guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $pytestTemp) { throw 'Choose a new test directory.' }
+python -m pytest -q -p no:cacheprovider --basetemp "$pytestTemp"
+```
 
 `.github/workflows/tests.yml` runs checks on pull requests to `main`, pushes to `main` and manually triggered runs. Use the actual workflow result for the revision being reviewed as CI evidence; test counts and outcomes should be taken from that run, not assumed from a previous run.
 
@@ -165,6 +220,15 @@ migration system. Each new schema change has a reviewed revision in
 `db_migrations/versions/`. This includes table and column changes; adding
 columns to a populated database does not require deleting its records.
 
+| Revision | Change |
+| --- | --- |
+| `hs_0001` | Frozen five-table SQLAlchemy baseline |
+| `hs_0002` | AI suggestions table and indexes |
+| `hs_0003` | Named capacity, request status and request priority checks |
+
+`hs_0001` and `hs_0002` remain unchanged. The current head is `hs_0003`;
+upgrading an existing database remains an explicit operator action.
+
 **Back up an existing Flask database first.** Stop both development servers
 and any other writers. Select the actual Flask business database, not Django's
 staff database. The following PowerShell example uses SQLite's backup API,
@@ -173,7 +237,7 @@ already exist; use a separate backup filename and keep it unchanged.
 
 ```powershell
 $flaskDb = 'C:\path\to\heatshield.sqlite3'
-$backupDb = 'C:\path\to\heatshield-before-orm.sqlite3'
+$backupDb = 'C:\path\to\heatshield-before-hs0003.sqlite3'
 @'
 import sqlite3
 import sys
@@ -192,10 +256,13 @@ with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as origina
             raise RuntimeError('Backup has foreign key violations; do not migrate.')
 print(f'Verified backup: {backup}')
 '@ | python - "$flaskDb" "$backupDb"
+if ($LASTEXITCODE -ne 0) { throw 'Backup failed; do not migrate.' }
 ```
 
 Proceed only after the backup succeeds. Rehearse the migration on a separate
-working copy of this backup before upgrading the original file.
+working copy of this backup before upgrading the original file. Point
+`$flaskDb` at that working copy for the commands below, then repeat the verified
+procedure against the intended original file. Keep `$backupDb` unchanged.
 
 **Existing pre-ORM database from `main`:** the supported source is the complete
 legacy schema at commit `25f625caf33b5d13498ef484e9788601f729ced3`, with
@@ -204,6 +271,7 @@ After backing it up, run:
 
 ```powershell
 python -m scripts.migrate_legacy_database --database "$flaskDb"
+if ($LASTEXITCODE -ne 0) { throw 'Legacy migration failed; stop and inspect the diagnostic.' }
 ```
 
 The command validates the schema, constraints, indexes, triggers, SQLite
@@ -232,34 +300,69 @@ temporary table copies and the rebuilt database. Backups are an explicit
 operator step; the command does not create one. There is no automatic downgrade.
 Never delete or reset a populated database, or stamp an old schema as current.
 
-**An existing Flask database that already has the current SQLAlchemy schema:**
-back it up and stop writers as above, then register it without rebuilding:
+**An unversioned Flask database with a recognised SQLAlchemy schema:** back it
+up and stop writers as above, then register it without rebuilding:
 
 ```powershell
 python -m scripts.stamp_current_schema --database "$flaskDb"
+if ($LASTEXITCODE -ne 0) { throw 'Registration failed; do not bypass validation.' }
 ```
 
-This separate command verifies the exact business schema, database integrity
-and foreign keys before writing only a revision marker: `hs_0001` for a database
-with the five baseline tables (created before US08b), or the latest revision for
-a database that already has every current table. An unknown or incomplete schema
-is rejected. Do not use Alembic `stamp` directly to bypass verification.
+This command verifies the exact schema, indexes, triggers, database integrity
+and foreign keys before writing only a revision marker:
 
-**Apply later revisions after either procedure.** Both procedures leave a
-pre-US08b database at `hs_0001`. With writers still stopped, run:
+| Recognised unversioned schema | Registered revision |
+| --- | --- |
+| Five-table frozen baseline, before US08b | `hs_0001` |
+| Six-table schema with AI suggestions, before the integrity checks | `hs_0002` |
+| Schema matching current SQLAlchemy metadata, including the new checks | `hs_0003` |
+
+Table count alone is not sufficient. Registration rechecks the schema and
+integrity under `BEGIN IMMEDIATE` in the same transaction as stamping, so a
+schema changed after the initial inspection is refused. Unknown, incomplete
+or already registered databases are rejected. Do not use Alembic `stamp`
+directly to bypass verification. Registration of a historical schema does not
+make its records compatible with the stricter checks; the upgrade validates
+them separately.
+
+**Apply outstanding revisions.** This also applies to databases already
+registered at `hs_0001` or `hs_0002`; do not register them again. With a verified
+backup and writers still stopped, run:
 
 ```powershell
 python -m alembic -c alembic.ini -x "db=$flaskDb" upgrade head
+if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed; stop and inspect the diagnostic.' }
 ```
 
-This applies `hs_0002` (US08b), which only adds the `ai_suggestions` table and
-its indexes; existing tables and records are not changed. Flask's startup check
-requires the current schema, so run this before the verification below.
+Alembic applies only outstanding revisions. `hs_0002` adds AI suggestions;
+`hs_0003` validates the exact predecessor schema, stored capacity types,
+request choices, foreign keys, integrity and request ID sequence before changing
+the schema. Incompatible records produce a diagnostic naming the affected
+field and count; no values are silently rounded, replaced or discarded.
 
-**Verify the selected database after either procedure:**
+The integrity migration keeps foreign keys enabled throughout. It takes
+untyped temporary copies, removes referencing children before rebuilding their
+parents, and restores parents before children. Existing indexes, triggers and
+constraints are retained apart from the intended stronger checks. Audit logs
+remain in place; duplicate reviews and AI suggestions are restored unchanged.
+All record values and SQLite storage types, primary keys, relationships,
+timestamps and the request autoincrement sequence are verified before commit.
+The sequence retains deleted high IDs and even an absent sequence row.
+
+Alembic owns one `BEGIN IMMEDIATE` transaction through validation, rebuilding,
+verification and the revision update. A failure rolls back schema, records and
+revision changes together. The migration
+requires a durable SQLite journal and space for temporary copies; journal modes
+`OFF` and `MEMORY`, unknown schemas and automatic downgrades are refused.
+Resolve incompatible historical data only through a separately reviewed plan.
+Flask's startup check requires the current schema, so complete the upgrade
+before the verification below.
+
+**Verify the selected database after upgrading:**
 
 ```powershell
 python -m alembic -c alembic.ini -x "db=$flaskDb" current
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the database revision.' }
 @'
 import sqlite3
 import sys
@@ -269,6 +372,8 @@ from backend.heatshield_api import create_app
 
 path = Path(sys.argv[1]).resolve()
 with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as database:
+    if database.execute('SELECT version_num FROM alembic_version').fetchall() != [('hs_0003',)]:
+        raise RuntimeError('Expected Alembic revision hs_0003.')
     if database.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
         raise RuntimeError('Database integrity check failed.')
     if database.execute('PRAGMA foreign_key_check').fetchall():
@@ -277,16 +382,25 @@ app = create_app({'DATABASE': str(path)})
 app.extensions['heatshield_engine'].dispose()
 print('Database integrity and Flask startup verified.')
 '@ | python - "$flaskDb"
+if ($LASTEXITCODE -ne 0) { throw 'Verification failed; do not restart the application.' }
 ```
 
-The current revision should now be `hs_0002`. Restart Flask with its database configuration pointing to this same
-file. Keep the backup until the application's workflows have been checked.
+After a successful upgrade and verification, the selected database should be
+at `hs_0003`. Compare the retained records with the rehearsal/backup and check
+the request, booking, review and audit workflows before retiring the backup.
+Restart Flask with its database configuration pointing to this same file.
+These instructions and the isolated test results do not mean that the existing
+demonstration database has been migrated.
 
-**New empty Flask database:** before starting the API, run:
+**New empty Flask database:** select a new path explicitly before starting the
+API, rather than relying on the default demonstration database path:
 
-```bash
-python -m alembic -c alembic.ini upgrade head
-python -m alembic -c alembic.ini current
+```powershell
+$newFlaskDb = 'C:\path\to\new-heatshield.sqlite3'
+if (Test-Path -LiteralPath $newFlaskDb) { throw 'Choose a new path or follow the existing-database procedure.' }
+python -m alembic -c alembic.ini -x "db=$newFlaskDb" upgrade head
+if ($LASTEXITCODE -ne 0) { throw 'Database creation failed; inspect the diagnostic.' }
+python -m alembic -c alembic.ini -x "db=$newFlaskDb" current
 ```
 
 This creates the current schema and records its revision in `alembic_version`.
@@ -296,8 +410,9 @@ another new file explicitly. Application startup can also create a genuinely
 empty database; use the validated registration command above to adopt that
 schema into Alembic.
 
-**A Flask database already registered with Alembic before US08b** (revision
-`hs_0001`): back it up, stop writers and run the `upgrade head` command above.
+**A Flask database already registered at `hs_0001` or `hs_0002`:** use the
+backup, `upgrade head` and verification procedure above. Do not run a registration
+command or reset the database to resolve a startup mismatch.
 
 **Future schema change:** update `models.py`, then create and inspect a versioned
 migration (including any required data backfill and preservation of constraints):
