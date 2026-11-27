@@ -322,7 +322,7 @@ class AIReviewTests(TestCase):
             response = self.client.post(self.action, payload(
                 "approve", confirm="on", safety_confirm="on"
             ), follow=True)
-        self.assertContains(response, "Replace the AI support option")
+        self.assertContains(response, "Enter a support option for staff review")
         decide.assert_not_called()
         reviewed = suggestion(
             safety_flags=["medical_advice", "approval_claim"],
@@ -610,7 +610,7 @@ class AIReviewTests(TestCase):
                 "approve", confirm="on", safety_confirm="on"
             ))
         self.assertIn("safety flags", messages_text(response))
-        self.assertIn("replace the AI support option", messages_text(response))
+        self.assertIn("staff-entered support option", messages_text(response))
         self.assertEqual(decide.call_count, 1)
         with patch("config.ai_review.fetch_suggestion", return_value=suggestion()), patch(
             "config.ai_review.decide_suggestion", side_effect=APIUnavailable()

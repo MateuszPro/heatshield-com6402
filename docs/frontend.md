@@ -111,6 +111,12 @@ the list and retrieving it by ID. Review history shows status, reviewer, review
 time and rejection reason; original values, staff amendments and effective
 values can be expanded separately.
 
+The section uses the modern HeatShield card, typography and colour tokens. The
+effective category, priority and support option are summarised before approval;
+the original suggestion and staff amendments are collapsed, and the edit and
+reject actions are progressively disclosed. Review-history entries are collapsed
+and labelled by suggestion number and status.
+
 Edits are partial. A blank choice means "no change"; the explicit "Use AI value
 (clear)" choice sends JSON `null` to restore the AI value. Every PATCH,
 approval and rejection carries `expected_edited_at`, copied from the exact
@@ -124,7 +130,7 @@ which the client confirms as a successful clear rather than a failed edit.
 
 Approval shows the effective category and priority and requires two explicit
 confirmations. It sends `safety_review` with exactly those values. A flagged
-suggestion additionally requires staff to replace the AI support option before
+suggestion additionally requires a staff-entered support option before
 approval; the warning explains that flags are prompts, not proof that
 unflagged text is safe. Approval applies only category and priority to an open
 or in-progress request, checks the assessed request version and active booking

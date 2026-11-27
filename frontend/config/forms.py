@@ -171,7 +171,7 @@ class SuggestionApprovalForm(forms.Form):
             problems.append("Save an assessed category and priority before approval.")
         if self.flagged and not self.has_staff_support_option:
             problems.append(
-                "Replace the AI support option with your own before approving a "
+                "Enter a support option for staff review before approving a "
                 "suggestion with safety flags."
             )
         if not cleaned.get("confirm"):
