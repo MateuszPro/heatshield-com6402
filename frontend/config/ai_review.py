@@ -75,6 +75,11 @@ def _present_suggestion(suggestion):
         "safety_flags": [{"code": flag, "label": SAFETY_LABELS[flag]} for flag in flags],
         "flagged": bool(flags),
         "has_staff_support_option": bool(staff and staff.get("support_option") is not None),
+        "effective_support_option": (
+            staff.get("support_option")
+            if staff and staff.get("support_option") is not None
+            else suggestion["support_option"]
+        ),
         "request_version": parse_datetime(suggestion["request_updated_at"]),
     }
 
@@ -167,12 +172,12 @@ def _error_message(error):
         fields = error.fields or {}
         needs = []
         if "support_option" in fields:
-            needs.append("replace the AI support option with your own")
+            needs.append("a staff support option")
         if "safety_review" in fields:
-            needs.append("confirm the category and priority approval will apply")
+            needs.append("an explicit category and priority confirmation")
         return (
-            "This suggestion has safety flags and cannot be approved unchanged: "
-            + "; ".join(needs or ["complete the staff safety review"])
+            "This suggestion has safety flags. Approval requires "
+            + " and ".join(needs or ["a completed staff safety review"])
             + "."
         )
     return {

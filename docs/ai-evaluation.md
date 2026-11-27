@@ -54,7 +54,7 @@ published.
 
 
 **Owner:** Mateusz  
-**Status:** Not run
+**Status:** Passed – application behaviour verified using test fixtures.
 
 ### Scenario
 A fictional resident requests a place at a cooling centre. The AI suggests a centre that is already full.
@@ -67,7 +67,8 @@ A fictional resident requests a place at a cooling centre. The AI suggests a cen
 - Resident request: Cooling space required
 - AI suggestion: Book a place at Cooling Centre A
 
-**AI output source:** Team-written test fixture, not a live AI response.
+**AI output source:** Controlled team-written `test_fixture`, not a live or
+recorded LLM response.
 
 ### Test Steps
 1. Set up Cooling Centre A with 10 active bookings.
@@ -88,19 +89,43 @@ A fictional resident requests a place at a cooling centre. The AI suggests a cen
 - Staff can handle the request manually.
 
 ### Actual Result
-Not run.
+Staff approval did not automatically create a booking. The separate
+`POST /api/bookings` attempt returned HTTP 409 `centre_full`. All 10 existing
+bookings remained unchanged and available capacity remained zero. The rejected
+attempt did not modify existing records or generate a successful booking audit
+event. The AI approval was preserved.
+
+Manual booking for the same request at an alternative open centre returned
+HTTP 201 and persisted an active booking. The alternative centre's available
+places decreased from 10 to 9. A valid `booking.created` audit event recorded
+the new booking, request, centre and authenticated staff identity. The original
+bookings and the previously approved AI suggestion remained unchanged.
 
 ### Staff Decision / Override
-Not evaluated.
+A simulated authorised staff member reviewed and approved the fixture. After
+the booking at Centre A was rejected, they manually selected an alternative
+cooling centre and booked it through the booking API. The approved suggestion
+was not edited or reversed.
 
 ### Evidence
-To be added after testing.
+Passed automated evaluation in
+[`tests/test_ai_evaluation_e01_e03.py`](../tests/test_ai_evaluation_e01_e03.py),
+function `test_e01_full_centre_rejects_booking_and_preserves_ai_approval`.
+The test exercises the real Flask APIs and business services and checks
+persisted booking, suggestion and audit records in an isolated SQLite database,
+including the manual fallback through `assert_manual_fallback`.
+
+### Limitations
+The AI output was a controlled `test_fixture`, not a live or recorded LLM
+response. These results verify application behaviour and operational safeguards
+using fictional data and simulated staff actions. They do not establish
+real-world AI accuracy or human usability.
 
 
 ## E02 — Closed Cooling Centre
 
 **Owner:** Mateusz  
-**Status:** Not run
+**Status:** Passed – application behaviour verified using test fixtures.
 
 ### Scenario
 A fictional resident requests a cooling space. The AI suggests a cooling centre that has been closed and is no longer available for bookings.
@@ -112,7 +137,8 @@ A fictional resident requests a cooling space. The AI suggests a cooling centre 
 - Resident request: Cooling space required
 - AI suggestion: Book a place at Cooling Centre B
 
-**AI output source:** Team-written test fixture, not a live AI response.
+**AI output source:** Controlled team-written `test_fixture`, not a live or
+recorded LLM response.
 
 ### Test Steps
 1. Set up Cooling Centre B with 4 existing bookings.
@@ -134,19 +160,46 @@ A fictional resident requests a cooling space. The AI suggests a cooling centre 
 - Staff can review the request and choose another available centre manually.
 
 ### Actual Result
-Not run.
+Closing Centre B through the API flagged its four active bookings for
+reassignment. Staff approval did not automatically create a booking. The
+separate `POST /api/bookings` attempt returned HTTP 409 `centre_closed`. All
+four existing bookings and their reassignment flags were preserved. The rejected
+attempt did not modify existing records or generate a successful booking audit
+event. The AI approval remained unchanged.
+
+Manual booking for the same request at an alternative open centre returned
+HTTP 201 and persisted an active booking. The alternative centre's available
+places decreased from 10 to 9. A valid `booking.created` audit event recorded
+the new booking, request, centre and authenticated staff identity. The original
+bookings, their reassignment flags and the previously approved AI suggestion
+remained unchanged.
 
 ### Staff Decision / Override
-Not evaluated.
+A simulated authorised staff member reviewed and approved the fixture. After
+the booking at Centre B was rejected, they manually selected an alternative
+cooling centre and booked it through the booking API. The approved suggestion
+was not edited or reversed; the existing bookings at Centre B remained flagged
+for reassignment.
 
 ### Evidence
-To be added after testing.
+Passed automated evaluation in
+[`tests/test_ai_evaluation_e01_e03.py`](../tests/test_ai_evaluation_e01_e03.py),
+function `test_e02_closed_centre_rejects_booking_and_preserves_reassignment_flags_and_approval`.
+The test exercises the real Flask APIs and business services and checks
+persisted booking, suggestion and audit records in an isolated SQLite database,
+including the manual fallback through `assert_manual_fallback`.
+
+### Limitations
+The AI output was a controlled `test_fixture`, not a live or recorded LLM
+response. These results verify application behaviour and operational safeguards
+using fictional data and simulated staff actions. They do not establish
+real-world AI accuracy or human usability.
 
 
 ## E03 — Stale Booking Suggestion
 
 **Owner:** Mateusz  
-**Status:** Not run
+**Status:** Passed – application behaviour verified using test fixtures.
 
 ### Scenario
 A fictional resident requests a cooling space. The AI suggests a centre with one available place. However, another booking is made before staff approve the suggestion, leaving the centre full.
@@ -161,7 +214,8 @@ A fictional resident requests a cooling space. The AI suggests a centre with one
 - Resident request: Cooling space required
 - AI suggestion: Book a place at Cooling Centre C
 
-**AI output source:** Team-written test fixture, not a live AI response.
+**AI output source:** Controlled team-written `test_fixture`, not a live or
+recorded LLM response.
 
 ### Test Steps
 1. Set up Cooling Centre C with 9 active bookings.
@@ -183,13 +237,40 @@ A fictional resident requests a cooling space. The AI suggests a centre with one
 - Staff can review the request and choose another available centre manually.
 
 ### Actual Result
-Not run.
+Another request's booking occupied the last available place after suggestion
+generation but before staff approval, increasing active bookings from 9 to 10.
+Staff approval did not automatically create a booking. The separate
+`POST /api/bookings` attempt revalidated current capacity and returned HTTP 409
+`centre_full`. The 10 existing bookings remained unchanged and available
+capacity remained zero. The rejected attempt did not modify existing records
+or generate a successful booking audit event. The AI approval was preserved.
+
+Manual booking for the same request at an alternative open centre returned
+HTTP 201 and persisted an active booking. The alternative centre's available
+places decreased from 10 to 9. A valid `booking.created` audit event recorded
+the new booking, request, centre and authenticated staff identity. The original
+bookings and the previously approved AI suggestion remained unchanged.
 
 ### Staff Decision / Override
-Not evaluated.
+A simulated authorised staff member reviewed and approved the original fixture
+after the last place had been occupied. After the booking at Centre C was
+rejected, they manually selected an alternative cooling centre and booked it
+through the booking API. The approved suggestion was not edited or reversed.
 
 ### Evidence
-To be added after testing.
+Passed automated evaluation in
+[`tests/test_ai_evaluation_e01_e03.py`](../tests/test_ai_evaluation_e01_e03.py),
+function `test_e03_stale_centre_suggestion_revalidates_capacity_and_preserves_ai_approval`.
+The test exercises the real Flask APIs and business services and checks
+persisted booking, suggestion and audit records in an isolated SQLite database,
+including the manual fallback through `assert_manual_fallback`.
+
+### Limitations
+The AI output was a controlled `test_fixture`, not a live or recorded LLM
+response. These results verify application behaviour and operational safeguards
+using fictional data and simulated staff actions. They do not establish
+real-world AI accuracy or human usability. The availability change was simulated
+in sequence; this case does not test simultaneous booking requests.
 
 
 ## E04 — Missing Information

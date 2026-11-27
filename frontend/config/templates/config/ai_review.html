@@ -1,8 +1,14 @@
-{% load tz %}
-<section class="card request-card mt-4" aria-labelledby="ai-review-heading">
+{% load static tz %}
+<section class="card request-card ai-review-card mt-4" aria-labelledby="ai-review-heading">
   <div class="card-body p-4">
-    <h2 class="h5" id="ai-review-heading">AI-assisted triage</h2>
-    <p>Suggestions are recommendations for staff review, not confirmed decisions or medical assessments.</p>
+    <div class="ai-review-head">
+      <span class="feature-icon feature-icon-amber" aria-hidden="true"><svg><use href="{% static 'config/icons.svg' %}#sparkle"></use></svg></span>
+      <div>
+        <p class="section-label mb-1">AI-assisted review</p>
+        <h2 class="h5 mb-1" id="ai-review-heading">AI-assisted triage</h2>
+        <p class="text-secondary mb-0">Suggestions are recommendations for staff review, not confirmed decisions or medical assessments.</p>
+      </div>
+    </div>
     {% if not ai_enabled %}
       <p class="text-secondary mb-0">AI review is not available until the review API is ready. Continue managing this request manually.</p>
     {% elif ai_error %}
@@ -16,115 +22,189 @@
         {% if ai_pending and ai_pending.id != ai_suggestion.id %}
           <p><a href="?suggestion={{ ai_pending.id }}">View the pending suggestion</a></p>
         {% endif %}
-        <dl class="row details-list">
-          <dt class="col-sm-4">Review status</dt>
-          <dd class="col-sm-8">{{ ai_suggestion.status|title }}</dd>
-          <dt class="col-sm-4">Assessed request version</dt>
-          <dd class="col-sm-8">{{ ai_display.request_version|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
-          {% if ai_suggestion.status != "pending" %}
-            <dt class="col-sm-4">Reviewed by</dt>
-            <dd class="col-sm-8">{{ ai_suggestion.reviewed_by|default_if_none:"Unavailable" }}</dd>
-            <dt class="col-sm-4">Reviewed at</dt>
-            <dd class="col-sm-8">{{ ai_display.reviewed|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
-            {% if ai_suggestion.rejection_reason %}<dt class="col-sm-4">Rejection reason</dt><dd class="col-sm-8">{{ ai_suggestion.rejection_reason|linebreaksbr }}</dd>{% endif %}
+
+        <div class="ai-status-row">
+          <span class="ai-status-badge ai-status-{{ ai_suggestion.status }}">{{ ai_suggestion.status|title }}</span>
+          <span class="ai-version">Assessed request version: {{ ai_display.request_version|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</span>
+          <span class="ai-source">Output source: {{ ai_display.source }}</span>
+        </div>
+        {% if ai_suggestion.status != "pending" %}
+          <div class="ai-review-meta">
+            <span>Reviewed by {{ ai_suggestion.reviewed_by|default_if_none:"Unavailable" }}</span>
+            <span>Reviewed at {{ ai_display.reviewed|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</span>
+          </div>
+          {% if ai_suggestion.rejection_reason %}
+            <p class="ai-rejection"><strong>Rejection reason:</strong> {{ ai_suggestion.rejection_reason|linebreaksbr }}</p>
           {% endif %}
-        </dl>
+        {% endif %}
+
+        {% if ai_display.flagged %}
+          <div class="alert alert-warning ai-flag-summary" role="alert">
+            <strong>Safety flags:</strong>
+            <ul class="mb-1">{% for flag in ai_display.safety_flags %}<li>{{ flag.label }}</li>{% endfor %}</ul>
+            <span>Review the original suggestion and enter a support option before approval. Flags help review; they do not prove that unflagged text is safe.</span>
+          </div>
+        {% endif %}
+
         <h3 class="h6">Suggestion details</h3>
-        {% include "config/ai_suggestion_values.html" with item=ai_display %}
-        {% if ai_suggestion.status == "approved" %}
-          <p>Approval does not create a booking. If a separate booking fails, this approval remains in place.</p>
-          {% if ai_can_book_separately %}<p><a href="{% url 'centres' %}">Book a cooling centre separately</a></p>{% endif %}
-        {% endif %}
-        {% if ai_can_edit and ai_suggestion.status == "pending" %}
-          <hr>
-          <h3 class="h6">Edit suggestion</h3>
-          <p class="small text-secondary">Choose only the fields to change. "Use AI value (clear)" removes a staff override. Editing does not approve the suggestion.</p>
-          <form method="post" action="{% url 'suggestion-action' record.id %}">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="edit">
-            <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
-            {% for field in ai_edit_form %}
-              {% if field.field.widget.input_type == "hidden" %}
-                {{ field }}
-              {% elif field.field.widget.input_type == "checkbox" %}
-                <div class="form-check mb-3">{{ field }} <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label></div>
-              {% else %}
-                <div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>
-              {% endif %}
-            {% endfor %}
-            <button type="submit" class="btn btn-outline-primary">Save edits</button>
-          </form>
-          <hr>
-          <h3 class="h6">Approve suggestion</h3>
-          {% if ai_can_approve %}
-            <form method="post" action="{% url 'suggestion-action' record.id %}">
-              {% csrf_token %}
-              <input type="hidden" name="action" value="approve">
-              <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
-              <p class="small text-secondary">Approval will not create a booking. Staff can book separately afterwards.</p>
-              {% if ai_display.flagged %}
-                <p class="alert alert-warning" role="alert">This suggestion has safety flags. A staff-entered support option and an explicit confirmation of the category and priority are required before approval.</p>
-              {% endif %}
-              <div class="form-check mb-3">{{ ai_approve_form.confirm }} <label class="form-check-label" for="{{ ai_approve_form.confirm.id_for_label }}">{{ ai_approve_form.confirm.label }}</label></div>
-              <div class="form-check mb-3">{{ ai_approve_form.safety_confirm }} <label class="form-check-label" for="{{ ai_approve_form.safety_confirm.id_for_label }}">{{ ai_approve_form.safety_confirm.label }}</label></div>
-              {{ ai_approve_form.expected_edited_at }}
-              <button type="submit" class="btn btn-primary">Approve suggestion</button>
-            </form>
-          {% elif not ai_request_active %}
-            <p class="alert alert-secondary" role="status">This request is resolved or cancelled, so this suggestion cannot be approved. You can still reject it and review its history.</p>
-          {% else %}
-            <p class="alert alert-warning" role="alert">The request changed after this suggestion was assessed. Approval is unavailable. Reject this suggestion and generate a new one, or manage the request manually.</p>
-          {% endif %}
-          <hr>
-          <h3 class="h6">Reject suggestion</h3>
-          <form method="post" action="{% url 'suggestion-action' record.id %}">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="reject">
-            <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
-            <div class="mb-3"><label class="form-label" for="{{ ai_reject_form.reason.id_for_label }}">{{ ai_reject_form.reason.label }}</label>{{ ai_reject_form.reason }}</div>
-            {{ ai_reject_form.expected_edited_at }}
-            <button type="submit" class="btn btn-outline-danger">Reject suggestion</button>
-          </form>
-        {% endif %}
-      {% else %}
-        <p>No suggestion is awaiting review.</p>
-      {% endif %}
-      {% if ai_can_edit and not ai_pending %}
-        {% if ai_can_generate %}
-          <form method="post" action="{% url 'suggestion-action' record.id %}">
-            {% csrf_token %}<input type="hidden" name="action" value="generate">
-            <button type="submit" class="btn btn-outline-primary">Generate AI suggestion</button>
-          </form>
-        {% elif not ai_request_active %}
-          <p class="text-secondary mb-0">This request is resolved or cancelled, so a new suggestion cannot be generated.</p>
-        {% else %}
-          <p class="text-secondary mb-0">A request description is required before generating a suggestion.</p>
-        {% endif %}
-      {% endif %}
-      <hr>
-      <h3 class="h6">Review history</h3>
-      {% for item in ai_history %}
-        <section class="border rounded p-3 mb-3" aria-label="Suggestion {{ item.data.id }} review history">
-          <p><strong>Suggestion #{{ item.data.id }}: {{ item.data.status|title }}</strong></p>
-          <dl class="row details-list">
-            <dt class="col-sm-4">Reviewed by</dt>
-            <dd class="col-sm-8">{{ item.data.reviewed_by|default_if_none:"Not reviewed" }}</dd>
-            <dt class="col-sm-4">Reviewed at</dt>
-            <dd class="col-sm-8">{{ item.reviewed|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Not reviewed" }}</dd>
-            {% if item.data.status == "rejected" %}
-              <dt class="col-sm-4">Rejection reason</dt>
-              <dd class="col-sm-8">{{ item.data.rejection_reason|default:"Unavailable"|linebreaksbr }}</dd>
-            {% endif %}
+        <div class="ai-effective-summary" aria-labelledby="ai-effective-heading">
+          <p class="ai-effective-label" id="ai-effective-heading">Approval summary</p>
+          <p class="small text-secondary mb-0">If approved, the category and priority will be applied to the request. The support option stays on the suggestion for staff to act on. Approval does not create a booking.</p>
+          <dl class="ai-effective-grid">
+            <div>
+              <dt>Category</dt>
+              <dd>{{ ai_display.effective_category }}</dd>
+            </div>
+            <div>
+              <dt>Priority</dt>
+              <dd>{{ ai_display.effective_priority }}</dd>
+            </div>
+            <div class="ai-effective-support">
+              <dt>Support option</dt>
+              <dd>
+                {% if ai_display.flagged and not ai_display.has_staff_support_option %}
+                  <span class="ai-required">Staff support option required</span>
+                {% else %}
+                  {{ ai_display.effective_support_option|linebreaksbr }}
+                {% endif %}
+              </dd>
+            </div>
           </dl>
+        </div>
+
+        <div class="ai-disclosure">
           <details>
             <summary>View original suggestion and staff amendments</summary>
-            <div class="mt-3">{% include "config/ai_suggestion_values.html" with item=item %}</div>
+            <div class="ai-disclosure-body">
+              {% include "config/ai_suggestion_values.html" with item=ai_display show_effective=False show_flags=False show_source=False %}
+            </div>
           </details>
-          <p class="mb-0 mt-3"><a href="?suggestion={{ item.data.id }}">View suggestion #{{ item.data.id }}</a></p>
-        </section>
-      {% empty %}
-        <p>No review history is available.</p>
-      {% endfor %}
+        </div>
+
+        {% if ai_suggestion.status == "approved" %}
+          <div class="ai-approved-note">
+            <p class="mb-1"><strong>Approved.</strong> Approval does not create a booking. If a separate booking fails, this approval remains in place.</p>
+            {% if ai_can_book_separately %}
+              <a class="btn btn-primary" href="{% url 'centres' %}">Book a cooling centre separately</a>
+            {% endif %}
+          </div>
+        {% endif %}
+
+        {% if ai_can_edit and ai_suggestion.status == "pending" %}
+          <div class="ai-action-grid">
+            <div class="ai-action-panel ai-action-primary">
+              <h3 class="h6">Approve suggestion</h3>
+              {% if ai_can_approve %}
+                <form method="post" action="{% url 'suggestion-action' record.id %}">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="approve">
+                  <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
+                  <p class="small text-secondary">Approval will not create a booking. Staff can book separately afterwards.</p>
+                  {% if ai_display.flagged %}
+                    <p class="alert alert-warning" role="alert">This suggestion has safety flags. A staff-entered support option and an explicit confirmation of the category and priority are required before approval.</p>
+                  {% endif %}
+                  <div class="form-check mb-3">{{ ai_approve_form.confirm }} <label class="form-check-label" for="{{ ai_approve_form.confirm.id_for_label }}">{{ ai_approve_form.confirm.label }}</label></div>
+                  <div class="form-check mb-3">{{ ai_approve_form.safety_confirm }} <label class="form-check-label" for="{{ ai_approve_form.safety_confirm.id_for_label }}">{{ ai_approve_form.safety_confirm.label }}</label></div>
+                  {{ ai_approve_form.expected_edited_at }}
+                  <button type="submit" class="btn btn-primary">Approve suggestion</button>
+                </form>
+              {% elif not ai_request_active %}
+                <p class="alert alert-secondary mb-0" role="status">This request is resolved or cancelled, so this suggestion cannot be approved. You can still reject it and review its history.</p>
+              {% else %}
+                <p class="alert alert-warning mb-0" role="alert">The request changed after this suggestion was assessed. Approval is unavailable. Reject this suggestion and generate a new one, or manage the request manually.</p>
+              {% endif %}
+            </div>
+
+            <div class="ai-action-panel">
+              <details class="ai-action-disclosure">
+                <summary>Edit suggestion</summary>
+                <div class="ai-action-body">
+                  <p class="small text-secondary">Choose only the fields to change. "Use AI value (clear)" removes a staff override. Editing does not approve the suggestion.</p>
+                  <form method="post" action="{% url 'suggestion-action' record.id %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="edit">
+                    <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
+                    {% for field in ai_edit_form %}
+                      {% if field.field.widget.input_type == "hidden" %}
+                        {{ field }}
+                      {% elif field.field.widget.input_type == "checkbox" %}
+                        <div class="form-check mb-3">{{ field }} <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label></div>
+                      {% else %}
+                        <div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>
+                      {% endif %}
+                    {% endfor %}
+                    <button type="submit" class="btn btn-outline-primary">Save edits</button>
+                  </form>
+                </div>
+              </details>
+              <details class="ai-action-disclosure">
+                <summary>Reject suggestion</summary>
+                <div class="ai-action-body">
+                  <form method="post" action="{% url 'suggestion-action' record.id %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="reject">
+                    <input type="hidden" name="suggestion_id" value="{{ ai_suggestion.id }}">
+                    <div class="mb-3"><label class="form-label" for="{{ ai_reject_form.reason.id_for_label }}">{{ ai_reject_form.reason.label }}</label>{{ ai_reject_form.reason }}</div>
+                    {{ ai_reject_form.expected_edited_at }}
+                    <button type="submit" class="btn btn-outline-danger">Reject suggestion</button>
+                  </form>
+                </div>
+              </details>
+            </div>
+          </div>
+        {% endif %}
+      {% else %}
+        <p class="text-secondary mb-0">No suggestion is awaiting review.</p>
+      {% endif %}
+
+      {% if ai_can_edit and not ai_pending %}
+        <div class="ai-generate">
+          <h3 class="h6">Generate suggestion</h3>
+          {% if ai_can_generate %}
+            <form method="post" action="{% url 'suggestion-action' record.id %}">
+              {% csrf_token %}<input type="hidden" name="action" value="generate">
+              <button type="submit" class="btn btn-outline-primary">Generate AI suggestion</button>
+            </form>
+          {% elif not ai_request_active %}
+            <p class="text-secondary mb-0">This request is resolved or cancelled, so a new suggestion cannot be generated.</p>
+          {% else %}
+            <p class="text-secondary mb-0">A request description is required before generating a suggestion.</p>
+          {% endif %}
+        </div>
+      {% endif %}
+
+      <div class="ai-history">
+        <div class="ai-history-head">
+          <h3 class="h6 mb-1">Review history</h3>
+          <p class="small text-secondary mb-0">Open a suggestion to see its original values, amendments and decision.</p>
+        </div>
+        {% for item in ai_history %}
+          <section class="ai-history-item ai-history-{{ item.data.status }}" aria-label="Suggestion {{ item.data.id }} review history">
+            <details class="ai-history-disclosure">
+              <summary class="ai-history-summary">
+                <span class="ai-history-title">Suggestion #{{ item.data.id }}: {{ item.data.status|title }}</span>
+                <span class="ai-history-sub">Reviewed {{ item.reviewed|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Not reviewed" }} · View original values and decision</span>
+              </summary>
+              <div class="ai-history-body">
+                <dl class="row details-list">
+                  <dt class="col-sm-4">Reviewed by</dt>
+                  <dd class="col-sm-8">{{ item.data.reviewed_by|default_if_none:"Not reviewed" }}</dd>
+                  <dt class="col-sm-4">Reviewed at</dt>
+                  <dd class="col-sm-8">{{ item.reviewed|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Not reviewed" }}</dd>
+                  {% if item.data.status == "rejected" %}
+                    <dt class="col-sm-4">Rejection reason</dt>
+                    <dd class="col-sm-8">{{ item.data.rejection_reason|default:"Unavailable"|linebreaksbr }}</dd>
+                  {% endif %}
+                </dl>
+                {% include "config/ai_suggestion_values.html" with item=item show_effective=True show_flags=True show_source=True %}
+                <a class="btn btn-sm btn-outline-primary mt-2" href="?suggestion={{ item.data.id }}">View suggestion #{{ item.data.id }}</a>
+              </div>
+            </details>
+          </section>
+        {% empty %}
+          <p class="text-secondary mb-0">No review history is available.</p>
+        {% endfor %}
+      </div>
     {% endif %}
   </div>
 </section>
