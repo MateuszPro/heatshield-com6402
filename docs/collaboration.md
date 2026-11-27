@@ -18,11 +18,13 @@ Examples:
 1. Create a branch from `main`.
 2. Make changes and commit them to your branch.
 3. Test your changes.
-4. Create a Pull Request to merge into `main`.
-5. Describe the changes and include relevant test results.
+4. Create a Pull Request to merge into `main`. The description follows the template in `.github/pull_request_template.md`.
+5. Describe the changes, link the Trello card and include test evidence (tests added or run and their result, or "documentation only").
 6. Ask another team member to review the code.
 7. Address any important review comments.
-8. Merge only after the review is approved and the required tests pass.
+8. Merge only after at least one approving review from another team member and a passing CI run (the Tests workflow).
+
+Keep Pull Requests small: one user story, or one part of it, per Pull Request. Split larger work into parts (for example US08b part 1 and part 2) so each can be reviewed in one sitting.
 
 ## Code Review Responsibilities
 
