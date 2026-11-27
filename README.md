@@ -90,6 +90,19 @@ SQLite applies type affinity: `10.0`, `'10'` and `'10.0'` can become integer
 `10`, whereas `1.5`, `'1.5'` and non-numeric text cannot satisfy the check.
 These storage rules do not change API input contracts or booking validation.
 
+Opening hours now use nullable `opens_at_minutes` and `closes_at_minutes`
+integers instead of stored display text. Named checks require either two NULLs
+or two integers between 0 and 1439 after SQLite affinity. The existing
+`opening_hours` API field remains a derived `HH:MM-HH:MM` string or NULL;
+ordinary, overnight and equal times retain their meaning. Opening hours remain
+informational and do not affect centre closure or booking eligibility. The
+[persistence design](docs/decisions/sqlalchemy-orm.md#structured-opening-hours)
+describes the constraints and ORM compatibility.
+
+Three booking indexes support active-centre counts, request history and the
+reassignment queue. The existing active-booking unique index is unchanged.
+See the [benchmark evidence and live report command](docs/booking-index-green.md).
+
 Before seeding or starting Flask with an older populated database, follow the
 [versioned migration instructions](#versioned-flask-database-migrations).
 Startup does not apply the new constraints to an existing schema automatically.
@@ -168,6 +181,7 @@ python -m pytest tests/test_centre_operations.py -v
 python -m pytest tests/test_duplicate_reviews.py -v
 python -m pytest tests/test_current_schema.py -v
 python -m pytest tests/test_database_integrity_constraints.py tests/test_database_integrity_migration.py tests/test_alembic_migrations.py -v
+python -m pytest tests/test_opening_hours_integrity.py tests/test_opening_hours_orm.py tests/test_opening_hours_migration.py tests/test_opening_hours_registration.py tests/test_booking_index_migration.py -v
 ```
 
 The suite covers invalid input, permissions, booking capacity, active-booking uniqueness, concurrent operations, centre closure, reassignment, audit rollback, immutable review history, database schema validation, reports and API contract behaviour. Django tests cover its staff-facing workflows and token clients. Automated in-process integration tests are not browser-level or production deployment tests.
@@ -178,7 +192,7 @@ The suite covers invalid input, permissions, booking capacity, active-booking un
 | --- | --- |
 | RED, before the constraint fixes | 10 expected failures and 33 passing tests |
 | GREEN, original integrity tests without weakened assertions | All 43 passed |
-| Independent targeted verification | 73 passed across the three files in the combined command above |
+| Independent targeted verification | 73 passed across the three Phase 1 files linked below |
 
 The targeted check covers [database integrity tests](tests/test_database_integrity_constraints.py),
 [migration tests](tests/test_database_integrity_migration.py) and
@@ -188,6 +202,28 @@ The passing cases cover legitimate boundaries, SQLite affinity, supported
 choices and defaults. Migration tests cover all six entities, preservation and
 injected failures. These results concern isolated fictional databases; they
 do not record a migration of the demonstration database or a new CI run.
+
+**Combined `hs_0004` verification, 27 November 2026:**
+
+| Verification | Actual result |
+| --- | --- |
+| Complete backend regression suite | 1,556 passed in 98.94 seconds; no failures or skips |
+| Complete Django regression suite | 145 passed in 39.300 seconds |
+| Django system checks | No issues |
+| Git whitespace checks | Passed |
+
+The backend run includes the original 60 structured-hours RED cases, booking
+index schema/behaviour/query checks, historical migration tests and the combined
+migration/registration tests. Within that total, the opening-hours ORM,
+migration and registration files contain 43, 43 and 5 passing cases respectively;
+the five booking-index test files contain 42 passing cases. These are included
+counts, not additional runs. Coverage includes exact hours reconstruction, preservation
+of all six entities and schema metadata, malformed UTF-8 and embedded NUL
+rejection, durable-journal requirements, WAL databases, injected rollback and
+fresh ORM equivalence. Historical revision assertions remain pinned before
+the current-schema checks. These local Windows results are separate from the
+historical Phase 1 and benchmark evidence; they do not establish Linux/CI
+results or a demonstration database upgrade.
 
 If Windows denies access to pytest's existing temporary directory, choose a
 new directory for that run. Never reuse a database or backup directory as
@@ -207,6 +243,7 @@ python -m pytest -q -p no:cacheprovider --basetemp "$pytestTemp"
 - [OpenAPI 3.0 specification](docs/openapi.json)
 - [Application architecture](docs/architecture.md)
 - [SQLAlchemy persistence design](docs/decisions/sqlalchemy-orm.md)
+- [Booking index evidence and reproducible benchmark](docs/booking-index-green.md)
 - [Team collaboration rules](docs/collaboration.md)
 - [Django interface notes](docs/frontend.md)
 - [AI evaluation scenarios](docs/ai-evaluation.md)
@@ -225,9 +262,12 @@ columns to a populated database does not require deleting its records.
 | `hs_0001` | Frozen five-table SQLAlchemy baseline |
 | `hs_0002` | AI suggestions table and indexes |
 | `hs_0003` | Named capacity, request status and request priority checks |
+| `hs_0004` | Structured opening hours and the three approved booking indexes |
 
-`hs_0001` and `hs_0002` remain unchanged. The current head is `hs_0003`;
-upgrading an existing database remains an explicit operator action.
+`hs_0001`, `hs_0002` and `hs_0003` remain unchanged. The current head is
+`hs_0004`, directly following `hs_0003`; upgrading an existing database remains
+an explicit operator action. André's emergency work is planned after this
+revision as `hs_0005` and is not implemented here.
 
 **Back up an existing Flask database first.** Stop both development servers
 and any other writers. Select the actual Flask business database, not Django's
@@ -237,7 +277,7 @@ already exist; use a separate backup filename and keep it unchanged.
 
 ```powershell
 $flaskDb = 'C:\path\to\heatshield.sqlite3'
-$backupDb = 'C:\path\to\heatshield-before-hs0003.sqlite3'
+$backupDb = 'C:\path\to\heatshield-before-hs0004.sqlite3'
 @'
 import sqlite3
 import sys
@@ -315,9 +355,11 @@ and foreign keys before writing only a revision marker:
 | --- | --- |
 | Five-table frozen baseline, before US08b | `hs_0001` |
 | Six-table schema with AI suggestions, before the integrity checks | `hs_0002` |
-| Schema matching current SQLAlchemy metadata, including the new checks | `hs_0003` |
+| Six-table schema with capacity/request checks and stored opening-hours text | `hs_0003` |
+| Structured opening hours and all three booking indexes | `hs_0004` |
 
-Table count alone is not sufficient. Registration rechecks the schema and
+Each definition is frozen independently of current ORM metadata. Table count
+alone is not sufficient. Registration rechecks the schema and
 integrity under `BEGIN IMMEDIATE` in the same transaction as stamping, so a
 schema changed after the initial inspection is refused. Unknown, incomplete
 or already registered databases are rejected. Do not use Alembic `stamp`
@@ -326,11 +368,11 @@ make its records compatible with the stricter checks; the upgrade validates
 them separately.
 
 **Apply outstanding revisions.** This also applies to databases already
-registered at `hs_0001` or `hs_0002`; do not register them again. With a verified
+registered at `hs_0001`, `hs_0002` or `hs_0003`; do not register them again. With a verified
 backup and writers still stopped, run:
 
 ```powershell
-python -m alembic -c alembic.ini -x "db=$flaskDb" upgrade head
+python -m alembic -c alembic.ini -x "db=$flaskDb" upgrade hs_0004
 if ($LASTEXITCODE -ne 0) { throw 'Upgrade failed; stop and inspect the diagnostic.' }
 ```
 
@@ -340,7 +382,7 @@ request choices, foreign keys, integrity and request ID sequence before changing
 the schema. Incompatible records produce a diagnostic naming the affected
 field and count; no values are silently rounded, replaced or discarded.
 
-The integrity migration keeps foreign keys enabled throughout. It takes
+The Phase 1 integrity migration keeps foreign keys enabled throughout. It takes
 untyped temporary copies, removes referencing children before rebuilding their
 parents, and restores parents before children. Existing indexes, triggers and
 constraints are retained apart from the intended stronger checks. Audit logs
@@ -348,6 +390,21 @@ remain in place; duplicate reviews and AI suggestions are restored unchanged.
 All record values and SQLite storage types, primary keys, relationships,
 timestamps and the request autoincrement sequence are verified before commit.
 The sequence retains deleted high IDs and even an absent sequence row.
+
+`hs_0004` first validates the complete frozen `hs_0003` schema and all historical
+opening-hours bytes. Only NULL or exact `HH:MM-HH:MM` text is accepted, using ASCII
+digits and valid clock times. Embedded NULs, trailing content, whitespace and
+malformed UTF-8 are rejected with a field/count diagnostic before any schema
+changes; values are never trimmed, truncated or repaired. Ordinary, overnight
+and equal times convert exactly to minutes and reconstruct the original text.
+
+The combined migration takes untyped snapshots of all six entities, drops the
+referencing bookings table before cooling centres, then recreates and restores
+centres before bookings with foreign keys enabled. Other business tables remain
+in place. It verifies every unrelated value and SQLite storage type, relationships,
+active and cancelled bookings, reassignment flags, existing indexes and triggers,
+and the unchanged request sequence. The stored opening-hours column is replaced
+and the three approved indexes are added; no other schema change is intended.
 
 Alembic owns one `BEGIN IMMEDIATE` transaction through validation, rebuilding,
 verification and the revision update. A failure rolls back schema, records and
@@ -372,8 +429,8 @@ from backend.heatshield_api import create_app
 
 path = Path(sys.argv[1]).resolve()
 with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as database:
-    if database.execute('SELECT version_num FROM alembic_version').fetchall() != [('hs_0003',)]:
-        raise RuntimeError('Expected Alembic revision hs_0003.')
+    if database.execute('SELECT version_num FROM alembic_version').fetchall() != [('hs_0004',)]:
+        raise RuntimeError('Expected Alembic revision hs_0004.')
     if database.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
         raise RuntimeError('Database integrity check failed.')
     if database.execute('PRAGMA foreign_key_check').fetchall():
@@ -386,7 +443,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Verification failed; do not restart the applic
 ```
 
 After a successful upgrade and verification, the selected database should be
-at `hs_0003`. Compare the retained records with the rehearsal/backup and check
+at `hs_0004`. Compare the retained records with the rehearsal/backup and check
 the request, booking, review and audit workflows before retiring the backup.
 Restart Flask with its database configuration pointing to this same file.
 These instructions and the isolated test results do not mean that the existing
@@ -398,7 +455,7 @@ API, rather than relying on the default demonstration database path:
 ```powershell
 $newFlaskDb = 'C:\path\to\new-heatshield.sqlite3'
 if (Test-Path -LiteralPath $newFlaskDb) { throw 'Choose a new path or follow the existing-database procedure.' }
-python -m alembic -c alembic.ini -x "db=$newFlaskDb" upgrade head
+python -m alembic -c alembic.ini -x "db=$newFlaskDb" upgrade hs_0004
 if ($LASTEXITCODE -ne 0) { throw 'Database creation failed; inspect the diagnostic.' }
 python -m alembic -c alembic.ini -x "db=$newFlaskDb" current
 ```
@@ -410,8 +467,8 @@ another new file explicitly. Application startup can also create a genuinely
 empty database; use the validated registration command above to adopt that
 schema into Alembic.
 
-**A Flask database already registered at `hs_0001` or `hs_0002`:** use the
-backup, `upgrade head` and verification procedure above. Do not run a registration
+**A Flask database already registered at `hs_0001`, `hs_0002` or `hs_0003`:** use the
+backup, `upgrade hs_0004` and verification procedure above. Do not run a registration
 command or reset the database to resolve a startup mismatch.
 
 **Future schema change:** update `models.py`, then create and inspect a versioned

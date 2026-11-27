@@ -86,9 +86,10 @@ def test_centre_optional_fields_returned_without_changing_availability(
 ):
     with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.execute(
-            'INSERT INTO cooling_centres (name, capacity, is_open, area, opening_hours) '
-            'VALUES (?, ?, ?, ?, ?)',
-            ('Fictional Horwich Hall', 4, 1, 'Horwich', '09:00-18:00'),
+            'INSERT INTO cooling_centres '
+            '(name, capacity, is_open, area, opens_at_minutes, closes_at_minutes) '
+            'VALUES (?, ?, ?, ?, ?, ?)',
+            ('Fictional Horwich Hall', 4, 1, 'Horwich', 540, 1080),
         )
         connection.execute(
             'INSERT INTO cooling_centres (name, capacity, is_open) VALUES (?, ?, ?)',
@@ -109,8 +110,9 @@ def test_centre_optional_fields_returned_without_changing_availability(
 def test_opening_hours_do_not_restrict_booking(authorised_client, valid_payload, db_path):
     with closing(sqlite3.connect(db_path)) as connection, connection:
         centre_id = connection.execute(
-            'INSERT INTO cooling_centres (name, capacity, is_open, opening_hours) '
-            'VALUES (?, ?, ?, ?)', ('Fictional Overnight Hall', 1, 1, '00:00-00:00'),
+            'INSERT INTO cooling_centres '
+            '(name, capacity, is_open, opens_at_minutes, closes_at_minutes) '
+            'VALUES (?, ?, ?, ?, ?)', ('Fictional Overnight Hall', 1, 1, 0, 0),
         ).lastrowid
     created = authorised_client.post('/api/requests', json=valid_payload).get_json()
     booking = authorised_client.post('/api/bookings', json={

@@ -49,6 +49,30 @@ def optional_text(value, field, max_length):
     return value or None
 
 
+def parse_opening_hours(value):
+    """Convert the compatible optional time range into two minute values."""
+    value = optional_text(value, 'opening_hours', 11)
+    if value is None:
+        return None, None
+    if re.fullmatch(
+        r'(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]', value,
+    ) is None:
+        raise ValueError('opening_hours must use HH:MM-HH:MM with valid 24-hour times.')
+    return (
+        int(value[:2]) * 60 + int(value[3:5]),
+        int(value[6:8]) * 60 + int(value[9:11]),
+    )
+
+
+def format_opening_hours(opens, closes):
+    """Format informational times without assigning a duration or open state."""
+    if opens is None and closes is None:
+        return None
+    if any(type(value) is not int or not 0 <= value <= 1439 for value in (opens, closes)):
+        raise ValueError('opening_hours requires two integer minutes from 0 to 1439, or two nulls.')
+    return f'{opens // 60:02d}:{opens % 60:02d}-{closes // 60:02d}:{closes % 60:02d}'
+
+
 class Base(DeclarativeBase):
     """Shared metadata for the business entities."""
 
@@ -111,7 +135,14 @@ class CoolingCentre(Base):
                         name='ck_cooling_centres_capacity'),
         CheckConstraint('is_open IN (0, 1)'),
         CheckConstraint("area IS NULL OR (typeof(area) = 'text' AND length(area) <= 100 AND instr(area, char(0)) = 0)"),
-        CheckConstraint("opening_hours IS NULL OR (typeof(opening_hours) = 'text' AND length(opening_hours) = 11 AND opening_hours GLOB '[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9]' AND substr(opening_hours, 1, 2) <= '23' AND substr(opening_hours, 7, 2) <= '23')"),
+        CheckConstraint('(opens_at_minutes IS NULL) = (closes_at_minutes IS NULL)',
+                        name='ck_cooling_centres_opening_hours_pair'),
+        CheckConstraint("opens_at_minutes IS NULL OR (typeof(opens_at_minutes) = 'integer' "
+                        'AND opens_at_minutes BETWEEN 0 AND 1439)',
+                        name='ck_cooling_centres_opens_at_minutes'),
+        CheckConstraint("closes_at_minutes IS NULL OR (typeof(closes_at_minutes) = 'integer' "
+                        'AND closes_at_minutes BETWEEN 0 AND 1439)',
+                        name='ck_cooling_centres_closes_at_minutes'),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -119,21 +150,33 @@ class CoolingCentre(Base):
     capacity: Mapped[int] = mapped_column(Integer)
     is_open: Mapped[bool] = mapped_column(SQLiteBoolean, default=True, server_default=text('1'))
     area: Mapped[str | None] = mapped_column(Text, nullable=True)
-    opening_hours: Mapped[str | None] = mapped_column(Text, nullable=True)
+    opens_at_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    closes_at_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bookings: Mapped[list[Booking]] = relationship(back_populates='centre', passive_deletes='all')
 
     @validates('area')
     def validate_area(self, key, value):
         return optional_text(value, key, 100)
 
-    @validates('opening_hours')
-    def validate_opening_hours(self, key, value):
-        value = optional_text(value, key, 11)
-        if value is not None and re.fullmatch(
-            r'(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]', value,
-        ) is None:
-            raise ValueError('opening_hours must use HH:MM-HH:MM with valid 24-hour times.')
-        return value
+    @property
+    def opening_hours(self):
+        """Keep the existing string/null interface without storing a second copy."""
+        return format_opening_hours(self.opens_at_minutes, self.closes_at_minutes)
+
+    @opening_hours.setter
+    def opening_hours(self, value):
+        # Validate the entire input before changing either endpoint.
+        opens, closes = parse_opening_hours(value)
+        self.opens_at_minutes = opens
+        self.closes_at_minutes = closes
+
+    def as_dict(self):
+        """Keep internal minute fields out of the compatible representation."""
+        values = super().as_dict()
+        values.pop('opens_at_minutes')
+        values.pop('closes_at_minutes')
+        values['opening_hours'] = self.opening_hours
+        return values
 
 
 class Booking(Base):
@@ -143,6 +186,11 @@ class Booking(Base):
         CheckConstraint('needs_reassignment IN (0, 1)'),
         Index('idx_bookings_one_active_per_request', 'request_id', unique=True,
               sqlite_where=text("status = 'active'")),
+        Index('idx_bookings_active_centre', 'centre_id',
+              sqlite_where=text("status = 'active'")),
+        Index('idx_bookings_request', 'request_id'),
+        Index('idx_bookings_reassignment', 'id',
+              sqlite_where=text('needs_reassignment = 1')),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

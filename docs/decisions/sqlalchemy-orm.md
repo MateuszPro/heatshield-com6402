@@ -57,6 +57,56 @@ and `'1.5'` become `real` storage, while `'many'` remains text, so they are
 rejected. This is database storage validation, not a change to the API's input
 contract.
 
+### Structured opening hours
+
+`CoolingCentre` stores `opens_at_minutes` and `closes_at_minutes` as nullable
+integers. Each represents minutes since midnight; the stored text column has
+been removed. The constraints are:
+
+| Constraint | Stored value required |
+| --- | --- |
+| `ck_cooling_centres_opening_hours_pair` | Both values are NULL or both are present |
+| `ck_cooling_centres_opens_at_minutes` | NULL, or SQLite integer storage between 0 and 1439 inclusive |
+| `ck_cooling_centres_closes_at_minutes` | NULL, or SQLite integer storage between 0 and 1439 inclusive |
+
+The type checks apply after SQLite affinity: whole numeric values may become
+integers, while fractional values, non-numeric text and blobs are rejected.
+The ORM's shared parser and formatter preserve `opening_hours` constructor and
+setter compatibility. Optional blank input becomes NULL; valid input formats
+as `HH:MM-HH:MM`. Ordinary, overnight and equal times round-trip without
+interpreting duration or treating equal times as closed or open all day.
+
+The API retains its `opening_hours` string/NULL field, derived from the minute
+pair. Internal minute fields are not exposed, so existing Django consumers and
+API contract assertions retain the same representation. The values remain
+informational: `is_open` and current active bookings determine operational
+availability independently of the clock.
+
+The [normalisation assessment](../architecture.md#normalisation-assessment)
+reviews all six entities. Storing the two time values independently addresses
+the established validation requirement and removes a stored display
+representation. A separate hours table or weekly schedule is not justified by
+the single optional pair currently required. Immutable audit payloads,
+duplicate-review versions and original AI output preserve historical facts;
+they are not redundant copies that should be replaced with current values.
+
+### Booking indexes
+
+`Booking` declares three non-unique indexes:
+
+| Index | Columns | Predicate |
+| --- | --- | --- |
+| `idx_bookings_active_centre` | `centre_id` | `status = 'active'` |
+| `idx_bookings_request` | `request_id` | Full history, including cancelled bookings |
+| `idx_bookings_reassignment` | `id` | `needs_reassignment = 1` |
+
+The existing unique partial `idx_bookings_one_active_per_request` remains in
+place. The full request index serves history that this active-only index cannot
+cover. The [benchmark record](../booking-index-green.md) retains measured query
+plans, storage and write costs and a command for a fresh dynamic report. These
+indexes do not change query results or booking rules; planner benefits depend
+on workload, SQLite version and statistics.
+
 ## Sessions and transactions
 
 `get_session()` returns a SQLAlchemy session scoped to the Flask application context and closes it at teardown. Business operations own their transactions. Write operations use the shared `transaction(..., write=True)` helper, which acquires `BEGIN IMMEDIATE` **before** validation reads. This protects against concurrent capacity overbooking, conflicting reassignment and request/booking consistency races.
@@ -101,6 +151,16 @@ restoration and revision updating to verify rollback. See the
 verified RED, GREEN and independent targeted results and reproduction commands.
 These results do not establish that the demonstration database has been upgraded.
 
+Structured-hours checks additionally cover direct storage constraints, ORM
+parsing and formatting, API compatibility and operational independence.
+[`test_opening_hours_migration.py`](../../tests/test_opening_hours_migration.py),
+[`test_opening_hours_registration.py`](../../tests/test_opening_hours_registration.py)
+and [`test_booking_index_migration.py`](../../tests/test_booking_index_migration.py)
+exercise the combined revision, exact historical reconstruction, all-six-entity
+preservation, rejected historical values and unknown objects, injected failures,
+registration and fresh ORM equivalence. Historical migration tests remain
+pinned to their own revisions before checking the current schema.
+
 Use actual test and CI output from the reviewed revision as verification evidence. The automated suites do not replace a browser-level, two-server demonstration.
 
 ## Versioned schema changes
@@ -108,23 +168,27 @@ Use actual test and CI output from the reviewed revision as verification evidenc
 The Flask database has an Alembic revision history in `db_migrations/versions/`.
 `hs_0001` is the frozen original five-table schema, including constraints,
 indexes and immutable-history triggers. `hs_0002` adds saved AI suggestions.
-Both released revisions remain unchanged; `hs_0003` follows `hs_0002` and adds
-the Phase 1 integrity constraints.
+`hs_0003` follows `hs_0002` and adds the Phase 1 integrity constraints. All three
+released definitions remain unchanged. The current `hs_0004` follows `hs_0003`
+and combines structured opening hours with the three booking indexes. André's
+emergency work is planned subsequently as `hs_0005`; it is not implemented here.
 Alembic upgrades run before Flask is started, and future schema changes have
 separate reviewed revisions. `render_as_batch=True` supports SQLite migration
 operations that need a table-copy procedure.
 
 An existing SQLAlchemy database without migration metadata can be registered
 only after a full schema/integrity check using `scripts.stamp_current_schema`.
-It recognises the exact frozen `hs_0001` and `hs_0002` schemas and registers each
-at its own revision. A schema matching current ORM metadata is registered at
-the current head, `hs_0003`. Registration adds only migration metadata; it does
-not apply the new constraints. It first checks a consistent read-only snapshot,
+It recognises the exact frozen `hs_0001`, `hs_0002`, `hs_0003` and `hs_0004`
+schemas and registers each at its own revision. These definitions are independent
+of current ORM metadata; a recognised current schema is registered at `hs_0004`.
+Registration adds only migration metadata; it does not convert hours or add
+indexes or constraints. It first checks a consistent read-only snapshot,
 then rechecks the schema, integrity and foreign keys under the same
 `BEGIN IMMEDIATE` transaction that writes the revision marker. A schema changed
 between inspection and registration is refused.
 
-A new database can be created with `alembic upgrade head`. The application
+A new database can be created with `alembic -x db=/path/to/new.sqlite3 upgrade hs_0004`.
+Use an explicit path to avoid targeting the demonstration database. The application
 still validates the resulting schema at startup. Never use an unverified
 `stamp` or delete a populated database to resolve a mismatch.
 
@@ -173,6 +237,51 @@ Follow the [README migration instructions](../../README.md#versioned-flask-datab
 stop writers, make and verify a SQLite backup, rehearse on a separate copy,
 register a recognised unversioned schema if necessary, upgrade and verify the
 selected database before restarting the application.
+
+### Combined opening-hours and booking-index migration
+
+[`hs_0004_opening_hours_and_booking_indexes.py`](../../db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py)
+uses frozen predecessor and destination definitions, independently of current
+ORM metadata. It has `down_revision = 'hs_0003'` and performs the complete
+change within the Alembic environment's `BEGIN IMMEDIATE` transaction.
+
+1. Require enabled foreign keys and a durable journal. Compare every schema
+   object with frozen `hs_0003`, verify the revision, and reject extra, missing
+   or changed objects. Validate integrity, foreign keys and sequence metadata.
+2. Read historical hours using `CAST(opening_hours AS BLOB)` and `typeof`.
+   Accept only NULL or complete canonical ASCII `HH:MM-HH:MM` bytes with valid
+   hours/minutes. This avoids SQLite's NUL-sensitive text functions and DBAPI
+   decoding failures: embedded NULs, trailing content and malformed UTF-8 are
+   rejected with a field/count diagnostic before any schema changes. Historical
+   values are not trimmed, truncated, normalised or repaired.
+3. Snapshot all six business tables in untyped temporary tables so values and
+   storage classes can be compared. Remove bookings before their cooling-centre
+   parent; recreate the two tables, restoring centres before bookings. The
+   request, audit, duplicate-review and AI-suggestion tables remain in place.
+4. Convert each accepted pair to minutes, then reconstruct and compare its
+   exact historical text, including overnight/equal values and NULL. Compare
+   every unrelated column and SQLite type, preserving primary keys, timestamps,
+   foreign keys, active/cancelled bookings and reassignment flags.
+5. Recreate the existing active-booking unique index and add the three approved
+   indexes. Verify all final schema objects against frozen `hs_0004`, including
+   unchanged triggers, and preserve the request autoincrement sequence and
+   legacy `user_version`. Run integrity and foreign-key checks and remove the
+   temporary snapshots before Alembic updates its revision marker.
+
+No step commits independently or disables foreign keys. A failure during hours
+conversion, rebuilding, index creation, verification or revision updating rolls
+back schema, records and marker together. This is one combined upgrade, so a
+database cannot commit only the hours conversion or only the new indexes.
+The destination is also compared with a fresh ORM schema by the tests.
+
+Existing databases require an explicit backed-up upgrade before current Flask
+startup. Unknown/custom schemas, extra statistics objects, incompatible data
+and automatic downgrades require a separate reviewed plan. Space for snapshots
+and rebuilding and a durable journal are required. Follow the README's SQLite
+backup API procedure, which includes committed WAL content, with writers
+stopped; rehearse on a copy and verify schema, revision, integrity, relationships
+and application startup before restarting. No demonstration database upgrade
+is implied by these instructions or the isolated tests.
 
 ## Upgrade from the legacy SQLite schema
 

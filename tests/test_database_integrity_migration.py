@@ -21,6 +21,7 @@ from backend.heatshield_api.db import normalise_schema_sql
 ROOT = Path(__file__).resolve().parents[1]
 PREVIOUS = "hs_0002"
 REVISION = "hs_0003"
+CURRENT_REVISION = "hs_0004"
 TABLES = (
     "support_requests", "cooling_centres", "bookings", "audit_logs",
     "duplicate_reviews", "ai_suggestions",
@@ -205,6 +206,14 @@ def test_integrity_upgrade_matches_fresh_orm_and_alembic_schemas(historical_data
             if value[0] != "alembic_version"
         }
 
+    # First retain the frozen Phase 1 schema comparison at exactly hs_0003.
+    assert business_schema(historical_database) == business_schema(fresh_alembic)
+    # Today's ORM includes the later combined hours/index migration. Compare it
+    # only after hs_0004, without changing the historical test fixtures.
+    for path in (historical_database, fresh_alembic):
+        config = migration_config(path)
+        command.upgrade(config, CURRENT_REVISION)
+        assert query(path, "SELECT version_num FROM alembic_version") == [(CURRENT_REVISION,)]
     assert business_schema(historical_database) == business_schema(fresh_orm)
     assert business_schema(historical_database) == business_schema(fresh_alembic)
     # Ordinary startup validates the migrated database without changing it.

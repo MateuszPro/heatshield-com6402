@@ -19,7 +19,8 @@ def test_cooling_centres_table_has_required_columns(app, db_path):
         "capacity",
         "is_open",
         "area",
-        "opening_hours",
+        "opens_at_minutes",
+        "closes_at_minutes",
     }
 
 @pytest.mark.parametrize(
