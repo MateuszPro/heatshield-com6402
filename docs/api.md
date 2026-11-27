@@ -147,6 +147,43 @@ Initial safeguards for unsafe AI output (US10b): an output that contains contact
 
 The default adapter is `RecordedOutputAdapter`: no paid API and no live model call. It holds correct saved outputs for three example requests (no exact address, an unclear need and emergency wording); any other text gets a "not assessed" fixture. Deliberately unsafe outputs exist only inside tests. Its output is validated before it is returned. Unknown fields, wrong types, unknown categories or priorities and over-long text are rejected with `502 ai_invalid_response`. An adapter failure returns `503 ai_unavailable` without exposing the exception text. A request with no stored description returns `409 request_description_missing`, and an unknown or soft-deleted request returns `404 request_not_found`.
 
+## Emergency-language flags — US10c (agreed contract, not yet implemented)
+
+This section is the contract agreed by the team on 27 November 2026, so the Django integration can start against mocked responses. Nothing here is implemented yet; the endpoints are added to the table above and to `docs/openapi.json` when they are. The escalation is simulated: HeatShield never contacts 999, NHS 111 or any other service and gives no medical advice. A flag means "a person should read this now", not that an emergency exists, and no flag does not mean no emergency.
+
+**When a flag is raised.** When a request is created, its description changes, or a `resolved` or `cancelled` request is reopened, the Flask API checks the description against fixed English word patterns in seven groups (unresponsive, seizure, breathing, confusion, heatstroke signs, chest pain, explicit emergency words), in the same transaction as the save. If a group matches and the request has no open flag, an open flag is stored with the matched group names (never the text). Changing only the priority, category or other fields does not run the check. The check works with the AI off or unavailable, and the AI cannot close or hide a flag. Each request has a `description_revision`, starting at 1 and increased by one whenever the description changes, so every flag and decision records which version of the text it covers.
+
+**Request responses** gain two fields:
+
+- `description_revision`: integer.
+- `emergency`: `null`, or the latest flag: `id`, `status` (`open`, `escalated` or `dismissed`), `groups` (list of group names), `raised_for_revision`, `raised_at`, `closed_by`, `closed_at` and `closed_for_revision` (the last three `null` while open). Notes are never included in request responses.
+
+`GET /api/requests` returns requests with an open flag first and accepts `emergency=open` to list only those.
+
+**Flag history.** `GET /api/requests/{id}/emergency-flags` (`requests:read`) returns `{count, results}`: every flag for the request, newest first, with the fields above plus `note`. A deleted or unknown request returns `404 request_not_found`.
+
+**Closing a flag.** `POST /api/emergency-flags/{id}/close` (`requests:write`) takes:
+
+```json
+{"outcome": "escalated", "note": "Phoned the resident and passed the details to the duty manager.", "expected_request_updated_at": "2026-11-27T10:15:00.000Z"}
+```
+
+`outcome` is `escalated` (staff record what they did outside the system) or `dismissed` (a false alarm). `note` is required for both, trimmed, 1–500 characters. The server records the staff identity, the time and the request's current `description_revision` as `closed_for_revision`; the client does not send a revision. Success returns `200` with the closed flag. Closing writes only the flag and an audit entry, in one transaction; the request and its `updated_at` do not change, so a pending AI suggestion stays valid. The audit entry never contains the note, and the note is never sent to the AI.
+
+Errors use the usual shape: `400 invalid_request` (missing or unknown `outcome`, missing or invalid note or `expected_request_updated_at`; `error.fields` says which), `401`/`403` as for other endpoints, `404 flag_not_found` or `404 request_not_found` (deleted request), `409 request_changed` if the request changed since staff read it, and `409 flag_not_open` if the flag was already closed.
+
+**Operations blocked while a flag is open**, each with `409 emergency_review_required`, so an open flag cannot be hidden by another action:
+
+- approving an AI suggestion for the request (checked inside the approval transaction);
+- changing the request's status to `resolved` or `cancelled`;
+- deleting the request.
+
+Staff close the flag first; the request's priority, status and bookings are never changed because of a flag.
+
+**Showing decisions.** Django shows the revision each decision covers. When `closed_for_revision` differs from the request's current `description_revision`, it says so, for example "This decision covers description version 1; the current description is version 2."
+
+**Still to confirm with the Product Owner:** the exact wording groups, whether dismissing should need a more senior permission than `requests:write`, and whether over-flagging is acceptable. Answers may change the patterns, not the fields or endpoints above.
+
 ## Errors, database integrity and privacy
 
 Handled API and authorisation errors use the JSON structure:
