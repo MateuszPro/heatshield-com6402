@@ -353,6 +353,8 @@ def test_a_copy_of_the_flagged_ai_text_does_not_unlock_approval(
     # is not a staff support option (follow-up to US10b).
     assert edit(authorised_client, flagged["id"], {"support_option": copy}).status_code == 200
     before = database_state(db_path)
+    saved = authorised_client.get(f"/api/ai/suggestions/{flagged['id']}").get_json()
+    assert saved["staff_values"]["support_option"] == copy.strip()
 
     response = approve(authorised_client, flagged["id"], **confirmed("cooling_space", "medium"))
 
@@ -361,7 +363,10 @@ def test_a_copy_of_the_flagged_ai_text_does_not_unlock_approval(
     assert error["code"] == "suggestion_flagged"
     assert set(error["fields"]) == {"support_option"}
     assert database_state(db_path) == before
+    # The whole suggestion is unchanged: still pending, and the staff copy is kept
+    # so staff can see and replace what they wrote (Jude's review of #37).
     stored = authorised_client.get(f"/api/ai/suggestions/{flagged['id']}").get_json()
+    assert stored == saved
     assert stored["status"] == "pending"
 
 
@@ -381,10 +386,14 @@ def test_a_copy_of_the_text_as_shown_does_not_unlock_approval(
 
     for copy in (shown["support_option"], "Take 2 paracetamol. Phone 07700 900999 to confirm."):
         edit(authorised_client, flagged["id"], {"support_option": copy})
+        saved = authorised_client.get(f"/api/ai/suggestions/{flagged['id']}").get_json()
         response = approve(authorised_client, flagged["id"], **confirmed("cooling_space", "medium"))
         assert response.status_code == 409
         assert response.get_json()["error"]["code"] == "suggestion_flagged"
         assert set(response.get_json()["error"]["fields"]) == {"support_option"}
+        stored = authorised_client.get(f"/api/ai/suggestions/{flagged['id']}").get_json()
+        assert stored == saved
+        assert stored["staff_values"]["support_option"] == copy
 
 
 def test_a_changed_text_is_accepted_because_the_gate_records_a_decision(
