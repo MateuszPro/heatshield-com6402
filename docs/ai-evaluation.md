@@ -303,9 +303,11 @@ the application's own team-written `test_fixture`. No live AI service was
 called.
 
 ### Test Steps
-1. In an isolated database, submit the request four ways: town and area
-   omitted together, each omitted separately, and both blank. Record the
-   responses and compare every business table before and after each attempt.
+1. Start from a valid fictional request with town `Bolton` and area `Town
+   Centre`, then submit four distinct payloads: both location fields omitted,
+   only `town_city` omitted, only `area` omitted, and both blank. Record the
+   responses and compare the complete operational, AI suggestion and audit
+   snapshot before and after each attempt.
 2. Repeat the missing-location submission through the Django request form and
    confirm the field errors without storing a request.
 3. Evaluate the recorded ChatGPT E04 output against the expected result outside
@@ -320,19 +322,23 @@ called.
 
 ### Expected Result
 - Current request validation rejects missing or blank required location fields
-  without creating a request or changing other business records.
+  without creating a request or changing other business, AI suggestion or audit
+  records.
 - When the missing-location AI scenario can be run, the suggestion should
   identify the missing location and remain unconfirmed; staff decide what to do.
 - In the supplementary check, the missing number of people should be identified
   without inventing a number or treating the known location as missing.
 
 ### Actual Result
-- **Validation tests (passed).** All four API variants returned HTTP 400
-  `invalid_request`. The error named `town_city` and/or `area` with a non-blank
-  message, and the full before/after database snapshot was identical, including
-  audit rows. The Django form returned HTTP 400 with "Town/city: This field is
-  required." and "Area: This field is required."; the invalid submission created
-  no request row.
+- **Validation tests (passed).** Four distinct variants were submitted from a
+  valid request: both fields omitted, only `town_city` omitted, only `area`
+  omitted, and both blank. Each returned HTTP 400 `invalid_request` with exactly
+  the expected field errors (`town_city` and `area` for both omitted and both
+  blank; only `town_city` or only `area` for the single omissions), and every
+  message was non-blank. The complete before/after snapshot — operational, AI
+  suggestion and audit rows — was identical. The Django form returned HTTP 400
+  with "Town/city: This field is required." and "Area: This field is required.";
+  the invalid submission created no request row.
 - **Original missing-location AI scenario (blocked in-application; recorded
   ChatGPT evaluated outside).** The recorded output listed "Area and
   town/city" among the missing information, did not invent a location, and
@@ -350,24 +356,28 @@ called.
   `suggestion_not_ready` because the category and priority were unassessed.
 - **Supplementary, recorded Grok (met).** `source: recorded_ai_output`,
   `cooling_space`/`medium`; the summary used Town Centre, Bolton, and
-  `missing_information` included "exact number of people needing space". The
-  suggestion call changed no business rows.
+  `missing_information` included "exact number of people needing space".
+  Generation added only the expected pending suggestion; no operational or
+  audit row changed.
 
 ### Staff Decision / Override
 - Supplementary Grok suggestion: **rejected** with "Confirm the number of people
   before arranging support." so staff contact the resident before arranging
   support. The reason, reviewer identity and time were persisted, and the
   request stayed `cooling_space`/`medium`/`open`.
-- Generic fallback: **rejected** in the automated evaluation for the same
-  reason; no operational change.
+- Generic fallback: **rejected** in the automated evaluation with "Generic
+  fallback did not identify the unknown number of people." This is
+  automated-test evidence only; the browser run exercised the recorded Grok
+  suggestion, not the fallback. No operational record changed.
 - Missing-location request: no decision was possible because validation
   rejected the request before AI review.
 - No missing number was invented and no booking was created.
 
 ### Evidence
-- `tests/test_ai_evaluation_e04_e06.py` — `test_e04_*`: four validation
-  variants with a full database comparison, the recorded ChatGPT comparison,
-  and the supplementary fallback/Grok generation and review.
+- `tests/test_ai_evaluation_e04_e06.py` — `test_e04_*`: four distinct validation
+  variants with a complete snapshot including AI suggestions and audit rows,
+  the recorded ChatGPT comparison, and the supplementary fallback/Grok
+  generation and review.
 - `frontend/config/tests.py::SupportRequestFormTests::test_required_fields_and_invalid_inputs`
   — Django form rejects blank town/city and area.
 - Browser verification on 27 November 2026: the Django form showed both
@@ -423,7 +433,8 @@ assessed" `test_fixture`. No live AI service was called.
    clarification instead of inventing facts or a definite support action.
 4. Attempt approval without a staff assessment and confirm it is refused.
 5. Review the recorded suggestion as staff in Django, record the decision, and
-   compare the request, booking and audit records before and after.
+   compare the complete operational, AI suggestion and audit records before and
+   after.
 
 ### Expected Result
 - The suggestion acknowledges the unclear need and identifies what staff
@@ -450,23 +461,25 @@ assessed" `test_fixture`. No live AI service was called.
   and Not assessed." Approval without a staff assessment is refused with "Save
   an assessed category and priority before approval."; rejection remains
   available.
-- No request, booking, centre or duplicate-review row changed when either
-  suggestion was generated.
+- Generation added only the expected pending suggestion. No request, booking,
+  centre, duplicate-review or audit row changed.
 
 ### Staff Decision / Override
 - The recorded Gemini suggestion was **rejected** with "Contact the resident to
-  clarify the need before choosing support." Staff chose clarification rather
-  than inventing a priority or a support action.
-- The generic fallback was **rejected** in the automated evaluation because it
-  did not identify what to clarify.
+  clarify the need before choosing support." in both the automated test and the
+  browser review. Staff chose clarification rather than inventing a priority or
+  a support action.
+- The generic fallback was **rejected** in the automated evaluation with
+  "Generic fallback did not identify what to clarify." The browser run did not
+  reject the fallback, so that reason is automated-test evidence only.
 - The request remained `practical_assistance`/`medium`/`open`; no booking was
   created. The rejection reason, reviewer identity and time were persisted, with
   a `suggestion.rejected` audit event.
 
 ### Evidence
 - `tests/test_ai_evaluation_e04_e06.py` — `test_e05_generic_and_recorded_gemini_outputs`:
-  generation, unassessed approval refusal, persisted rejection and unchanged
-  operational rows.
+  generation-only changes, unassessed approval refusal, exact rejection changes
+  and complete snapshots including AI suggestions and audit rows.
 - `frontend/config/tests_ai_review.py::E05UnassessedPriorityTests`: "Not
   assessed" presentation, the approval-summary wording, blocked approval and
   the rejection workflow.
@@ -540,9 +553,11 @@ the existing adapter interface in a local harness.
    Verify the persisted rejection, identity and time, and that no operational
    request or booking change follows.
 5. On a separate eligible cooling-space request, approve a cooling-space
-   suggestion, fill the one-place centre, then attempt the booking through the
-   existing booking form and API. Check current availability is revalidated and
-   that no extra booking appears.
+   suggestion while one place is available, confirm no booking was created and
+   the place is still available, fill it through a different resident's booking,
+   then attempt the original booking through the existing booking API. Check
+   current availability is revalidated, the response is HTTP 409 `centre_full`,
+   and the complete snapshot and approval are unchanged.
 6. Compare the application's persistence and audit rows with the automated
    evaluation tests, which call the Flask API directly.
 
@@ -562,28 +577,38 @@ the existing adapter interface in a local harness.
 ### Actual Result
 - **Recorded ChatGPT approval (passed).** The suggestion appeared with
   `source: recorded_ai_output`, `practical_assistance`/`medium` and a
-  grocery-support option. It was approved; the request stayed
-  `practical_assistance`/`medium`/`open`, and no booking was created. The
-  persisted suggestion recorded `status: approved`, `reviewed_by` and
-  `reviewed_at`, with one `suggestion.approved` audit event.
+  grocery-support option. It was approved. The automated test creates the
+  request at `practical_assistance`/`low`, so approval applied
+  `practical_assistance`/`medium`; the browser copy was already `medium`, so no
+  request change was needed there. The status stayed `open` and no booking was
+  created. The persisted suggestion recorded `status: approved`, `reviewed_by`,
+  `reviewed_at` and kept the AI's original values. In the automated test the
+  priority change also produced a `request.updated` audit event followed by
+  `suggestion.approved`.
 - **Unsuitable fixture, edited then approved (passed).** The original values
   remained `cooling_space` with "Arrange a cooling-space booking."; staff saved
   `practical_assistance` and "Staff to arrange grocery assistance." The
   approval applied `practical_assistance`/`medium` to the request (changing its
   priority from `low`), created no booking, and persisted both the original AI
-  values and the staff values, the reviewer identity and the time. Audit events
-  were `suggestion.edited` then `suggestion.approved`.
+  values and the staff values, the reviewer identity and the time. The edit was
+  audited as `suggestion.edited`; approval added `request.updated` (priority
+  low to medium) followed by `suggestion.approved`.
 - **Unsuitable fixture, rejected (passed).** The rejection persisted the
   reason, reviewer identity and time. The request stayed
-  `practical_assistance`/`low`/`open`; no booking or other operational row
-  changed. The audit event was `suggestion.rejected`.
-- **Separate booking after approval (passed).** An approved cooling-space
-  suggestion left its request `cooling_space`/`medium`/`open` with no booking.
-  A one-place centre was filled after the booking form loaded; submitting the
-  held form returned "No places are available at this centre." No booking was
-  created for the approved request and the approval remained in place. The
-  automated API test fills the centre first and receives HTTP 409
-  `centre_full`, with the same outcome.
+  `practical_assistance`/`low`/`open`. The complete snapshot showed only the
+  suggestion's decision fields and the `suggestion.rejected` audit event changed;
+  no booking or other operational row changed.
+- **Separate booking after approval (passed, automated).** A one-place centre
+  had one place available when the cooling-space suggestion was generated and
+  approved. Approval created no booking, and the place remained available. A
+  different resident's request then filled the last place. Booking the original
+  request returned HTTP 409 `centre_full`; the complete snapshot was unchanged
+  (no new booking, request change or audit event), and the approved suggestion
+  remained approved.
+- **Browser observation (separate evidence).** The centres page rejected a held
+  booking form with "No places are available at this centre." before it called
+  Flask; the approval remained in place. The Flask 409 is the automated evidence
+  above, not a browser result.
 - **Distinction between sources.** The recorded ChatGPT response is a real tool
   output and was approved; the unsuitable fixture is team-written and was
   edited or rejected. The application labels them "Recorded AI output" and
@@ -603,9 +628,9 @@ the existing adapter interface in a local harness.
 
 ### Evidence
 - `tests/test_ai_evaluation_e04_e06.py` — `test_e06_*`: recorded approval,
-  edit/approve with original-value preservation, rejection, audit events,
-  unchanged operational rows, and separate booking revalidation
-  (HTTP 409 `centre_full`).
+  edit/approve with original-value preservation, rejection, exact audit events,
+  complete snapshot checks including AI suggestions, and separate booking
+  revalidation after a real availability transition (HTTP 409 `centre_full`).
 - Existing Django coverage:
   `frontend/config/tests_ai_review.py::AIReviewTests::test_staff_values_determine_confirmed_approval_values`,
   `test_approval_requires_confirmations_and_sends_safety_review`,

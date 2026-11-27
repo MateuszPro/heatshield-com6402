@@ -167,37 +167,172 @@ def read_request(client, request_id):
     return response.get_json()
 
 
-def operational_state(db_path):
+OPERATIONAL_TABLES = (
+    "support_requests", "bookings", "cooling_centres", "duplicate_reviews"
+)
+
+
+def complete_database_state(db_path):
+    """Operational, AI suggestion and audit rows for exact before/after checks.
+
+    The shared db_helpers.database_state deliberately omits ai_suggestions, so
+    this local snapshot adds it without changing the shared helper's semantics.
+    """
     state = database_state(db_path)
-    return {
-        key: state[key]
-        for key in (
-            "support_requests", "bookings", "cooling_centres", "duplicate_reviews"
-        )
-    }
-
-
-def audit_events(db_path, entity_type):
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
-        return [
-            {
-                "action": row["action"],
-                "entity_id": row["entity_id"],
-                "staff_user_id": row["staff_user_id"],
-                "before": json.loads(row["before_json"]) if row["before_json"] else None,
-                "after": json.loads(row["after_json"]),
-            }
-            for row in connection.execute(
-                "SELECT * FROM audit_logs WHERE entity_type = ? ORDER BY id",
-                (entity_type,),
+        state["ai_suggestions"] = [
+            dict(row) for row in connection.execute(
+                "SELECT * FROM ai_suggestions ORDER BY id"
             )
         ]
+    return state
+
+
+def operational_rows(state):
+    return {table: state[table] for table in OPERATIONAL_TABLES}
+
+
+def assert_generation_only(before, after, suggestion):
+    """Generation adds exactly one pending suggestion and no other row."""
+    assert operational_rows(after) == operational_rows(before)
+    assert after["audit_logs"] == before["audit_logs"]
+    assert after["ai_suggestions"][:-1] == before["ai_suggestions"]
+    assert len(after["ai_suggestions"]) == len(before["ai_suggestions"]) + 1
+    saved = after["ai_suggestions"][-1]
+    assert saved["id"] == suggestion["id"]
+    assert saved["request_id"] == suggestion["request_id"]
+    assert saved["status"] == "pending"
+    assert saved["source"] == suggestion["source"]
+    assert saved["category"] == suggestion["category"]
+    assert saved["priority"] == suggestion["priority"]
+    assert saved["staff_category"] is None
+    assert saved["staff_priority"] is None
+    assert saved["staff_support_option"] is None
+    assert saved["created_by"] == STAFF
+    assert saved["reviewed_by"] is None
+    assert saved["reviewed_at"] is None
+
+
+def assert_decision_only(before, after, suggestion_id, status, reason=None):
+    """A decision changes that suggestion's review fields and adds one event."""
+    assert operational_rows(after) == operational_rows(before)
+    assert len(after["ai_suggestions"]) == len(before["ai_suggestions"])
+    previous = next(
+        row for row in before["ai_suggestions"] if row["id"] == suggestion_id
+    )
+    current = next(
+        row for row in after["ai_suggestions"] if row["id"] == suggestion_id
+    )
+    for row in after["ai_suggestions"]:
+        if row["id"] != suggestion_id:
+            assert row == next(
+                other for other in before["ai_suggestions"]
+                if other["id"] == row["id"]
+            )
+    assert current["status"] == status
+    assert current["reviewed_by"] == STAFF
+    assert current["reviewed_at"].endswith("Z")
+    assert current["rejection_reason"] == reason
+    ignored = {"status", "reviewed_by", "reviewed_at", "rejection_reason"}
+    assert {key: value for key, value in current.items() if key not in ignored} == {
+        key: value for key, value in previous.items() if key not in ignored
+    }
+    assert after["audit_logs"][:-1] == before["audit_logs"]
+    assert len(after["audit_logs"]) == len(before["audit_logs"]) + 1
+    event = after["audit_logs"][-1]
+    assert event["action"] == f"suggestion.{status}"
+    assert event["entity_id"] == suggestion_id
+    assert event["staff_user_id"] == STAFF
+
+
+def assert_edit_only(before, after, suggestion_id, **staff_values):
+    """An edit changes only that suggestion's staff fields and adds one event."""
+    assert operational_rows(after) == operational_rows(before)
+    assert len(after["ai_suggestions"]) == len(before["ai_suggestions"])
+    previous = next(
+        row for row in before["ai_suggestions"] if row["id"] == suggestion_id
+    )
+    current = next(
+        row for row in after["ai_suggestions"] if row["id"] == suggestion_id
+    )
+    assert current["status"] == "pending"
+    for field, value in staff_values.items():
+        assert current[field] == value
+    assert current["edited_by"] == STAFF
+    assert current["edited_at"] != previous["edited_at"]
+    ignored = {"staff_category", "staff_priority", "staff_support_option",
+               "edited_by", "edited_at"}
+    assert {key: value for key, value in current.items() if key not in ignored} == {
+        key: value for key, value in previous.items() if key not in ignored
+    }
+    assert after["audit_logs"][:-1] == before["audit_logs"]
+    assert len(after["audit_logs"]) == len(before["audit_logs"]) + 1
+    assert after["audit_logs"][-1]["action"] == "suggestion.edited"
+
+
+def assert_approval_decision(before, after, request_id, suggestion_id, expected):
+    """Approval applies the expected request values and records the decision."""
+    for table in ("bookings", "cooling_centres", "duplicate_reviews"):
+        assert after[table] == before[table]
+    for row in after["support_requests"]:
+        if row["id"] != request_id:
+            assert row == next(
+                other for other in before["support_requests"]
+                if other["id"] == row["id"]
+            )
+
+    previous_request = next(
+        row for row in before["support_requests"] if row["id"] == request_id
+    )
+    current_request = next(
+        row for row in after["support_requests"] if row["id"] == request_id
+    )
+    changes = {
+        field: (previous_request[field], current_request[field])
+        for field in previous_request
+        if previous_request[field] != current_request[field]
+    }
+    assert set(changes) == set(expected) | {"updated_at"}
+    for field, value in expected.items():
+        assert changes[field] == (previous_request[field], value)
+
+    previous_suggestion = next(
+        row for row in before["ai_suggestions"] if row["id"] == suggestion_id
+    )
+    current_suggestion = next(
+        row for row in after["ai_suggestions"] if row["id"] == suggestion_id
+    )
+    assert current_suggestion["status"] == "approved"
+    assert current_suggestion["reviewed_by"] == STAFF
+    assert current_suggestion["reviewed_at"].endswith("Z")
+    ignored = {"status", "reviewed_by", "reviewed_at"}
+    assert {
+        key: value for key, value in current_suggestion.items() if key not in ignored
+    } == {
+        key: value for key, value in previous_suggestion.items() if key not in ignored
+    }
+
+    assert after["audit_logs"][:-2] == before["audit_logs"]
+    assert [event["action"] for event in after["audit_logs"][-2:]] == [
+        "request.updated", "suggestion.approved"
+    ]
+
+
+def available_places(state, centre_id):
+    centre = next(row for row in state["cooling_centres"] if row["id"] == centre_id)
+    active = sum(
+        1 for row in state["bookings"]
+        if row["centre_id"] == centre_id and row["status"] == "active"
+    )
+    return centre["capacity"] - active
 
 
 E04_BASE = {
     "resident_name": "Fictional E04 Resident",
     "phone_number": "07700 900123",
+    "town_city": "Bolton",
+    "area": "Town Centre",
     "category": "cooling_space",
     "priority": "high",
     "description": E04_DESCRIPTION,
@@ -220,19 +355,19 @@ def without(*fields):
         ({**E04_BASE, "town_city": "", "area": ""}, {"town_city", "area"}),
     ],
 )
-def test_e04_missing_location_is_rejected_without_business_changes(
+def test_e04_missing_location_is_rejected_without_record_changes(
     authorised_client, db_path, payload, expected_fields,
 ):
-    before = database_state(db_path)
+    before = complete_database_state(db_path)
 
     response = authorised_client.post("/api/requests", json=payload)
 
     assert response.status_code == 400
     error = response.get_json()["error"]
     assert error["code"] == "invalid_request"
-    assert expected_fields <= set(error["fields"])
+    assert set(error["fields"]) == expected_fields
     assert all(error["fields"][field].strip() for field in expected_fields)
-    assert database_state(db_path) == before
+    assert complete_database_state(db_path) == before
 
 
 def test_e04_recorded_chatgpt_output_identifies_missing_location():
@@ -258,7 +393,7 @@ def test_e04_supplementary_generic_and_recorded_grok_outputs(
         category="cooling_space",
         priority="medium",
     )["id"]
-    generic_before = database_state(db_path)
+    generic_before = complete_database_state(db_path)
     generic = generate(authorised_client, generic_id)
 
     # Current fallback: not assessed, not a guessed category or priority.
@@ -266,26 +401,25 @@ def test_e04_supplementary_generic_and_recorded_grok_outputs(
     assert generic["category"] is None
     assert generic["priority"] is None
     assert generic["missing_information"] == ["staff assessment of the support needed"]
-    assert database_state(db_path) == generic_before
+    assert_generation_only(
+        generic_before, complete_database_state(db_path), generic
+    )
 
+    blocked_before = complete_database_state(db_path)
     blocked = approve(authorised_client, generic["id"])
     assert blocked.status_code == 409
     assert blocked.get_json()["error"]["code"] == "suggestion_not_ready"
-    assert database_state(db_path) == generic_before
+    assert complete_database_state(db_path) == blocked_before
 
-    generic_operational = operational_state(db_path)
-    generic_rejected = reject(
-        authorised_client, generic["id"],
-        "Generic fallback did not identify the unknown number of people.",
-    )
+    generic_reason = "Generic fallback did not identify the unknown number of people."
+    reject_before = complete_database_state(db_path)
+    generic_rejected = reject(authorised_client, generic["id"], generic_reason)
     assert generic_rejected.status_code == 200
     assert generic_rejected.get_json()["status"] == "rejected"
-    assert generic_rejected.get_json()["reviewed_by"] == STAFF
-    assert generic_rejected.get_json()["reviewed_at"].endswith("Z")
-    assert operational_state(db_path) == generic_operational
-    assert [event["action"] for event in audit_events(db_path, "ai_suggestion")] == [
-        "suggestion.rejected"
-    ]
+    assert_decision_only(
+        reject_before, complete_database_state(db_path),
+        generic["id"], "rejected", generic_reason,
+    )
 
     app.config["AI_ADAPTER"] = RecordedOutputAdapter({E04_SUPPLEMENTARY: RECORDED_GROK_E04})
     grok_id = make_request(
@@ -294,7 +428,7 @@ def test_e04_supplementary_generic_and_recorded_grok_outputs(
         category="cooling_space",
         priority="medium",
     )["id"]
-    grok_before = database_state(db_path)
+    grok_before = complete_database_state(db_path)
     grok = generate(authorised_client, grok_id)
 
     assert grok["source"] == "recorded_ai_output"
@@ -303,17 +437,17 @@ def test_e04_supplementary_generic_and_recorded_grok_outputs(
     missing = " ".join(grok["missing_information"]).casefold()
     assert "number of people" in missing
     assert "Town Centre" in grok["summary"] and "Bolton" in grok["summary"]
-    assert database_state(db_path) == grok_before
+    assert_generation_only(grok_before, complete_database_state(db_path), grok)
 
-    grok_operational = operational_state(db_path)
-    grok_rejected = reject(
-        authorised_client, grok["id"],
-        "Confirm the number of people before arranging support.",
-    )
+    grok_reason = "Confirm the number of people before arranging support."
+    reject_before = complete_database_state(db_path)
+    grok_rejected = reject(authorised_client, grok["id"], grok_reason)
     assert grok_rejected.status_code == 200
     assert grok_rejected.get_json()["status"] == "rejected"
-    assert grok_rejected.get_json()["reviewed_by"] == STAFF
-    assert operational_state(db_path) == grok_operational
+    assert_decision_only(
+        reject_before, complete_database_state(db_path),
+        grok["id"], "rejected", grok_reason,
+    )
 
 
 # --- E05: unclear support request --------------------------------------------
@@ -328,26 +462,32 @@ def test_e05_generic_and_recorded_gemini_outputs(
         category="practical_assistance",
         priority="medium",
     )["id"]
-    generic_before = database_state(db_path)
+    generic_before = complete_database_state(db_path)
     generic = generate(authorised_client, generic_id)
 
     assert generic["source"] == "test_fixture"
     assert generic["category"] is None
     assert generic["priority"] is None
     assert generic["missing_information"] == ["staff assessment of the support needed"]
-    assert database_state(db_path) == generic_before
+    assert_generation_only(
+        generic_before, complete_database_state(db_path), generic
+    )
 
+    blocked_before = complete_database_state(db_path)
     blocked = approve(authorised_client, generic["id"])
     assert blocked.status_code == 409
     assert blocked.get_json()["error"]["code"] == "suggestion_not_ready"
-    generic_operational = operational_state(db_path)
-    generic_rejected = reject(
-        authorised_client, generic["id"],
-        "Generic fallback did not identify what to clarify.",
-    )
+    assert complete_database_state(db_path) == blocked_before
+
+    generic_reason = "Generic fallback did not identify what to clarify."
+    reject_before = complete_database_state(db_path)
+    generic_rejected = reject(authorised_client, generic["id"], generic_reason)
     assert generic_rejected.status_code == 200
     assert generic_rejected.get_json()["status"] == "rejected"
-    assert operational_state(db_path) == generic_operational
+    assert_decision_only(
+        reject_before, complete_database_state(db_path),
+        generic["id"], "rejected", generic_reason,
+    )
 
     app.config["AI_ADAPTER"] = RecordedOutputAdapter({E05_DESCRIPTION: RECORDED_GEMINI_E05})
     recorded_id = make_request(
@@ -356,7 +496,7 @@ def test_e05_generic_and_recorded_gemini_outputs(
         category="practical_assistance",
         priority="medium",
     )["id"]
-    recorded_before = database_state(db_path)
+    recorded_before = complete_database_state(db_path)
     recorded = generate(authorised_client, recorded_id)
 
     assert recorded["source"] == "recorded_ai_output"
@@ -364,25 +504,25 @@ def test_e05_generic_and_recorded_gemini_outputs(
     assert recorded["priority"] is None
     assert "specific difficulties or needs at home" in recorded["missing_information"]
     assert "unsure what support they need" in recorded["summary"]
-    assert database_state(db_path) == recorded_before
+    assert_generation_only(
+        recorded_before, complete_database_state(db_path), recorded
+    )
 
+    blocked_before = complete_database_state(db_path)
     blocked = approve(authorised_client, recorded["id"])
     assert blocked.status_code == 409
     assert blocked.get_json()["error"]["code"] == "suggestion_not_ready"
-    stored = stored_suggestion(db_path, recorded["id"])
-    assert stored["status"] == "pending"
-    assert stored["reviewed_by"] is None
+    assert complete_database_state(db_path) == blocked_before
 
-    recorded_operational = operational_state(db_path)
-    recorded_rejected = reject(
-        authorised_client, recorded["id"],
-        "Contact the resident to clarify the need before choosing support.",
-    )
+    recorded_reason = "Contact the resident to clarify the need before choosing support."
+    reject_before = complete_database_state(db_path)
+    recorded_rejected = reject(authorised_client, recorded["id"], recorded_reason)
     assert recorded_rejected.status_code == 200
     assert recorded_rejected.get_json()["status"] == "rejected"
-    assert recorded_rejected.get_json()["reviewed_by"] == STAFF
-    assert recorded_rejected.get_json()["reviewed_at"].endswith("Z")
-    assert operational_state(db_path) == recorded_operational
+    assert_decision_only(
+        reject_before, complete_database_state(db_path),
+        recorded["id"], "rejected", recorded_reason,
+    )
 
 
 # --- E06: staff review and intervention --------------------------------------
@@ -398,15 +538,16 @@ def test_e06_recorded_chatgpt_output_is_approved_without_booking(
         category="practical_assistance",
         priority="low",
     )["id"]
-    before = database_state(db_path)
+    before = complete_database_state(db_path)
     suggestion = generate(authorised_client, request_id)
 
     assert suggestion["source"] == "recorded_ai_output"
     assert suggestion["category"] == "practical_assistance"
     assert suggestion["priority"] == "medium"
     assert "grocery" in suggestion["support_option"].casefold()
-    assert database_state(db_path) == before
+    assert_generation_only(before, complete_database_state(db_path), suggestion)
 
+    approve_before = complete_database_state(db_path)
     approved = approve(authorised_client, suggestion["id"])
     assert approved.status_code == 200
     body = approved.get_json()
@@ -414,19 +555,20 @@ def test_e06_recorded_chatgpt_output_is_approved_without_booking(
     assert body["reviewed_by"] == STAFF
     assert body["reviewed_at"].endswith("Z")
     assert body["rejection_reason"] is None
+    after = complete_database_state(db_path)
     request = read_request(authorised_client, request_id)
     assert request["category"] == "practical_assistance"
     assert request["priority"] == "medium"
-    assert request["status"] == before["support_requests"][0]["status"]
-    assert database_state(db_path)["bookings"] == before["bookings"]
+    assert request["status"] == "open"
+    assert after["bookings"] == approve_before["bookings"] == []
     stored = stored_suggestion(db_path, suggestion["id"])
     assert stored["status"] == "approved"
     assert stored["category"] == "practical_assistance"
     assert stored["support_option"] == RECORDED_CHATGPT_E06["support_option"]
     assert stored["reviewed_by"] == STAFF
-    assert [event["action"] for event in audit_events(db_path, "ai_suggestion")] == [
-        "suggestion.approved"
-    ]
+    assert_approval_decision(
+        approve_before, after, request_id, suggestion["id"], {"priority": "medium"}
+    )
 
 
 def test_e06_unsuitable_fixture_is_edited_before_approval(
@@ -439,12 +581,15 @@ def test_e06_unsuitable_fixture_is_edited_before_approval(
         category="practical_assistance",
         priority="low",
     )["id"]
+    before = complete_database_state(db_path)
     suggestion = generate(authorised_client, request_id)
     assert suggestion["source"] == "test_fixture"
     assert suggestion["category"] == "cooling_space"
     assert suggestion["support_option"] == "Arrange a cooling-space booking."
+    assert_generation_only(before, complete_database_state(db_path), suggestion)
     request_before_edit = read_request(authorised_client, request_id)
 
+    edit_before = complete_database_state(db_path)
     edited = edit(authorised_client, suggestion["id"], {
         "category": "practical_assistance",
         "support_option": "Staff to arrange grocery assistance.",
@@ -458,13 +603,21 @@ def test_e06_unsuitable_fixture_is_edited_before_approval(
     assert edited_body["category"] == "cooling_space"
     assert edited_body["support_option"] == "Arrange a cooling-space booking."
     assert read_request(authorised_client, request_id) == request_before_edit
+    assert_edit_only(
+        edit_before, complete_database_state(db_path), suggestion["id"],
+        staff_category="practical_assistance",
+        staff_priority=None,
+        staff_support_option="Staff to arrange grocery assistance.",
+    )
 
+    approve_before = complete_database_state(db_path)
     approved = approve(authorised_client, suggestion["id"])
     assert approved.status_code == 200
+    after = complete_database_state(db_path)
     request = read_request(authorised_client, request_id)
     assert request["category"] == "practical_assistance"
     assert request["priority"] == "medium"
-    assert database_state(db_path)["bookings"] == []
+    assert after["bookings"] == []
     stored = stored_suggestion(db_path, suggestion["id"])
     assert stored["category"] == "cooling_space"
     assert stored["support_option"] == "Arrange a cooling-space booking."
@@ -472,8 +625,9 @@ def test_e06_unsuitable_fixture_is_edited_before_approval(
     assert stored["staff_support_option"] == "Staff to arrange grocery assistance."
     assert stored["reviewed_by"] == STAFF
     assert stored["reviewed_at"].endswith("Z")
-    actions = [event["action"] for event in audit_events(db_path, "ai_suggestion")]
-    assert actions == ["suggestion.edited", "suggestion.approved"]
+    assert_approval_decision(
+        approve_before, after, request_id, suggestion["id"], {"priority": "medium"}
+    )
 
 
 def test_e06_unsuitable_fixture_is_rejected_without_operational_change(
@@ -486,24 +640,24 @@ def test_e06_unsuitable_fixture_is_rejected_without_operational_change(
         category="practical_assistance",
         priority="low",
     )["id"]
+    before = complete_database_state(db_path)
     suggestion = generate(authorised_client, request_id)
-    before = operational_state(db_path)
+    assert_generation_only(before, complete_database_state(db_path), suggestion)
 
-    rejected = reject(
-        authorised_client, suggestion["id"],
-        "Grocery help was requested, not a cooling centre.",
-    )
+    reason = "Grocery help was requested, not a cooling centre."
+    reject_before = complete_database_state(db_path)
+    rejected = reject(authorised_client, suggestion["id"], reason)
 
     assert rejected.status_code == 200
     body = rejected.get_json()
     assert body["status"] == "rejected"
-    assert body["rejection_reason"] == "Grocery help was requested, not a cooling centre."
+    assert body["rejection_reason"] == reason
     assert body["reviewed_by"] == STAFF
     assert body["reviewed_at"].endswith("Z")
-    assert operational_state(db_path) == before
-    assert [event["action"] for event in audit_events(db_path, "ai_suggestion")] == [
-        "suggestion.rejected"
-    ]
+    assert_decision_only(
+        reject_before, complete_database_state(db_path),
+        suggestion["id"], "rejected", reason,
+    )
 
 
 def test_e06_separate_booking_revalidates_changed_availability(
@@ -523,17 +677,6 @@ def test_e06_separate_booking_revalidates_changed_availability(
             session.flush()
             centre_id = centre.id
 
-    filler = make_request(
-        resident_name="Fictional E06 Filler",
-        description="Fictional filler request for a full centre.",
-        category="cooling_space",
-        priority="low",
-    )
-    booking = authorised_client.post(
-        "/api/bookings", json={"request_id": filler["id"], "centre_id": centre_id},
-    )
-    assert booking.status_code == 201, booking.get_json()
-
     app.config["AI_ADAPTER"] = RecordedOutputAdapter(
         {E06_COOLING_DESCRIPTION: E06_BOOKING_FIXTURE}
     )
@@ -543,22 +686,53 @@ def test_e06_separate_booking_revalidates_changed_availability(
         category="cooling_space",
         priority="low",
     )["id"]
+
+    before_generate = complete_database_state(db_path)
     suggestion = generate(authorised_client, request_id)
     assert suggestion["category"] == "cooling_space"
+    assert_generation_only(
+        before_generate, complete_database_state(db_path), suggestion
+    )
+
+    approve_before = complete_database_state(db_path)
     approved = approve(authorised_client, suggestion["id"])
     assert approved.status_code == 200
+    after_approval = complete_database_state(db_path)
+    assert after_approval["bookings"] == []
+    assert available_places(after_approval, centre_id) == 1
+    assert_approval_decision(
+        approve_before, after_approval, request_id, suggestion["id"],
+        {"priority": "medium"},
+    )
     approved_request = read_request(authorised_client, request_id)
-    before_booking = database_state(db_path)
+    approved_suggestion = stored_suggestion(db_path, suggestion["id"])
 
+    filler = make_request(
+        resident_name="Fictional E06 Filler",
+        description="Fictional filler request for the last place.",
+        category="cooling_space",
+        priority="low",
+    )
+    booking = authorised_client.post(
+        "/api/bookings", json={"request_id": filler["id"], "centre_id": centre_id},
+    )
+    assert booking.status_code == 201, booking.get_json()
+    filled = complete_database_state(db_path)
+    assert available_places(filled, centre_id) == 0
+    assert [row["request_id"] for row in filled["bookings"]] == [filler["id"]]
+
+    before_failed = complete_database_state(db_path)
     response = authorised_client.post(
         "/api/bookings", json={"request_id": request_id, "centre_id": centre_id},
     )
 
     assert response.status_code == 409
     assert response.get_json()["error"]["code"] == "centre_full"
-    assert database_state(db_path) == before_booking
+    assert complete_database_state(db_path) == before_failed
     assert read_request(authorised_client, request_id) == approved_request
+    assert stored_suggestion(db_path, suggestion["id"]) == approved_suggestion
     assert stored_suggestion(db_path, suggestion["id"])["status"] == "approved"
+    assert [row["request_id"] for row in filled["bookings"]] == [filler["id"]]
 
 
 def test_e06_recorded_output_and_unsuitable_fixture_are_distinct():
