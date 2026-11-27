@@ -172,7 +172,7 @@ def _error_message(error):
         fields = error.fields or {}
         needs = []
         if "support_option" in fields:
-            needs.append("a staff-entered support option")
+            needs.append("a staff support option")
         if "safety_review" in fields:
             needs.append("an explicit category and priority confirmation")
         return (

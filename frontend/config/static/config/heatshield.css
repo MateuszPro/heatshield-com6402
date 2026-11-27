@@ -734,6 +734,8 @@ body.login-view footer { display: none; }
 .ai-status-approved { background: #e4f2e7; color: #245c39; }
 .ai-status-rejected { background: #f3e3e1; color: #7a2d25; }
 .ai-version { color: var(--heatshield-slate); font-size: .8125rem; }
+.ai-source { color: var(--heatshield-deep-teal); font-size: .8125rem; font-weight: 600; }
+.ai-required { color: #7a4a00; font-weight: 700; }
 .ai-review-meta {
   display: flex;
   flex-wrap: wrap;

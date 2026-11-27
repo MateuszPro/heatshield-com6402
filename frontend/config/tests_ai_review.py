@@ -132,6 +132,45 @@ class AIReviewTests(TestCase):
         self.assertContains(page, 'role="alert"')
         self.assertNotContains(page, "style=\"width")
 
+    def test_approval_summary_only_claims_category_and_priority(self):
+        item = suggestion()
+        with patch("config.ai_review.fetch_suggestions", return_value=[item]):
+            page = self.client.get(self.detail)
+        self.assertContains(page, "Approval summary")
+        self.assertContains(
+            page,
+            "If approved, the category and priority will be applied to the request.",
+        )
+        self.assertContains(
+            page,
+            "The support option stays on the suggestion for staff to act on.",
+        )
+        self.assertNotContains(
+            page, "If approved, these values will apply to the request."
+        )
+
+    def test_output_source_is_visible_outside_collapsed_details(self):
+        item = suggestion()
+        with patch("config.ai_review.fetch_suggestions", return_value=[item]):
+            page = self.client.get(self.detail)
+        self.assertContains(page, "Output source: Team-written test fixture")
+        source = b"Output source: Team-written test fixture"
+        self.assertLess(page.content.index(source), page.content.index(b"<details>"))
+
+    def test_flagged_effective_summary_requires_staff_support_option(self):
+        item = suggestion(
+            safety_flags=["medical_advice"],
+            support_option="AI FLAGGED SUPPORT TEXT",
+        )
+        with patch("config.ai_review.fetch_suggestions", return_value=[item]):
+            page = self.client.get(self.detail)
+        html = page.content.decode()
+        start = html.index("ai-effective-summary")
+        end = html.index("</div>", html.index("</dl>", start))
+        summary = html[start:end]
+        self.assertIn("Staff support option required", summary)
+        self.assertNotIn("AI FLAGGED SUPPORT TEXT", summary)
+
     def test_masked_contact_details_are_displayed_without_raw_values(self):
         item = suggestion(
             summary="Contact [email removed] on [phone number removed].",
@@ -322,7 +361,7 @@ class AIReviewTests(TestCase):
             response = self.client.post(self.action, payload(
                 "approve", confirm="on", safety_confirm="on"
             ), follow=True)
-        self.assertContains(response, "Enter a support option for staff review")
+        self.assertContains(response, "Enter a staff support option")
         decide.assert_not_called()
         reviewed = suggestion(
             safety_flags=["medical_advice", "approval_claim"],
@@ -610,7 +649,7 @@ class AIReviewTests(TestCase):
                 "approve", confirm="on", safety_confirm="on"
             ))
         self.assertIn("safety flags", messages_text(response))
-        self.assertIn("staff-entered support option", messages_text(response))
+        self.assertIn("staff support option", messages_text(response))
         self.assertEqual(decide.call_count, 1)
         with patch("config.ai_review.fetch_suggestion", return_value=suggestion()), patch(
             "config.ai_review.decide_suggestion", side_effect=APIUnavailable()

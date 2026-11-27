@@ -27,8 +27,10 @@
         <ul class="mb-0">{% for missing in item.data.missing_information %}<li>{{ missing }}</li>{% endfor %}</ul>
       {% else %}None identified{% endif %}
     </dd>
-    <dt class="col-sm-4">Output source</dt>
-    <dd class="col-sm-8">{{ item.source }}</dd>
+    {% if show_source %}
+      <dt class="col-sm-4">Output source</dt>
+      <dd class="col-sm-8">{{ item.source }}</dd>
+    {% endif %}
     <dt class="col-sm-4">Created</dt>
     <dd class="col-sm-8">{{ item.created|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
   </dl>

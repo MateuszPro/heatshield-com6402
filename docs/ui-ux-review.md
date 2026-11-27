@@ -1,7 +1,7 @@
 # HeatShield UI/UX review
 
 Date: 26 November 2026
-Reviewer: independent browser-based review (OpenCode)
+Reviewer: AI-assisted browser review (OpenCode), checked by Jude
 Status: findings presented to Jude; only the approved items below were implemented.
 
 ## Purpose and scope
@@ -48,8 +48,8 @@ feature", rather than one complete product.
 - Proposed solution: reconcile the branches, then restyle the AI-review
   templates with the existing design tokens and shared components. No redesign
   is needed.
-- Scope: integration task spanning the Sprint 2 UI branch, the US08c merge and
-  Andre's backend. This was deferred until US08c is approved and merged.
+- Disposition: implemented in the integrated Sprint 2 UI branch (PR #33); the
+  redesign and US08c now share one interface.
 
 ## P2 - Improvements that would meaningfully enhance the user experience
 
@@ -62,7 +62,8 @@ feature", rather than one complete product.
 - Impact: high cognitive load; the "what applies on approval" answer is buried.
 - Proposed solution: progressive disclosure and a compact "what will apply on
   approval" summary near the approval action. Low risk, templates only.
-- Disposition: deferred until US08c is merged.
+- Disposition: implemented — approval summary, visible output source, progressive
+  disclosure and improved history labels.
 
 ### 3. Status dropdown keeps the rejected value after a blocked update
 
@@ -120,7 +121,8 @@ feature", rather than one complete product.
   staff amendments".
 - Impact: harder to scan a long history.
 - Proposed solution: differentiate summaries by suggestion number and status.
-- Disposition: deferred until US08c is merged.
+- Disposition: implemented — entries are labelled by suggestion number and
+  status.
 
 ### 9. Booking-only dashboard framing is awkward
 
@@ -167,11 +169,15 @@ teal/ivory identity, with no new dependencies and no backend changes:
 4. Booking centre selector explains why closed/full centres are not listed.
 5. Booking-only staff get a "Cooling-space bookings" dashboard with a clear
    explanation and a Cooling centres link.
+6. AI review restyled with the teal/ivory system, an approval summary, a visible
+   output source and progressive disclosure.
+7. Flagged suggestions show "Staff support option required" until a staff option
+   is entered.
+8. Review history entries are labelled by suggestion number and status.
+9. Request information card no longer stretches vertically; it sizes to content.
+10. The Sprint 2 UI and US08c AI review are integrated in one interface.
 
 Retained: both the navbar and contextual "New support request" buttons.
-
-Deferred until US08c is approved and merged: branch reconciliation, AI review
-restyling, AI review layout improvements and review history refinements.
 
 ## Evidence
 

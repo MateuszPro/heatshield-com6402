@@ -26,6 +26,7 @@
         <div class="ai-status-row">
           <span class="ai-status-badge ai-status-{{ ai_suggestion.status }}">{{ ai_suggestion.status|title }}</span>
           <span class="ai-version">Assessed request version: {{ ai_display.request_version|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</span>
+          <span class="ai-source">Output source: {{ ai_display.source }}</span>
         </div>
         {% if ai_suggestion.status != "pending" %}
           <div class="ai-review-meta">
@@ -47,8 +48,8 @@
 
         <h3 class="h6">Suggestion details</h3>
         <div class="ai-effective-summary" aria-labelledby="ai-effective-heading">
-          <p class="ai-effective-label" id="ai-effective-heading">Effective values for approval</p>
-          <p class="small text-secondary mb-0">If approved, these values will apply to the request. Approval does not create a booking.</p>
+          <p class="ai-effective-label" id="ai-effective-heading">Approval summary</p>
+          <p class="small text-secondary mb-0">If approved, the category and priority will be applied to the request. The support option stays on the suggestion for staff to act on. Approval does not create a booking.</p>
           <dl class="ai-effective-grid">
             <div>
               <dt>Category</dt>
@@ -60,7 +61,13 @@
             </div>
             <div class="ai-effective-support">
               <dt>Support option</dt>
-              <dd>{{ ai_display.effective_support_option|linebreaksbr }}</dd>
+              <dd>
+                {% if ai_display.flagged and not ai_display.has_staff_support_option %}
+                  <span class="ai-required">Staff support option required</span>
+                {% else %}
+                  {{ ai_display.effective_support_option|linebreaksbr }}
+                {% endif %}
+              </dd>
             </div>
           </dl>
         </div>
@@ -69,7 +76,7 @@
           <details>
             <summary>View original suggestion and staff amendments</summary>
             <div class="ai-disclosure-body">
-              {% include "config/ai_suggestion_values.html" with item=ai_display show_effective=False show_flags=False %}
+              {% include "config/ai_suggestion_values.html" with item=ai_display show_effective=False show_flags=False show_source=False %}
             </div>
           </details>
         </div>
@@ -189,7 +196,7 @@
                     <dd class="col-sm-8">{{ item.data.rejection_reason|default:"Unavailable"|linebreaksbr }}</dd>
                   {% endif %}
                 </dl>
-                {% include "config/ai_suggestion_values.html" with item=item show_effective=True show_flags=True %}
+                {% include "config/ai_suggestion_values.html" with item=item show_effective=True show_flags=True show_source=True %}
                 <a class="btn btn-sm btn-outline-primary mt-2" href="?suggestion={{ item.data.id }}">View suggestion #{{ item.data.id }}</a>
               </div>
             </details>

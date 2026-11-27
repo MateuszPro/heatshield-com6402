@@ -362,7 +362,7 @@ class RequestInterfaceIntegrationTests(TestCase):
             "approve", created["id"], created["edited_at"],
             confirm="on", safety_confirm="on",
         )
-        self.assertContains(blocked, "Enter a support option for staff review")
+        self.assertContains(blocked, "Enter a staff support option")
         self.assertEqual(self.current_suggestion(created["id"])["status"], "pending")
         self.assertEqual(self.current_request(), before)
 

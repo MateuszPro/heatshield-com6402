@@ -112,10 +112,11 @@ time and rejection reason; original values, staff amendments and effective
 values can be expanded separately.
 
 The section uses the modern HeatShield card, typography and colour tokens. The
-effective category, priority and support option are summarised before approval;
-the original suggestion and staff amendments are collapsed, and the edit and
-reject actions are progressively disclosed. Review-history entries are collapsed
-and labelled by suggestion number and status.
+category and priority approval will apply, plus the support option for staff
+action, are summarised before approval. The output source remains visible next
+to the review status. The original suggestion and staff amendments are collapsed,
+and the edit and reject actions are progressively disclosed. Review-history
+entries are collapsed and labelled by suggestion number and status.
 
 Edits are partial. A blank choice means "no change"; the explicit "Use AI value
 (clear)" choice sends JSON `null` to restore the AI value. Every PATCH,
@@ -195,7 +196,8 @@ a request-scoped `requests:read` token. It displays the current number of
 outstanding requests (`open` and `in_progress`) and completed requests
 (`resolved`); `cancelled` requests are excluded from both totals. The dashboard
 shows the open/in-progress breakdown and a resolution rate: resolved divided by
-all non-cancelled requests, rounded to the nearest whole percent. The rate is
+all non-cancelled requests, rounded to the nearest whole percent with Python's
+`round()` (exact halves round to even). The rate is
 unavailable when there are no non-cancelled requests. The API
 excludes soft-deleted requests. Counts are fetched again on each dashboard
 request, so status changes appear on the next page load.
