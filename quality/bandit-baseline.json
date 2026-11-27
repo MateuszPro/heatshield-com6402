@@ -1,0 +1,245 @@
+{
+  "schema_version": 1,
+  "bandit_version": "1.9.4",
+  "policy": "Every rule remains active, including findings marked nosec. Exact findings and normalised complete source hashes must match; changed safeguards, new or stale findings require review. This file is reviewed configuration, not a generated scan report.",
+  "files": {
+    "db_migrations/versions/hs_0003_database_integrity.py": {
+      "source_sha256": "27470db13b4479a532717de196dcd1ec2972157a2980fe87446d74d745e77ca7",
+      "reason": "Released migration: table names and validation predicates are frozen constants. Full predecessor-schema validation occurs inside the Alembic write transaction before reflecting column names. Interpolation contains only these approved identifiers; record values are not SQL text."
+    },
+    "db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py": {
+      "source_sha256": "0a8f64edf33c2e1ea4270c692fc371a7f65a539e00c948d037dcf937117373e1",
+      "reason": "Released migration: fixed table names and columns from the completely validated frozen predecessor schema are used inside the existing write transaction. Converted opening times and IDs use bound parameters. The migration must remain unchanged."
+    },
+    "scripts/check_format.py": {
+      "source_sha256": "7a60e1d103eb9cf5965ee4adfbcee214d8b72a40291233bcf91095795796587b",
+      "reason": "Quality runner invokes only the current Python interpreter with a fixed Ruff module/argument list, shell=False and repository-root working directory. It does not execute caller-supplied command text or select an executable from PATH. Baseline paths and report paths are validated before exemption matching."
+    },
+    "scripts/migrate_legacy_database.py": {
+      "source_sha256": "e296be498509da3f7ce0a478564ff44f91b9510e373e9b0003d334b9be86cc26",
+      "reason": "Supported migration entry points acquire BEGIN IMMEDIATE and compare the complete schema to frozen definitions before interpolation. Table names are constants; reflected column names must match that exact schema. Resident values are copied in SQL or passed as bound parameters, never interpolated."
+    },
+    "scripts/us09_evaluation_probe.py": {
+      "source_sha256": "79d150df90ef0541ffe04fc01fb92ca0403abfacc223a65641cdb9ab2f0f773c",
+      "reason": "Developer-only evaluation probe uses fictional data and an explicitly TESTING Flask application in temporary storage. It invokes a fixed Git archive command for an allowlisted commit without a shell. Running this local tool assumes a trusted developer PATH; it is not an application request path."
+    }
+  },
+  "findings": [
+    {
+      "path": "db_migrations/versions/hs_0003_database_integrity.py",
+      "line": 115,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "a36e1db53df92350ffb35e6efe3e7d79e8116960e8039dc04ba717e92f5ad0e5",
+      "reason": "Both table and condition are literal entries in the local frozen validation tuple."
+    },
+    {
+      "path": "db_migrations/versions/hs_0003_database_integrity.py",
+      "line": 139,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "eefa8aa725e55899db28707ad0b584ef7b44b34c7762a794e891604c274c8f47",
+      "reason": "Counts a fixed temporary snapshot table."
+    },
+    {
+      "path": "db_migrations/versions/hs_0003_database_integrity.py",
+      "line": 140,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "d9070b04d3420b86a3c523eb0662eb44e9fd4b08c032ceaaee3483eb8e804005",
+      "reason": "Counts the fixed business table for preservation verification."
+    },
+    {
+      "path": "db_migrations/versions/hs_0003_database_integrity.py",
+      "line": 148,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "33fee178eaf29fb9bca382a59f26061976f35c9fca421eaeb1b5cdd80a8aefb4",
+      "reason": "Compares validated column identifiers and their SQLite storage classes."
+    },
+    {
+      "path": "db_migrations/versions/hs_0003_database_integrity.py",
+      "line": 174,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "5a2829909c396589a7a79ea474273359f63251747a6f6da473bdfdad209dcaf4",
+      "reason": "Copies validated identifiers into a fixed temporary table; values remain SQL data."
+    },
+    {
+      "path": "db_migrations/versions/hs_0003_database_integrity.py",
+      "line": 185,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "8dfd84bf2bdaba4ed5d216689a90a59d2021b01451afa00c1b2f7dfc7a5955e5",
+      "reason": "Restores validated columns from the fixed temporary snapshot."
+    },
+    {
+      "path": "db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py",
+      "line": 156,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "eefa8aa725e55899db28707ad0b584ef7b44b34c7762a794e891604c274c8f47",
+      "reason": "Counts a fixed temporary snapshot table."
+    },
+    {
+      "path": "db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py",
+      "line": 157,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "d9070b04d3420b86a3c523eb0662eb44e9fd4b08c032ceaaee3483eb8e804005",
+      "reason": "Counts the fixed business table for preservation verification."
+    },
+    {
+      "path": "db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py",
+      "line": 165,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "33fee178eaf29fb9bca382a59f26061976f35c9fca421eaeb1b5cdd80a8aefb4",
+      "reason": "Compares validated column identifiers and storage classes between fixed tables."
+    },
+    {
+      "path": "db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py",
+      "line": 210,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "32d6a2c1f80635c8c6e9ed38b5c3b5c0a9a970d503b2ccb91d0277047cd848e6",
+      "reason": "Copies approved columns into a fixed temporary table without constructing SQL from record values."
+    },
+    {
+      "path": "db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py",
+      "line": 224,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "239de414f923c7978ebec91e6faf61070a73d86edb558a82e435b6884104d552",
+      "reason": "Retained column names follow exact schema validation; converted minutes and centre ID are bound parameters."
+    },
+    {
+      "path": "db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py",
+      "line": 230,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "7ad59fdb7bf07493a02e666fcbd064edf46197f804d8e099bb1ab0a71847fac9",
+      "reason": "Restores approved booking columns from the fixed snapshot table."
+    },
+    {
+      "path": "scripts/check_format.py",
+      "line": 10,
+      "rule": "B404",
+      "severity": "LOW",
+      "confidence": "HIGH",
+      "code_sha256": "7d8752c4c7ea34c2c6d04a15aa31a1f25f62848f8c3c82528fd62439c01a225b",
+      "reason": "The subprocess import is used only by the reviewed fixed Ruff invocation."
+    },
+    {
+      "path": "scripts/check_format.py",
+      "line": 78,
+      "rule": "B603",
+      "severity": "LOW",
+      "confidence": "HIGH",
+      "code_sha256": "7cafaea6f186e436fbfd5263a9974771d6b343d18f7aff2f8db574e6c9caefbc",
+      "reason": "Uses sys.executable with fixed -m ruff format arguments, shell-free execution and the known repository working directory; paths are never shell commands."
+    },
+    {
+      "path": "scripts/migrate_legacy_database.py",
+      "line": 90,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "MEDIUM",
+      "code_sha256": "98a718c4150e81e129f2a5b7413a51ed5f1c580e03d3525a47815acdfefaf0ee",
+      "reason": "Counts a fixed temporary table for exact record-preservation verification."
+    },
+    {
+      "path": "scripts/migrate_legacy_database.py",
+      "line": 91,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "MEDIUM",
+      "code_sha256": "0981300925311eca3390a14880de30fa9c7dfa85b7d0c690956cfbd58af4d21f",
+      "reason": "Counts its fixed business table counterpart after schema validation."
+    },
+    {
+      "path": "scripts/migrate_legacy_database.py",
+      "line": 98,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "MEDIUM",
+      "code_sha256": "33fee178eaf29fb9bca382a59f26061976f35c9fca421eaeb1b5cdd80a8aefb4",
+      "reason": "Compares approved columns and storage classes; identifiers come from the exact validated schema."
+    },
+    {
+      "path": "scripts/migrate_legacy_database.py",
+      "line": 115,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "MEDIUM",
+      "code_sha256": "ffaf37cf61a818841d4ca3124c331ebfc6e279fcfb1ab80ccc4a30f69f1d1b9d",
+      "reason": "Copies approved columns to a fixed temporary table; resident values remain data."
+    },
+    {
+      "path": "scripts/migrate_legacy_database.py",
+      "line": 129,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "MEDIUM",
+      "code_sha256": "dad59a73108a66f5b6b097fef6f1cfb1b7e3bed8a811834c1f1bf8773c43c46d",
+      "reason": "Restores approved columns from the fixed temporary copy without interpolating record values."
+    },
+    {
+      "path": "scripts/migrate_legacy_database.py",
+      "line": 134,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "MEDIUM",
+      "code_sha256": "594fd3cc8dd849c37e6c94ce15c9558f7e47f23ae01e60d0730dc626ae482534",
+      "reason": "Checks the fixed NEW_COLUMNS names for unintended backfill."
+    },
+    {
+      "path": "scripts/us09_evaluation_probe.py",
+      "line": 6,
+      "rule": "B404",
+      "severity": "LOW",
+      "confidence": "HIGH",
+      "code_sha256": "7d8752c4c7ea34c2c6d04a15aa31a1f25f62848f8c3c82528fd62439c01a225b",
+      "reason": "The subprocess import supports only the fixed Git archive invocation reviewed below."
+    },
+    {
+      "path": "scripts/us09_evaluation_probe.py",
+      "line": 65,
+      "rule": "B105",
+      "severity": "LOW",
+      "confidence": "MEDIUM",
+      "code_sha256": "ce2519213324e0023741a6b9912cd79b422f7ea3a52ddd359a1c13025a79a07d",
+      "reason": "This explicitly fictional signing key is used only with TESTING=True and a temporary fictional database; it is not a deployed credential."
+    },
+    {
+      "path": "scripts/us09_evaluation_probe.py",
+      "line": 160,
+      "rule": "B603",
+      "severity": "LOW",
+      "confidence": "HIGH",
+      "code_sha256": "63edf96a155f3752a0d932ded49f3eea1b6833312dd4c9c515578b6fada7d706",
+      "reason": "Arguments are a list with no shell; the commit is selected from the constant COMMITS allowlist and the repository path comes from __file__."
+    },
+    {
+      "path": "scripts/us09_evaluation_probe.py",
+      "line": 160,
+      "rule": "B607",
+      "severity": "LOW",
+      "confidence": "HIGH",
+      "code_sha256": "63edf96a155f3752a0d932ded49f3eea1b6833312dd4c9c515578b6fada7d706",
+      "reason": "Git is located through the developer PATH for Windows/Linux portability. This local probe requires a trusted PATH; no caller-controlled executable or request input is accepted."
+    }
+  ]
+}

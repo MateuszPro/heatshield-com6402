@@ -1,4 +1,4 @@
-"""Phase 1 database integrity regressions, independent of API input validation.
+"""Database integrity regressions, independent of API input validation.
 
 Raw SQLite writes exercise both INSERT and UPDATE against the application's
 actual schema. Every case uses fictional data in the shared isolated database.

@@ -13,6 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 from backend.heatshield_api.db import normalise_schema_sql
+from backend.sqlite_connections import configure_sqlite_writer
 from db_migrations.versions.hs_0001_initial_schema import BASELINE_DDL, revision
 
 BASELINE_REVISION = revision
@@ -158,7 +159,7 @@ def migrate(path):
     # mode=rw cannot create a database accidentally; as_uri escapes # and ?.
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)) as connection:
         try:
-            connection.execute("PRAGMA foreign_keys = ON")
+            configure_sqlite_writer(connection)
             connection.execute("PRAGMA synchronous = FULL")
             if connection.execute("PRAGMA journal_mode").fetchone()[0] in ("off", "memory"):
                 raise RuntimeError("A durable SQLite journal is required for migration.")

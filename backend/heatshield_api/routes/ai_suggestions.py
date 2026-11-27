@@ -21,9 +21,14 @@ import json
 from flask import Blueprint, current_app, g, jsonify, request
 from sqlalchemy import select
 
+from backend.timestamps import next_version, utc_now
+
 from ..auth import require_permission
 from ..db import get_session, transaction
-from ..models import AiSuggestion, Booking, SupportRequest
+from ..errors import ApplicationError
+from ..models import AiSuggestion, SupportRequest
+from ..request_values import CATEGORIES, PRIORITIES, OPEN_REQUEST_STATUSES, choices_message
+from ..validation import unicode_text_problem
 from ..services.ai_suggestion_service import (
     MAX_SUPPORT_OPTION_LENGTH,
     AiUnavailableError,
@@ -35,11 +40,8 @@ from ..services.ai_suggestion_service import (
     safety_flags,
 )
 from ..services.audit_service import record_audit_event
-from ..services.request_audit_service import record_request_changes
-from .requests import (
-    CATEGORIES, PRIORITIES, choices_message, error_response, find_request, newer_than,
-    request_not_found, utc_now,
-)
+from ..services.request_service import apply_request_changes, find_request
+from .responses import error_response
 from .validation import is_valid_id, parse_path_id
 
 ai_suggestions_bp = Blueprint("ai_suggestions", __name__)
@@ -47,8 +49,21 @@ ai_suggestions_bp = Blueprint("ai_suggestions", __name__)
 ACCEPTED_FIELDS = ("request_id",)
 STATUSES = ("pending", "approved", "rejected")
 # Only requests that still need help are sent to the AI.
-OPEN_STATUSES = ("open", "in_progress")
+OPEN_STATUSES = OPEN_REQUEST_STATUSES
 LIST_PARAMETERS = ("request_id", "status")
+
+
+@ai_suggestions_bp.errorhandler(ApplicationError)
+def request_service_error(error):
+    # Keep this workflow's existing conflict message. Service errors escape the
+    # write transaction before rendering, so partial work is always rolled back.
+    message = ("Cancel the active booking before changing its request category."
+               if error.code == "active_booking_conflict" else str(error))
+    return error_response(message, error.fields, error.http_status, error.code, **error.details)
+
+
+def request_not_found():
+    return error_response("Support request not found.", status=404, code="request_not_found")
 
 
 def validate_body(data):
@@ -128,12 +143,10 @@ def find_pending(session, request_id):
 
 
 def already_pending(existing):
-    return jsonify({"error": {
-        "code": "suggestion_already_pending",
-        "message": "This request already has a pending AI suggestion. "
-                   "Review it before asking for another.",
-        "existing_suggestion_id": existing.id,
-    }}), 409
+    return error_response(
+        "This request already has a pending AI suggestion. Review it before asking for another.",
+        status=409, code="suggestion_already_pending", existing_suggestion_id=existing.id,
+    )
 
 
 def request_changed():
@@ -361,6 +374,9 @@ def clean_text(value, max_length):
         return None, "Must not be blank."
     if len(text) > max_length:
         return None, f"Must be at most {max_length} characters."
+    problem = unicode_text_problem(text)
+    if problem:
+        return None, problem
     return text, None
 
 
@@ -456,7 +472,7 @@ def edit_ai_suggestion(suggestion_id):
         row.edited_by = g.staff_user_id
         # Always later than the previous version, even within one millisecond,
         # because edited_at is the version that staff send back.
-        row.edited_at = newer_than(row.edited_at or row.created_at)
+        row.edited_at = next_version(row.edited_at or row.created_at)
         session.flush()
         # Free text written by staff is never copied into the audit log, so an
         # edit of the support option alone is kept only in edited_by/edited_at.
@@ -545,32 +561,8 @@ def approve_ai_suggestion(suggestion_id):
                 code="request_changed",
             )
 
-        changes = {
-            field: value for field, value in approved.items()
-            if getattr(support_request, field) != value
-        }
-        # The same rule as PATCH /api/requests/{id}, under the same write lock.
-        if changes.get("category", "cooling_space") != "cooling_space":
-            active_booking = session.scalar(select(Booking.id).where(
-                Booking.request_id == support_request.id, Booking.status == "active",
-            ))
-            if active_booking is not None:
-                return error_response(
-                    "Cancel the active booking before changing its request category.",
-                    status=409,
-                    code="active_booking_conflict",
-                )
-
-        if changes:
-            before = {field: getattr(support_request, field) for field in changes}
-            for field, value in changes.items():
-                setattr(support_request, field, value)
-            support_request.updated_at = newer_than(support_request.updated_at)
-            session.flush()
-            record_request_changes(
-                session, support_request.id,
-                before=before, after=dict(changes), changed_private_fields=[],
-            )
+        # Participate in this approval transaction; never start a nested one.
+        apply_request_changes(session, support_request, approved)
 
         row.status = "approved"
         row.reviewed_by = g.staff_user_id

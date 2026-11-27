@@ -24,6 +24,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateIndex, CreateTable
 
+from backend.sqlite_connections import configure_sqlite_writer
+
 from .models import Base
 from .sqlite_integrity import AUDIT_HISTORY_TRIGGERS, DUPLICATE_REVIEW_HISTORY_TRIGGERS
 
@@ -158,7 +160,7 @@ def init_db(app):
     def configure_connection(connection, _record):
         # Disable sqlite3's implicit BEGIN: SQLAlchemy controls every boundary.
         connection.isolation_level = None
-        connection.execute('PRAGMA foreign_keys = ON')
+        configure_sqlite_writer(connection)
         connection.create_function(
             'heatshield_casefold', 1, unicode_casefold, deterministic=True,
         )

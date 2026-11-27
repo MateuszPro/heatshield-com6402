@@ -1,6 +1,6 @@
 """Inspect implemented ORM indexes on fresh and normally reopened databases.
 
-The original RED assertions remain unchanged. Neither fixture case installs
+Neither fixture case installs
 index DDL: normal Flask initialisation must create or validate the real schema.
 """
 
@@ -95,7 +95,7 @@ def assert_index(connection, name, columns, *, unique, predicate):
     ),
     ids=("active-centre", "complete-request-history", "reassignment-queue"),
 )
-def test_proposed_booking_indexes_have_exact_columns_and_predicates(
+def test_booking_indexes_have_exact_columns_and_predicates(
     index_database, name, columns, predicate,
 ):
     assert_index(index_database, name, columns, unique=False, predicate=predicate)
