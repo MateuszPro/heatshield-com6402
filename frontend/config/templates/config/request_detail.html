@@ -3,17 +3,14 @@
 
 {% block title %}Request details · HeatShield{% endblock %}
 
-{% block content %}
-  <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3 mb-4">
-    <div>
-      <h1 class="h2 mb-1">
-        {% if record %}Request #{{ record.id }}{% else %}Request details{% endif %}
-      </h1>
-      <p class="text-secondary mb-0">Review request information and update its status.</p>
-    </div>
+{% block header_label %}Support requests{% endblock %}
+{% block header_title %}{% if record %}Request #{{ record.id }}{% else %}Request details{% endif %}{% endblock %}
+{% block header_description %}Review request information and update its status.{% endblock %}
+{% block header_actions %}
     <a class="btn btn-outline-secondary" href="{% url 'request-list' %}">Back to all requests</a>
-  </div>
+{% endblock %}
 
+{% block content %}
   {% if error %}
     <div class="alert alert-danger" role="alert" id="update-error">{{ error }}</div>
   {% endif %}
@@ -30,7 +27,7 @@
   {% if record %}
     <div class="row g-4">
       <div class="col-12 col-lg-8">
-        <section class="card request-card h-100" aria-labelledby="details-heading">
+        <section class="card request-card" aria-labelledby="details-heading">
           <div class="card-body p-4">
             <h2 class="h5 mb-4" id="details-heading">Request information</h2>
             <dl class="row details-list mb-0">

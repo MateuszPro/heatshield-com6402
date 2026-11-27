@@ -1,58 +1,71 @@
 {% load tz %}
-{% if item.flagged %}
-  <div class="alert alert-warning" role="alert">
+{% if show_flags and item.flagged %}
+  <div class="alert alert-warning ai-flag-alert" role="alert">
     <strong>Safety flags:</strong>
     <ul class="mb-2">{% for flag in item.safety_flags %}<li>{{ flag.label }}</li>{% endfor %}</ul>
-    <span>Staff must replace the support option and explicitly confirm the values before approval. Flags help review; they do not prove that unflagged text is safe.</span>
+    <span>Staff must enter a support option and explicitly confirm the values before approval. Flags help review; they do not prove that unflagged text is safe.</span>
   </div>
 {% endif %}
-<p class="small text-secondary">Contact details in AI-written text are shown as <code>[email removed]</code> or <code>[phone number removed]</code>; the stored text is unchanged.</p>
-<h4 class="h6">Original suggestion</h4>
-<dl class="row details-list">
-  <dt class="col-sm-4">Summary</dt>
-  <dd class="col-sm-8">{{ item.data.summary|linebreaksbr }}</dd>
-  <dt class="col-sm-4">Category</dt>
-  <dd class="col-sm-8">{{ item.category }}</dd>
-  <dt class="col-sm-4">Priority</dt>
-  <dd class="col-sm-8">{{ item.priority }}</dd>
-  <dt class="col-sm-4">Reason</dt>
-  <dd class="col-sm-8">{{ item.data.reason|linebreaksbr }}</dd>
-  <dt class="col-sm-4">Support option</dt>
-  <dd class="col-sm-8">{{ item.data.support_option|linebreaksbr }}</dd>
-  <dt class="col-sm-4">Missing information</dt>
-  <dd class="col-sm-8">
-    {% if item.data.missing_information %}
-      <ul class="mb-0">{% for missing in item.data.missing_information %}<li>{{ missing }}</li>{% endfor %}</ul>
-    {% else %}None identified{% endif %}
-  </dd>
-  <dt class="col-sm-4">Output source</dt>
-  <dd class="col-sm-8">{{ item.source }}</dd>
-  <dt class="col-sm-4">Created</dt>
-  <dd class="col-sm-8">{{ item.created|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
-</dl>
-<h4 class="h6">Staff amendments</h4>
-{% if item.data.staff_values is not None %}
+<p class="small text-secondary ai-mask-note">Contact details in AI-written text are shown as <code>[email removed]</code> or <code>[phone number removed]</code>; the stored text is unchanged.</p>
+
+<div class="ai-values-block ai-values-original">
+  <h4 class="h6 ai-values-heading">Original suggestion</h4>
   <dl class="row details-list">
+    <dt class="col-sm-4">Summary</dt>
+    <dd class="col-sm-8">{{ item.data.summary|linebreaksbr }}</dd>
     <dt class="col-sm-4">Category</dt>
-    <dd class="col-sm-8">{{ item.staff_category }}</dd>
+    <dd class="col-sm-8">{{ item.category }}</dd>
     <dt class="col-sm-4">Priority</dt>
-    <dd class="col-sm-8">{{ item.staff_priority }}</dd>
+    <dd class="col-sm-8">{{ item.priority }}</dd>
+    <dt class="col-sm-4">Reason</dt>
+    <dd class="col-sm-8">{{ item.data.reason|linebreaksbr }}</dd>
     <dt class="col-sm-4">Support option</dt>
-    <dd class="col-sm-8">{{ item.data.staff_values.support_option|default_if_none:"Not amended"|default:"Not amended"|linebreaksbr }}</dd>
-    <dt class="col-sm-4">Edited by</dt>
-    <dd class="col-sm-8">{{ item.data.edited_by|default_if_none:"Unavailable" }}</dd>
-    <dt class="col-sm-4">Edited at</dt>
-    <dd class="col-sm-8">{{ item.edited|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
+    <dd class="col-sm-8">{{ item.data.support_option|linebreaksbr }}</dd>
+    <dt class="col-sm-4">Missing information</dt>
+    <dd class="col-sm-8">
+      {% if item.data.missing_information %}
+        <ul class="mb-0">{% for missing in item.data.missing_information %}<li>{{ missing }}</li>{% endfor %}</ul>
+      {% else %}None identified{% endif %}
+    </dd>
+    {% if show_source %}
+      <dt class="col-sm-4">Output source</dt>
+      <dd class="col-sm-8">{{ item.source }}</dd>
+    {% endif %}
+    <dt class="col-sm-4">Created</dt>
+    <dd class="col-sm-8">{{ item.created|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
   </dl>
-{% else %}
-  <p>No staff amendments.</p>
+</div>
+
+<div class="ai-values-block ai-values-amendments">
+  <h4 class="h6 ai-values-heading">Staff amendments</h4>
+  {% if item.data.staff_values is not None %}
+    <dl class="row details-list">
+      <dt class="col-sm-4">Category</dt>
+      <dd class="col-sm-8">{{ item.staff_category }}</dd>
+      <dt class="col-sm-4">Priority</dt>
+      <dd class="col-sm-8">{{ item.staff_priority }}</dd>
+      <dt class="col-sm-4">Support option</dt>
+      <dd class="col-sm-8">{{ item.data.staff_values.support_option|default_if_none:"Not amended"|default:"Not amended"|linebreaksbr }}</dd>
+      <dt class="col-sm-4">Edited by</dt>
+      <dd class="col-sm-8">{{ item.data.edited_by|default_if_none:"Unavailable" }}</dd>
+      <dt class="col-sm-4">Edited at</dt>
+      <dd class="col-sm-8">{{ item.edited|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
+    </dl>
+  {% else %}
+    <p>No staff amendments.</p>
+  {% endif %}
+</div>
+
+{% if show_effective %}
+  <div class="ai-values-block ai-values-effective">
+    <h4 class="h6 ai-values-heading">Effective values for approval</h4>
+    <dl class="row details-list mb-0">
+      <dt class="col-sm-4">Category</dt>
+      <dd class="col-sm-8">{{ item.effective_category }}</dd>
+      <dt class="col-sm-4">Priority</dt>
+      <dd class="col-sm-8">{{ item.effective_priority }}</dd>
+      <dt class="col-sm-4">Support option</dt>
+      <dd class="col-sm-8">{{ item.effective_support_option|linebreaksbr }}</dd>
+    </dl>
+  </div>
 {% endif %}
-<h4 class="h6">Effective values for approval</h4>
-<dl class="row details-list">
-  <dt class="col-sm-4">Category</dt>
-  <dd class="col-sm-8">{{ item.effective_category }}</dd>
-  <dt class="col-sm-4">Priority</dt>
-  <dd class="col-sm-8">{{ item.effective_priority }}</dd>
-  <dt class="col-sm-4">Support option</dt>
-  <dd class="col-sm-8">{% if item.data.staff_values and item.data.staff_values.support_option %}{{ item.data.staff_values.support_option|linebreaksbr }}{% else %}{{ item.data.support_option|linebreaksbr }}{% endif %}</dd>
-</dl>
