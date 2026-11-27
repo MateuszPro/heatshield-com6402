@@ -233,7 +233,9 @@ def test_api_validation_error_is_shown_on_details_page(
     assert b"Choose a supported status" in response.content
     assert b'aria-invalid="true"' in response.content
     assert b'status-help update-error field-errors' in response.content
-    assert b'<option value="resolved" selected>' in response.content
+    # A rejected update must leave the persisted status selected.
+    assert b'<option value="open" selected>' in response.content
+    assert b'<option value="resolved" selected>' not in response.content
 
 
 def test_booking_conflict_is_shown_on_status_update(client, fictional_request):
@@ -248,7 +250,9 @@ def test_booking_conflict_is_shown_on_status_update(client, fictional_request):
 
     assert response.status_code == 409
     assert b"Active bookings prevent this update." in response.content
-    assert b'<option value="resolved" selected>' in response.content
+    # A rejected update must leave the persisted status selected.
+    assert b'<option value="open" selected>' in response.content
+    assert b'<option value="resolved" selected>' not in response.content
     assert b"Save status" in response.content
 
 
