@@ -323,11 +323,12 @@ requires decomposition for the current workflows.
 ## Versioned integrity upgrade
 
 The frozen revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI
-suggestions), `hs_0003` (capacity/status/priority constraints), then `hs_0004`
-(structured opening hours and booking indexes). Released definitions are not
-rewritten when current models change. Each upgrade validates its exact
-predecessor schema and historical records before rebuilding dependent tables.
-Incompatible values are rejected rather than rounded, truncated or repaired.
+suggestions), `hs_0003` (capacity/status/priority constraints), `hs_0004`
+(structured opening hours and booking indexes), then `hs_0005` (US10c emergency
+flags). Released definitions are not rewritten when current models change. Each
+upgrade validates its exact predecessor schema and historical records before
+rebuilding dependent tables. Incompatible values are rejected rather than rounded,
+truncated or repaired.
 
 The Alembic environment owns one `BEGIN IMMEDIATE` transaction through the
 revision update, keeping foreign keys enabled. Temporary snapshots verify all
@@ -339,7 +340,7 @@ UTF-8 are rejected. A failure rolls back schema, data and revision together.
 The [persistence decision](decisions/sqlalchemy-orm.md#versioned-schema-changes)
 describes each revision's validation and rebuilding procedure.
 
-Registration recognises exact frozen unversioned `hs_0001` through `hs_0004`
+Registration recognises exact frozen unversioned `hs_0001` through `hs_0005`
 schemas and assigns the matching revision. It rechecks schema and integrity
 under the write lock before stamping. Unknown schemas remain rejected; an
 old schema must not be stamped at the current head to bypass an upgrade.
@@ -351,8 +352,15 @@ schemas, incompatible historical data and automatic downgrades require a
 separate reviewed plan. See the [README procedure](../README.md#versioned-flask-database-migrations)
 and [persistence decision](decisions/sqlalchemy-orm.md). Successful isolated
 tests do not establish that the demonstration database has been migrated.
-André's emergency migration is planned as `hs_0005`, following this combined
-revision; it is not part of this implementation.
+`hs_0005` (US10c) follows `hs_0004` in the same way. It validates the frozen
+`hs_0004` schema, then rebuilds support requests to add `description_revision`
+(1 for every existing request, with a named check); bookings, duplicate reviews
+and AI suggestions are rebuilt with it because they reference support requests.
+Audit logs and cooling centres are not rebuilt. It creates `emergency_flags`
+with its indexes and immutability triggers and raises an open flag for each
+open or in-progress, undeleted request whose description matches the word
+patterns frozen in the migration (group names only, no audit entries). The
+same record, storage-type, sequence and rollback checks apply.
 
 ## Integrity verification
 

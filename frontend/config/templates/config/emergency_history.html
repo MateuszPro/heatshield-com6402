@@ -1,0 +1,51 @@
+{% load tz %}
+<section class="card request-card mt-4 emergency-history-card" aria-labelledby="emergency-history-heading">
+  <div class="card-body p-4">
+    <h2 class="h5" id="emergency-history-heading">Emergency review history</h2>
+    {% if emergency_history_state == "unsupported" %}
+      <p class="text-secondary mb-0">Emergency review history is not available with the connected backend. This does not mean no flag exists.</p>
+    {% elif emergency_history_state == "unavailable" %}
+      <p class="alert alert-warning mb-0" role="alert">{{ emergency_history_error }}</p>
+    {% elif emergency_history_state == "empty" %}
+      <p class="text-secondary mb-0">No emergency flags have been recorded for this request. This does not mean the request is safe.</p>
+    {% else %}
+      <details class="emergency-history">
+        <summary>View {{ emergency_history|length }} emergency review record{{ emergency_history|length|pluralize }}</summary>
+        <div class="emergency-history-list">
+          {% for flag in emergency_history %}
+            <article class="emergency-history-item" aria-labelledby="emergency-flag-{{ flag.id }}">
+              <div class="emergency-history-heading">
+                <h3 class="h6 mb-0" id="emergency-flag-{{ flag.id }}">Emergency flag #{{ flag.id }}</h3>
+                <span class="emergency-status emergency-status-{{ flag.status }}">{{ flag.status|title }}</span>
+              </div>
+              <dl class="row details-list mb-0">
+                <dt class="col-sm-4">Matched indicators</dt>
+                <dd class="col-sm-8">{{ flag.group_labels|join:", " }}</dd>
+                <dt class="col-sm-4">Raised</dt>
+                <dd class="col-sm-8">{{ flag.raised_display|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
+                <dt class="col-sm-4">Raised for description version</dt>
+                <dd class="col-sm-8">{{ flag.raised_for_revision }}</dd>
+                {% if flag.status == "open" %}
+                  <dt class="col-sm-4">Decision</dt>
+                  <dd class="col-sm-8">No decision recorded yet.</dd>
+                {% else %}
+                  <dt class="col-sm-4">Reviewed by</dt>
+                  <dd class="col-sm-8">{{ flag.closed_by|default:"Unavailable" }}</dd>
+                  <dt class="col-sm-4">Reviewed</dt>
+                  <dd class="col-sm-8">{{ flag.closed_display|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
+                  <dt class="col-sm-4">Decision covers description version</dt>
+                  <dd class="col-sm-8">{{ flag.closed_for_revision|default:"Unavailable" }}</dd>
+                  <dt class="col-sm-4">Staff note</dt>
+                  <dd class="col-sm-8">{{ flag.note|default:"No note recorded."|linebreaksbr }}</dd>
+                {% endif %}
+              </dl>
+              {% if flag.revision_message %}
+                <p class="alert alert-warning mt-3 mb-0" role="status">{{ flag.revision_message }}</p>
+              {% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      </details>
+    {% endif %}
+  </div>
+</section>

@@ -25,6 +25,7 @@ from opening_hours_migration_helpers import (
 from scripts.stamp_current_schema import adopt
 
 
+CURRENT_REVISION = "hs_0005"  # US10c emergency flags follow hs_0004.
 NUL_HOURS = "09:00-18:00\x00hidden"
 
 
@@ -434,6 +435,11 @@ def test_migrated_schema_matches_fresh_orm_and_fresh_alembic_databases(
         return {key: value for key, value in snapshot(path)["schema"].items()
                 if value[0] != "alembic_version"}
 
+    # The frozen comparison stays at the selected revision; today's ORM also
+    # includes hs_0005 (US10c), so it is compared after both reach the current head.
+    assert business_schema(migration_database) == business_schema(alembic_path)
+    for path in (migration_database, alembic_path):
+        command.upgrade(migration_config(path), CURRENT_REVISION)
     assert business_schema(migration_database) == business_schema(orm_path) == business_schema(alembic_path)
     for path in (migration_database, orm_path, alembic_path):
         assert_integrity(path)

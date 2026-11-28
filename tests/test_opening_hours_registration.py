@@ -72,7 +72,7 @@ def unversioned_integrity_database(tmp_path):
     return path
 
 
-def test_structured_orm_schema_is_registered_as_hs0004_not_hs0003(app, db_path):
+def test_structured_orm_schema_is_registered_at_the_current_revision_not_hs0003(app, db_path):
     with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.execute(
             "INSERT INTO cooling_centres "
@@ -83,7 +83,8 @@ def test_structured_orm_schema_is_registered_as_hs0004_not_hs0003(app, db_path):
     adopt(db_path)
     assert business_state(db_path) == before_state
     with closing(sqlite3.connect(db_path)) as connection:
-        assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("hs_0004",)]
+        # The current ORM also has the US10c tables of hs_0005, which follows hs_0004.
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [("hs_0005",)]
 
 
 def test_partially_structured_schema_cannot_be_registered_as_hs0004(app, db_path):

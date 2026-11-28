@@ -204,6 +204,65 @@ class SuggestionRejectionForm(forms.Form):
         return cleaned
 
 
+EMERGENCY_OUTCOMES = (
+    ("escalated", "Record escalation"),
+    ("dismissed", "Dismiss flag"),
+)
+
+
+class EmergencyCloseForm(forms.Form):
+    """Record a simulated escalation or dismissal for one flag."""
+
+    flag_id = forms.IntegerField(min_value=1, widget=forms.HiddenInput())
+    outcome = forms.ChoiceField(
+        label="Decision",
+        choices=EMERGENCY_OUTCOMES,
+        error_messages={"invalid_choice": "Choose escalation or dismissal."},
+    )
+    note = forms.CharField(
+        label="Staff note",
+        max_length=500,
+        min_length=1,
+        strip=True,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        error_messages={
+            "required": "Enter a staff note.",
+            "min_length": "Enter a staff note.",
+            "max_length": "The staff note must be 500 characters or fewer.",
+        },
+    )
+    expected_request_updated_at = forms.CharField(widget=forms.HiddenInput())
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            if isinstance(field.widget, forms.HiddenInput):
+                continue
+            field.widget.attrs["class"] = (
+                "form-select" if isinstance(field.widget, forms.Select) else "form-control"
+            )
+        note = self.fields["note"]
+        note.widget.attrs.update({
+            "aria-describedby": "emergency-note-help",
+            "placeholder": "Record what you checked or did outside HeatShield.",
+        })
+        if self.is_bound:
+            for name in self.errors:
+                if name in self.fields and not isinstance(
+                    self.fields[name].widget, forms.HiddenInput
+                ):
+                    self.fields[name].widget.attrs.update({
+                        "aria-invalid": "true",
+                        "aria-describedby": f"id_{name}_error emergency-note-help",
+                    })
+
+    def clean_note(self):
+        value = self.cleaned_data["note"].strip()
+        if not value:
+            raise forms.ValidationError("Enter a staff note.")
+        return value
+
+
 class BookingForm(forms.Form):
     request_id = forms.IntegerField(label="Support request")
     centre_id = forms.IntegerField(label="Cooling centre")

@@ -11,6 +11,10 @@
       "source_sha256": "0a8f64edf33c2e1ea4270c692fc371a7f65a539e00c948d037dcf937117373e1",
       "reason": "Released migration: fixed table names and columns from the completely validated frozen predecessor schema are used inside the existing write transaction. Converted opening times and IDs use bound parameters. The migration must remain unchanged."
     },
+    "db_migrations/versions/hs_0005_emergency_flags.py": {
+      "source_sha256": "0f6f1972b06dedac7e0cc03eb14e27692df5287d10c151138473abd5113572ee",
+      "reason": "US10c migration: table names and column lists are frozen constants checked against the completely validated hs_0004 schema inside the Alembic write transaction before any interpolation. Resident values are copied in SQL, never interpolated; the backfill matches descriptions in Python and inserts flags with bound parameters."
+    },
     "scripts/check_format.py": {
       "source_sha256": "7a60e1d103eb9cf5965ee4adfbcee214d8b72a40291233bcf91095795796587b",
       "reason": "Quality runner invokes only the current Python interpreter with a fixed Ruff module/argument list, shell=False and repository-root working directory. It does not execute caller-supplied command text or select an executable from PATH. Baseline paths and report paths are validated before exemption matching."
@@ -240,6 +244,51 @@
       "confidence": "HIGH",
       "code_sha256": "63edf96a155f3752a0d932ded49f3eea1b6833312dd4c9c515578b6fada7d706",
       "reason": "Git is located through the developer PATH for Windows/Linux portability. This local probe requires a trusted PATH; no caller-controlled executable or request input is accepted."
+    },
+    {
+      "path": "db_migrations/versions/hs_0005_emergency_flags.py",
+      "line": 263,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "eefa8aa725e55899db28707ad0b584ef7b44b34c7762a794e891604c274c8f47",
+      "reason": "Counts a temp snapshot table named from the frozen table tuple."
+    },
+    {
+      "path": "db_migrations/versions/hs_0005_emergency_flags.py",
+      "line": 265,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "953fc3b6ddbcb27dfeafd60f1761dc3dc582768a4d6a1223c630395b2c8b1582",
+      "reason": "Counts the rebuilt main table named from the frozen table tuple."
+    },
+    {
+      "path": "db_migrations/versions/hs_0005_emergency_flags.py",
+      "line": 276,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "96175dc51d54ffdf383d49fd48d326d83e82df00f4f08669756652a8d60f5690",
+      "reason": "Compares rebuilt and snapshot rows; table names come from the frozen tuple and the column predicate from the validated frozen column list."
+    },
+    {
+      "path": "db_migrations/versions/hs_0005_emergency_flags.py",
+      "line": 341,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "29f63c8acf1d21b745f40f8d28dcc2fe154c9a46141fc7d7b606239f25968a7b",
+      "reason": "Creates and fills a temp snapshot table; table and column names come from the frozen tuple and the fully validated predecessor schema."
+    },
+    {
+      "path": "db_migrations/versions/hs_0005_emergency_flags.py",
+      "line": 353,
+      "rule": "B608",
+      "severity": "MEDIUM",
+      "confidence": "LOW",
+      "code_sha256": "90fbb8285a87fe13d56963a7b3f0a733d2a05a80e7e5f0514c0bb0533e951bca",
+      "reason": "Copies snapshot rows back; table and column names come from the frozen tuple and the fully validated predecessor schema."
     }
   ]
 }

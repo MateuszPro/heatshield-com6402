@@ -405,8 +405,8 @@ def test_application_uses_migrated_records_and_new_fields(legacy_path):
     config.attributes['database_path'] = str(legacy_path)
     command.upgrade(config, 'hs_0003')
     assert query(legacy_path, 'SELECT version_num FROM alembic_version') == [('hs_0003',)]
-    command.upgrade(config, 'hs_0004')
-    assert query(legacy_path, 'SELECT version_num FROM alembic_version') == [('hs_0004',)]
+    command.upgrade(config, 'hs_0005')
+    assert query(legacy_path, 'SELECT version_num FROM alembic_version') == [('hs_0005',)]
     app = create_app({
         'TESTING': True, 'DATABASE': str(legacy_path),
         'API_JWT_SECRET': 'fictional-migration-test-secret-not-for-production',

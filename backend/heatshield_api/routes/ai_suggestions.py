@@ -40,6 +40,7 @@ from ..services.ai_suggestion_service import (
     safety_flags,
 )
 from ..services.audit_service import record_audit_event
+from ..services.emergency_service import emergency_review_required, has_open_flag
 from ..services.request_service import apply_request_changes, find_request
 from .responses import error_response
 from .validation import is_valid_id, parse_path_id
@@ -529,6 +530,11 @@ def approve_ai_suggestion(suggestion_id):
         row, support_request, error = load_pending(session, suggestion_id, data[VERSION_FIELD])
         if error:
             return error
+        # US10c: a person must review an open emergency flag before any approval.
+        # Checked inside this write transaction, before the other approval rules,
+        # as the most urgent problem.
+        if has_open_flag(session, support_request.id):
+            raise emergency_review_required("approving an AI suggestion")
         approved = {field: effective(row, field) for field in ("category", "priority")}
         if None in approved.values():
             return error_response(

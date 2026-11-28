@@ -1,6 +1,7 @@
 import pytest
 
 from backend.heatshield_api import create_app
+from db_helpers import as_stored
 
 URL = "/api/requests"
 REQUIRED_FIELDS = ["resident_name", "phone_number", "town_city", "area", "category"]
@@ -74,7 +75,7 @@ def test_valid_request_is_saved_in_sqlite(client, valid_payload, saved_requests)
     assert rows[0]["resident_name"] == "Test Resident"
     assert rows[0]["category"] == "cooling_space"
     assert rows[0]["status"] == "open"
-    assert rows == [{**created, "deleted_at": None}]
+    assert rows == [as_stored(created)]
 
 
 def test_saved_request_persists_for_a_new_app_instance(
