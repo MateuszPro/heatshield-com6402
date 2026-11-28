@@ -3567,7 +3567,7 @@
           "Emergency flags"
         ],
         "summary": "Read a request's emergency-flag history",
-        "description": "Requires `requests:read`. US10c. Returns every flag for the request, newest first, including staff notes. A deleted or unknown request returns 404.",
+        "description": "Requires `requests:read`. US10c. Returns every flag for the request, newest first, including staff notes. A deleted or unknown request returns 404. Every response, including errors, uses Cache-Control: no-store because flag records can include staff notes.",
         "x-required-permissions": [
           "requests:read"
         ],
@@ -3627,6 +3627,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
               }
@@ -3652,6 +3661,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
               }
@@ -3677,6 +3695,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
               }
@@ -3704,7 +3731,7 @@
           "Emergency flags"
         ],
         "summary": "Escalate or dismiss an open emergency flag",
-        "description": "Requires `requests:write`. US10c. Closes an open flag with an outcome and a note. Escalation is simulated: HeatShield contacts no one and gives no medical advice. Closing writes only the flag and an `emergency_flag.closed` audit entry (outcome only, never the note) in one transaction; the request and its `updated_at` do not change, so a pending AI suggestion stays valid.",
+        "description": "Requires `requests:write`. US10c. Closes an open flag with an outcome and a note. Escalation is simulated: HeatShield contacts no one and gives no medical advice. Closing writes only the flag and an `emergency_flag.closed` audit entry (outcome only, never the note) in one transaction; the request and its `updated_at` do not change, so a pending AI suggestion stays valid. Every response, including errors, uses Cache-Control: no-store because flag records can include staff notes.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -3760,6 +3787,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
               }
@@ -3788,6 +3824,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
               }
@@ -3821,6 +3866,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
               }
@@ -3854,6 +3908,15 @@
               }
             },
             "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
               }

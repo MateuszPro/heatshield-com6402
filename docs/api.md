@@ -185,6 +185,8 @@ This section is the contract agreed by the team on 27 November 2026 (PR #38), no
 
 **Flag history.** `GET /api/requests/{id}/emergency-flags` (`requests:read`) returns `{count, results}`: every flag for the request, newest first, with the fields above plus `note`. A deleted or unknown request returns `404 request_not_found`.
 
+Both emergency-flag endpoints can return staff notes, so every response from them, including errors and authentication failures, has `Cache-Control: no-store`, as for request detail and duplicate review.
+
 **Closing a flag.** `POST /api/emergency-flags/{id}/close` (`requests:write`) takes:
 
 ```json

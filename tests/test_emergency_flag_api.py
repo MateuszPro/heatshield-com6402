@@ -577,6 +577,42 @@ def test_closing_needs_write_permission(app, client, urgent, db_path):
     assert stored_flags(db_path)[0]["status"] == "open"
 
 
+# --- Private responses ---------------------------------------------------------------
+# Flag history and close responses can carry staff notes, so every response from
+# these endpoints, including errors and authentication failures, is not cached.
+
+
+def test_flag_history_and_close_responses_are_never_cached(
+    app, authorised_client, urgent
+):
+    anonymous = app.test_client()
+    request_id = urgent["id"]
+    current = read_request(authorised_client, request_id)
+    history_url = f"/api/requests/{request_id}/emergency-flags"
+    close_url = f"/api/emergency-flags/{current['emergency']['id']}/close"
+    close_body = {
+        "outcome": "escalated",
+        "note": NOTE,
+        "expected_request_updated_at": current["updated_at"],
+    }
+
+    # Built in order: the 409 comes from closing the same flag a second time.
+    responses = [
+        (200, authorised_client.get(history_url)),
+        (404, authorised_client.get("/api/requests/999999/emergency-flags")),
+        (401, anonymous.get(history_url)),
+        (400, authorised_client.post(close_url, json={"outcome": "unknown"})),
+        (401, anonymous.post(close_url, json=close_body)),
+        (200, authorised_client.post(close_url, json=close_body)),
+        (409, authorised_client.post(close_url, json=close_body)),
+    ]
+    for status, response in responses:
+        assert response.status_code == status, response.get_json()
+        assert response.headers.get("Cache-Control") == "no-store", (
+            response.request.path
+        )
+
+
 # --- Operations blocked while a flag is open -----------------------------------------
 
 

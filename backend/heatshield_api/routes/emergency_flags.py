@@ -21,6 +21,15 @@ from .validation import parse_path_id
 emergency_flags_bp = Blueprint("emergency_flags", __name__)
 
 
+@emergency_flags_bp.after_request
+def prevent_cached_flag_responses(response):
+    # Flag history and close responses can carry staff notes, so they follow the
+    # private no-store policy of request detail and duplicate review, including
+    # validation errors and authentication failures.
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def request_not_found():
     return error_response("Support request not found.", None, 404, "request_not_found")
 
