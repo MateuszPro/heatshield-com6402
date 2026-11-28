@@ -172,7 +172,7 @@ This section is the contract agreed by the team on 27 November 2026 (PR #38), no
 
 `outcome` is `escalated` (staff record what they did outside the system) or `dismissed` (a false alarm). `note` is required for both, trimmed, 1–500 characters. The server records the staff identity, the time and the request's current `description_revision` as `closed_for_revision`; the client does not send a revision. Success returns `200` with the closed flag. Closing writes only the flag and an audit entry, in one transaction; the request and its `updated_at` do not change, so a pending AI suggestion stays valid. The audit entry never contains the note, and the note is never sent to the AI.
 
-Errors use the usual shape: `400 invalid_request` (missing or unknown `outcome`, missing or invalid note or `expected_request_updated_at`; `error.fields` says which), `401`/`403` as for other endpoints, `404 flag_not_found` or `404 request_not_found` (deleted request), `409 request_changed` if the request changed since staff read it, and `409 flag_not_open` if the flag was already closed.
+Errors use the usual shape: `400 invalid_request` (missing or unknown `outcome`, missing or invalid note or `expected_request_updated_at`, or an unknown field; `error.fields` says which), `401`/`403` as for other endpoints, `404 flag_not_found` or `404 request_not_found` (deleted request), `409 request_changed` if the request changed since staff read it, and `409 flag_not_open` if the flag was already closed.
 
 **Operations blocked while a flag is open**, each with `409 emergency_review_required`, so an open flag cannot be hidden by another action:
 
@@ -186,17 +186,17 @@ Staff close the flag first; the request's priority, status and bookings are neve
 
 **Details settled during implementation** (within the agreed contract):
 
-- Approval checks the open flag first, before its other `409`s, because it is the most urgent problem for staff.
+- Approval checks the open flag as soon as the suggestion is confirmed to be pending and unchanged (`409 suggestion_not_pending` and `409 suggestion_changed` come first), before its other `409`s, because it is the most urgent problem for staff.
 - A `PATCH` that would close the request (`resolved` or `cancelled`) and at the same time adds emergency wording to the description is refused with `409 emergency_review_required`, and nothing is saved, so a new flag cannot be hidden in the same step.
 - The flag check comes after the existing `active_booking_conflict` check on `PATCH` and `DELETE`.
 - On close, `409 flag_not_open` is reported before `409 request_changed`. Invalid IDs return `400 invalid_request`, as for other endpoints.
 - Raising a flag is not audited (it is not a staff action); closing is audited as `emergency_flag.closed` with only `status` and `request_id`.
 
-**Existing data (`hs_0005`).** The migration gives every existing request `description_revision = 1` and raises an open flag for each `open` or `in_progress`, undeleted request whose description matches the patterns frozen in the migration. Resolved, cancelled and deleted requests are not flagged; one that is reopened later is checked then. This backfill policy is proposed by the team and still to be confirmed with the Product Owner.
+**Existing data (`hs_0005`).** The migration gives every existing request `description_revision = 1` and raises an open flag for each `open` or `in_progress`, undeleted request whose description matches the patterns frozen in the migration. Resolved, cancelled and deleted requests are not flagged; one that is reopened later is checked then. This backfill policy is the team's decision (proposal v3, agreed on 27 November 2026).
 
-**Limitations.** The patterns are fixed English phrases matched as whole words, ignoring case, spacing and curly apostrophes. They miss other wording, misspellings and other languages, and they can flag text that only mentions a phrase (for example "no ambulance needed"). A flag is a prompt for a person, not a diagnosis. Nothing notifies staff outside HeatShield: open flags are shown first in the list, and Django must display them.
+**Limitations.** The patterns are fixed English phrases matched as whole words, ignoring case, spacing and curly apostrophes. They miss other wording, misspellings and other languages, and they can flag text that only mentions a phrase (for example "no ambulance needed"). An open flag keeps the groups matched when it was raised; if the description changes before the flag is closed, staff must read the current text. A flag is a prompt for a person, not a diagnosis. Nothing notifies staff outside HeatShield: open flags are shown first in the list, and Django must display them.
 
-**Still to confirm with the Product Owner:** the exact wording groups, whether dismissing should need a more senior permission than `requests:write`, whether over-flagging is acceptable, and the backfill policy above. Answers may change the patterns, not the fields or endpoints above.
+**Still to confirm with the Product Owner** (questions sent on 27 November 2026): whether the seven wording groups are right; whether over-flagging is acceptable; whether recording an escalation with a short note is enough as the simulated escalation step; whether dismissing should need a more senior permission than `requests:write` (a note is already required); and whether self-harm wording, out of scope here, should be handled differently. Answers may change the patterns, the close request or its permission; the response fields are not expected to change.
 
 ## Errors, database integrity and privacy
 
