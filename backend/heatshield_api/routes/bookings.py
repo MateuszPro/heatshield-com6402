@@ -11,27 +11,15 @@ from flask import Blueprint, jsonify, request
 
 from ..auth import require_permission
 from ..services.booking_service import BookingError, BookingService
-from .validation import MAX_RECORD_ID as MAX_BOOKING_ID, is_valid_id
+from .responses import error_response
+from .validation import MAX_RECORD_ID as MAX_BOOKING_ID, is_valid_id, parse_path_id
 
 
 bookings_bp = Blueprint("bookings", __name__)
 
 
-def parse_query_id(value):
-    """Read an ASCII decimal ID without converting an oversized number."""
-    if not value or not value.isascii() or not value.isdecimal():
-        return None
-
-    significant = value.lstrip("0")
-    maximum = str(MAX_BOOKING_ID)
-    if (
-        not significant
-        or len(significant) > len(maximum)
-        or (len(significant) == len(maximum) and significant > maximum)
-    ):
-        return None
-
-    return int(significant)
+# Query and path strings share the same ASCII and SQLite range rules.
+parse_query_id = parse_path_id
 
 
 @bookings_bp.post("/api/bookings")
@@ -42,31 +30,16 @@ def create_booking():
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
-        return jsonify({
-            "error": {
-                "code": "invalid_request",
-                "message": "A JSON object is required."
-            }
-        }), 400
+        return error_response("A JSON object is required.")
 
     if set(data) != {"request_id", "centre_id"}:
-        return jsonify({
-            "error": {
-                "code": "invalid_request",
-                "message": "Request ID and centre ID are required."
-            }
-        }), 400
+        return error_response("Request ID and centre ID are required.")
 
     request_id = data["request_id"]
     centre_id = data["centre_id"]
 
     if not is_valid_id(request_id) or not is_valid_id(centre_id):
-        return jsonify({
-            "error": {
-                "code": "invalid_request",
-                "message": f"Both IDs must be integers from 1 to {MAX_BOOKING_ID}."
-            }
-        }), 400
+        return error_response(f"Both IDs must be integers from 1 to {MAX_BOOKING_ID}.")
 
     try:
         booking = BookingService().create_booking(
@@ -75,12 +48,7 @@ def create_booking():
         )
 
     except BookingError as error:
-        return jsonify({
-            "error": {
-                "code": error.code,
-                "message": str(error)
-            }
-        }), error.http_status
+        return error_response(str(error), status=error.http_status, code=error.code)
 
     response = jsonify(booking)
     response.status_code = 201
@@ -92,12 +60,7 @@ def create_booking():
 def invalid_management_request():
     """Return a standard error for invalid booking input."""
 
-    return jsonify({
-        "error": {
-            "code": "invalid_request",
-            "message": "Invalid booking request or filter.",
-        }
-    }), 400
+    return error_response("Invalid booking request or filter.")
 
 
 @bookings_bp.get("/api/bookings")
@@ -152,12 +115,7 @@ def get_booking(booking_id):
         booking = BookingService().get_booking(booking_id)
 
     except BookingError as error:
-        return jsonify({
-            "error": {
-                "code": error.code,
-                "message": str(error),
-            }
-        }), error.http_status
+        return error_response(str(error), status=error.http_status, code=error.code)
 
     return jsonify(booking), 200
 
@@ -179,12 +137,7 @@ def update_booking(booking_id):
         booking = BookingService().cancel_booking(booking_id)
 
     except BookingError as error:
-        return jsonify({
-            "error": {
-                "code": error.code,
-                "message": str(error),
-            }
-        }), error.http_status
+        return error_response(str(error), status=error.http_status, code=error.code)
 
     return jsonify(booking), 200
 
@@ -209,8 +162,6 @@ def reassign_booking(booking_id):
             booking_id, data["new_centre_id"]
         )
     except BookingError as error:
-        return jsonify({
-            "error": {"code": error.code, "message": str(error)}
-        }), error.http_status
+        return error_response(str(error), status=error.http_status, code=error.code)
 
     return jsonify(booking), 200

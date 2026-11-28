@@ -5,11 +5,12 @@
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from backend.heatshield_api.routes import requests as request_routes
+from backend import timestamps
 
 
 @pytest.fixture
@@ -55,7 +56,9 @@ def test_genuine_edit_advances_legacy_version_as_utc(
     with closing(sqlite3.connect(db_path)) as db:
         db.execute("UPDATE support_requests SET updated_at = ?", (previous,))
         db.commit()
-    monkeypatch.setattr(request_routes, "utc_now", lambda: now)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime.fromisoformat(now)
+    monkeypatch.setattr(timestamps, "datetime", clock)
 
     response = authorised_client.patch(
         f"/api/requests/{versioned_request['id']}", json={"priority": "high"}

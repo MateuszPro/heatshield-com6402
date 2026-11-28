@@ -12,6 +12,7 @@ from flask import Blueprint, jsonify, request
 
 from ..auth import require_permission
 from ..services.duplicate_service import DuplicateReviewError, DuplicateService
+from .responses import error_response
 from .validation import is_valid_id, parse_path_id
 
 
@@ -29,7 +30,7 @@ def prevent_cached_reviews(response):
 
 
 def _invalid_request():
-    return jsonify({"error": {"code": "invalid_request", "message": "Invalid request ID or duplicate-review fields."}}), 400
+    return error_response("Invalid request ID or duplicate-review fields.")
 
 
 def _respond(operation):
@@ -37,17 +38,8 @@ def _respond(operation):
     try:
         result = operation()
     except DuplicateReviewError as error:
-        return jsonify({"error": {"code": error.code, "message": str(error)}}), error.http_status
+        return error_response(str(error), status=error.http_status, code=error.code)
     return jsonify(result), 200
-
-
-@duplicates_bp.get("/api/requests/<request_id>")
-@require_permission("requests:read")
-def get_request(request_id):
-    parsed = parse_path_id(request_id)
-    if parsed is None:
-        return _invalid_request()
-    return _respond(lambda: DuplicateService().get_request(parsed))
 
 
 @duplicates_bp.get("/api/requests/<request_id>/duplicate-candidates")
@@ -89,5 +81,5 @@ def create_duplicate_review(request_id):
     try:
         saved, created = DuplicateService().review(parsed, **data)
     except DuplicateReviewError as error:
-        return jsonify({"error": {"code": error.code, "message": str(error)}}), error.http_status
+        return error_response(str(error), status=error.http_status, code=error.code)
     return jsonify(saved), 201 if created else 200

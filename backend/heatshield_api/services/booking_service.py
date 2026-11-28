@@ -9,28 +9,15 @@
 
 
 
-from datetime import datetime, timedelta, timezone
-
 from sqlalchemy import func, select
+
+from backend.timestamps import next_version, utc_now
 
 from ..db import get_session, transaction
 from ..models import Booking, CoolingCentre, SupportRequest
+from ..representations import booking_response
+from ..request_values import OPEN_REQUEST_STATUSES
 from .audit_service import record_audit_event
-
-
-def _booking_timestamp(previous=None):
-    """Return UTC milliseconds, advancing beyond a previous stored time."""
-    now = datetime.now(timezone.utc)
-    now = now.replace(microsecond=now.microsecond // 1000 * 1000)
-    if previous is not None:
-        previous_time = datetime.fromisoformat(previous)
-        if now <= previous_time:
-            now = previous_time.replace(
-                microsecond=previous_time.microsecond // 1000 * 1000
-            ) + timedelta(milliseconds=1)
-    return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace(
-        "+00:00", "Z"
-    )
 
 
 class BookingError(Exception):
@@ -59,7 +46,7 @@ class BookingService:
                 "This request is not for cooling-space assistance.",
                 409,
             )
-        if support_request.status not in ("open", "in_progress"):
+        if support_request.status not in OPEN_REQUEST_STATUSES:
             raise BookingError(
                 "request_not_bookable",
                 "Only open or in-progress support requests can be booked.",
@@ -118,7 +105,7 @@ class BookingService:
             self._require_capacity(session, centre)
 
             # Generate the booking timestamp on the server.
-            now = _booking_timestamp()
+            now = utc_now()
             # Insert the new booking into SQLite through the ORM.
             booking = Booking(
                 request_id=request_id, centre_id=centre_id,
@@ -127,7 +114,7 @@ class BookingService:
             session.add(booking)
             session.flush()
             # Read the saved booking before committing.
-            result = booking.as_dict()
+            result = booking_response(booking)
 
             # Record the successful booking creation.
             # The audit service reads the verified staff identity.
@@ -164,7 +151,7 @@ class BookingService:
         # Use parameters for all supplied filter values.
         session = get_session()
         with transaction(session, write=False):
-            return [booking.as_dict() for booking in session.scalars(
+            return [booking_response(booking) for booking in session.scalars(
                 statement.order_by(Booking.id)
             )]
 
@@ -198,7 +185,7 @@ class BookingService:
             # Change the existing row so its identity and creation history survive.
             booking.centre_id = new_centre_id
             booking.needs_reassignment = False
-            booking.updated_at = _booking_timestamp(booking.updated_at)
+            booking.updated_at = next_version(booking.updated_at)
             session.flush()
             record_audit_event(
                 session,
@@ -208,7 +195,7 @@ class BookingService:
                 before=before,
                 after={"centre_id": new_centre_id, "needs_reassignment": False},
             )
-            return booking.as_dict()
+            return booking_response(booking)
 
     def get_booking(self, booking_id):
         """Return an existing booking or raise a not-found error."""
@@ -219,7 +206,7 @@ class BookingService:
                 raise BookingError(
                     "booking_not_found", "Booking does not exist.", 404,
                 )
-            return booking.as_dict()
+            return booking_response(booking)
 
     def cancel_booking(self, booking_id):
         """Cancel a booking and save the change with its audit event."""
@@ -237,7 +224,7 @@ class BookingService:
             # Repeated cancellation is a no-op.
             # Do not change timestamps or create another audit.
             if booking.status == "cancelled":
-                return booking.as_dict()
+                return booking_response(booking)
 
             # Remember the original state for the audit.
             before = {
@@ -245,7 +232,7 @@ class BookingService:
                 "needs_reassignment": booking.needs_reassignment,
             }
             # Generate the cancellation timestamp.
-            now = _booking_timestamp(booking.updated_at)
+            now = next_version(booking.updated_at)
             # Cancel the booking and clear reassignment.
             # Cancelled bookings no longer use centre capacity.
             booking.status = "cancelled"
@@ -253,7 +240,7 @@ class BookingService:
             booking.updated_at = now
             session.flush()
             # Read the updated booking before committing.
-            result = booking.as_dict()
+            result = booking_response(booking)
             # Prepare the new state using approved audit fields.
             after = {
                 "status": booking.status,

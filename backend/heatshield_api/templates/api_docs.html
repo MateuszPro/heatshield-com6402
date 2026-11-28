@@ -11,22 +11,60 @@
 <body>
   <main>
     <h1>HeatShield API reference</h1>
+    {% if config.interactive %}
+    <p role="note"><strong>Local development only.</strong> Requests execute against the local API.
+      Write operations modify the selected development database. Use only fictional data.
+      This interface is not intended for production use.</p>
+    <p>Staff authorisation is held in memory only. Close Authorize before taking screenshots;
+      use Logout to clear the token after testing. Generated credential snippets are hidden.</p>
+    {% else %}
     <p>Local, read-only documentation with fictional examples. No staff tokens are collected.</p>
+    {% endif %}
     <p><a href="{{ config.url }}">OpenAPI JSON</a> is also available without Swagger UI.</p>
-    <p id="docs-status">Loading Swagger UI assets from jsDelivr…</p>
+    <p id="docs-status">Loading {{ 'local' if config.interactive else 'pinned jsDelivr' }} Swagger UI assets...</p>
     <noscript>JavaScript is needed for Swagger UI. Use the OpenAPI JSON link instead.</noscript>
     <div id="swagger-ui"></div>
   </main>
   <script id="swagger-config" type="application/json">{{ config | tojson }}</script>
-  <script src="{{ asset_base }}swagger-ui-bundle.js"
+  <script src="{{ asset_base }}swagger-ui-bundle.js" nonce="{{ nonce }}"
           integrity="sha384-XFYN47VzPiDY6qPtxYKg0nqUeW/upo20xf1j2SUE7gT/i35FJB4cuS/71Iegzk8Z"
           crossorigin="anonymous"></script>
+  {% if config.interactive %}
+  <script src="{{ asset_base }}request-policy.js" nonce="{{ nonce }}"></script>
+  {% endif %}
   <script nonce="{{ nonce }}">
     const config = JSON.parse(document.getElementById("swagger-config").textContent);
-    if (typeof SwaggerUIBundle !== "function") {
+    if (typeof SwaggerUIBundle !== "function" ||
+        (config.interactive && typeof HeatShieldSwaggerPolicy === "undefined")) {
       document.getElementById("docs-status").textContent =
         "Swagger UI assets could not load. The OpenAPI JSON remains available above.";
     } else {
+      {% if config.interactive %}
+      window.ui = SwaggerUIBundle({
+        ...config,
+        plugins: [() => ({
+          components: {
+            // Swagger's default curl snippet otherwise reveals the bearer header.
+            curl: () => null
+          },
+          wrapComponents: {
+            Input: (Original, system) => props => system.React.createElement(
+              Original, props.id === "auth-bearer-value"
+                ? {...props, type: "password", autoComplete: "off", spellCheck: false}
+                : props
+            )
+          }
+        })],
+        requestInterceptor: HeatShieldSwaggerPolicy.createInterceptor(config, window.location.href),
+        onComplete: () => {
+          document.getElementById("docs-status").textContent =
+            "Interactive local API. Authorise with a short-lived staff token for protected operations.";
+        }
+      });
+      window.addEventListener("pagehide", () => {
+        window.ui.authActions.logout(Object.keys(window.ui.authSelectors.authorized().toJS()));
+      });
+      {% else %}
       window.ui = SwaggerUIBundle({
         ...config,
         plugins: [() => ({components: {
@@ -41,9 +79,9 @@
           if (target.href !== contract.href) {
             throw new Error("This API reference is read-only.");
           }
-          // Swagger's initial contract request may omit its default GET method.
           request.method = "GET";
           request.credentials = "omit";
+          request.redirect = "error";
           request.headers = {Accept: "application/json"};
           return request;
         },
@@ -52,6 +90,7 @@
             "Read-only API reference. Request execution is disabled.";
         }
       });
+      {% endif %}
     }
   </script>
 </body>

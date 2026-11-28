@@ -20,9 +20,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import sqlalchemy
+# Standalone execution must establish the repository import path first.
+import sqlalchemy  # noqa: E402
 
-from booking_index_helpers import (
+from booking_index_helpers import (  # noqa: E402
     BUSINESS_TABLES, INDEX_DEFINITIONS, NOW, business_snapshot,
     explain, inspect_experiment_pair, inspection_connection, prepare_experiment,
     rows_for_comparison,

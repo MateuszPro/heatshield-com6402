@@ -2,13 +2,16 @@
 # It checks atomic changes, UTC versions, no-op behaviour and concurrent edits.
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from threading import Barrier, Lock, local
+from unittest.mock import Mock
 
 import pytest
 
 from backend.heatshield_api import create_app
 from db_helpers import get_db
-from backend.heatshield_api.routes import requests as request_routes
+from backend import timestamps
+from backend.heatshield_api.services import request_service
 
 STATUSES = ["open", "in_progress", "resolved", "cancelled"]
 
@@ -35,9 +38,9 @@ def assert_invalid_request(response, field=None):
 def fixed_clock(monkeypatch):
     """Make the 'current time' controllable so timestamp changes are testable."""
     clock = {"now": "2026-11-20T10:00:00.000Z"}
-    monkeypatch.setattr(
-        "backend.heatshield_api.routes.requests.utc_now", lambda: clock["now"]
-    )
+    shared_clock = Mock(wraps=datetime)
+    shared_clock.now.side_effect = lambda _timezone: datetime.fromisoformat(clock["now"])
+    monkeypatch.setattr(timestamps, "datetime", shared_clock)
     return clock
 
 
@@ -176,7 +179,7 @@ def test_concurrent_updates_use_the_latest_record_and_timestamp(
     created = make_request()
     fixed_clock["now"] = "2026-11-20T10:00:00.001Z"
 
-    original_find_request = request_routes.find_request
+    original_find_request = request_service.find_request
     initial_reads = Barrier(2)
     thread_state = local()
     connection_ids = set()
@@ -191,7 +194,7 @@ def test_concurrent_updates_use_the_latest_record_and_timestamp(
             initial_reads.wait(timeout=5)
         return row
 
-    monkeypatch.setattr(request_routes, "find_request", synchronized_find_request)
+    monkeypatch.setattr(request_service, "find_request", synchronized_find_request)
 
     def update(payload):
         with app.test_client() as update_client:

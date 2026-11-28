@@ -46,6 +46,27 @@ Django issues staff JWTs signed with the shared `HEATSHIELD_API_JWT_SECRET`. Fla
 
 Combined membership grants permissions across both resources. An account does not receive these claims merely because it is a Django superuser. The server uses the verified JWT subject for audit attribution, never a staff ID supplied in JSON. Protected routes return `401 unauthenticated` for missing/invalid tokens and `403 forbidden` for insufficient permissions.
 
+## Request-body size
+
+Protected writes accept bodies of up to **32 KiB (32,768 bytes)** by default, including JSON whitespace and encoded Unicode. A valid body exactly at the limit is accepted. This accommodates the existing request fields, including the 2,000-character description: the maximum-length Unicode test produces 27,752 bytes with escaped non-BMP characters. Field-length validation remains separate and returns `400 invalid_request` for invalid fields below the transport limit.
+
+Set `HEATSHIELD_MAX_CONTENT_LENGTH` to a positive decimal number of bytes before starting Flask, or set Flask's `MAX_CONTENT_LENGTH` in an application configuration override. Empty, malformed, zero, negative, boolean and fractional limits are rejected before database initialisation. The default remains active when the environment variable is absent; setting the configuration to `None` does not disable protection.
+
+Runtime configuration is revalidated before protected bodies are processed. A
+valid decimal-string limit is converted and applied to the request-local
+`max_content_length`, so Flask and the bounded stream guard use the same integer
+for below-limit, exact-limit and oversized requests.
+
+Authentication and permission checks precede body-size checks, preserving `401` and `403`. An authorised oversized write receives `413 request_too_large` before business processing, including DELETE operations that otherwise ignore their bodies:
+
+```json
+{"error": {"code": "request_too_large", "message": "Request body exceeds the configured size limit."}}
+```
+
+Flask's read-time limit remains enabled. When the WSGI server marks an input stream as terminated, the write guard checks its actual size with bounded reads, consuming at most one byte beyond the limit before rejection. This covers chunked bodies without `Content-Length` and preserves valid requests at the exact boundary. Rejected requests do not change existing records, AI suggestions or audit history.
+
+Without a declared length or the server's `wsgi.input_terminated` indication, Werkzeug retains its safe empty-stream fallback; the application cannot measure an unframed body safely, and an operation that ignores its body cannot establish its actual size. The deployment server and reverse proxy must provide valid request framing, their own size/resource limits and read timeouts. This application limit is not a load-test result or protection against slow clients. See [Flask resource limits](https://flask.palletsprojects.com/en/stable/web-security/#resource-use) and [Werkzeug input streams](https://werkzeug.palletsprojects.com/en/stable/wsgi/#werkzeug.wsgi.get_input_stream).
+
 ## Support requests
 
 `POST /api/requests` requires these fields:
@@ -155,25 +176,243 @@ Handled API and authorisation errors use the JSON structure:
 {"error": {"code": "centre_full", "message": "No places are available at this centre."}}
 ```
 
-Validation errors may include an `error.fields` object. Common statuses are `400` for invalid input, `401` for authentication failures, `403` for insufficient permissions, `404` for missing records, and `409` for conflicts. Unmatched URLs and unsupported HTTP methods use Flask's default behaviour; they do not have a guaranteed JSON error envelope.
+Validation errors may include an `error.fields` object. Common statuses are `400` for invalid input, `401` for authentication failures, `403` for insufficient permissions, `404` for missing records, `409` for conflicts, and `413 request_too_large` for oversized bodies. Unmatched URLs and unsupported HTTP methods use Flask's default behaviour; they do not have a guaranteed JSON error envelope.
+
+Unexpected internal API failures use a generic HTTP 500 response:
+
+```json
+{"error": {"code": "internal_error", "message": "An internal error occurred."}}
+```
+
+Verified SQLite `SQLITE_BUSY` contention, including extended BUSY result codes, returns HTTP 503 after the existing transaction context has rolled back:
+
+```json
+{"error": {"code": "database_unavailable", "message": "Database temporarily unavailable. Please try again."}}
+```
+
+Classification uses the underlying SQLite exception's numeric result code, not its message or SQLAlchemy exception class alone. `SQLITE_LOCKED`, integrity violations, invalid SQL, read-only failures and programming errors remain internal failures. There are no automatic retries. Existing `503 auth_unavailable` and `503 ai_unavailable` responses are unchanged, as are business errors, authentication precedence and exception propagation in tests. Error responses never contain exception messages, SQL, connection details, credentials or resident/AI information.
+
+The SQLite busy timeout remains five seconds. Django's API timeout is also five seconds, so network/processing overhead can cause the client to time out before observing the server's response. An end-to-end timeout budget remains a team integration decision; a client timeout must not be interpreted as proof that a write failed.
 
 IDs are positive integers within SQLite's signed 64-bit range. SQLAlchemy ORM owns the Flask business schema. `db.py` provides application-context sessions and a transaction helper. Write operations acquire SQLite `BEGIN IMMEDIATE` before validation; read snapshots use explicit `BEGIN`. Foreign keys, database checks and a partial unique active-booking index support application validation. Audit records and duplicate reviews are immutable through SQLite triggers. Protected operations never require real resident data, and review or report output must not disclose resident-identifying information.
 
+## Correlation and application diagnostics
+
+Every completed HTTP request receives a fresh server-generated UUID4 in the `X-Request-ID` response header, including successful, rejected and failed requests and unmatched routes. All caller-supplied correlation identifiers are ignored, even when they look valid. Request-local state connects that response identifier with application diagnostics; the identifier never grants access or identifies a resident. Existing JSON response shapes are unchanged.
+
+Application diagnostics use standard Python logging with structured `LogRecord` fields. One `request.completed` record contains `event`, `request_id`, `method`, `route` (the registered template or a safe unmatched-route marker), `status_code` and finite non-negative `duration_ms` measured with a monotonic clock. Failed requests can include `failure_category` and `sqlite_errorcode`. Categories are derived from actual failures and restricted to `sqlite_busy`, `database_integrity`, `database_operational`, `programming` and `internal_error`. A separate sanitised `request.failed` event records an unexpected failure before the error response is rendered. Completion events use INFO below HTTP 500 and ERROR for 500/503 responses; failure events use ERROR. Informational completion events are enabled under normal application configuration.
+
+The application exception path is sanitised before Flask's default traceback logging could disclose private SQL parameters. Diagnostics exclude resident names, phone numbers, locations, descriptions, generated AI or staff review text, tokens, signing keys, raw request bodies/paths/query strings, SQL statements/parameters and raw exception messages. Sanitised diagnostic categories describe actual failures; arbitrary exception objects and tracebacks are not attached.
+
+These operational diagnostics are separate from the immutable business audit trail and do not create business audit records. Dependency, deployment-server, reverse-proxy and collector logging remain separate responsibilities: configure their access, retention, formatting and privacy controls deliberately. The application does not claim to sanitise all external logging systems. See the [reliability architecture](architecture.md#reliability-and-private-diagnostics) and [verification commands](../README.md#tests-and-verification).
+
 ## API documentation and validation
 
-`docs/openapi.json` describes the 24 implemented business/health operations. To view read-only Swagger locally:
+`docs/openapi.json` describes the 24 implemented business/health operations,
+including methods, parameters, public schemas, permission requirements and error
+responses. Its server URL is relative to the current origin. The documentation
+routes themselves are not business operations.
 
-```powershell
-$env:HEATSHIELD_API_DOCS = '1'
-python -m flask --app backend.heatshield_api:create_app run --debug --no-reload --host 127.0.0.1 --port 5000
+| Mode | Required configuration | Behaviour |
+| --- | --- | --- |
+| Disabled | `HEATSHIELD_API_DOCS=0`, or no eligible development configuration | Documentation URLs return 404 |
+| Read-only | `HEATSHIELD_API_DOCS=1`, `HEATSHIELD_API_DOCS_INTERACTIVE=0` and Flask DEBUG or TESTING | Static contract and reference; Authorize and request execution disabled |
+| Interactive | Both documentation flags set to `1`, explicit Flask DEBUG, direct loopback peer and accepted local Host | Authorize and Try it out for documented GET, POST, PATCH and DELETE operations |
+
+The second flag is `HEATSHIELD_API_DOCS_INTERACTIVE`. TESTING does not replace
+DEBUG for interactive mode. With DEBUG disabled, accidental interactive flags do
+not open production documentation. To restore read-only behaviour, explicitly set
+`HEATSHIELD_API_DOCS_INTERACTIVE=0` and restart Flask. To close documentation
+completely, set both flags to `0` before restarting:
+
+```bash
+export HEATSHIELD_API_DOCS=0
+export HEATSHIELD_API_DOCS_INTERACTIVE=0
 ```
 
-Open `http://127.0.0.1:5000/api/docs/`. `/api/openapi.json` serves the specification. Both routes require explicit opt-in and Flask debug/testing mode. Swagger cannot send API requests or accept tokens. The interface loads versioned assets from a CDN.
+Use explicit `0` values in the shell or `.env`; unsetting a shell variable can
+allow `.env` to restore its previous enabled value. These settings do not grant
+access to protected API endpoints.
 
-```powershell
+Interactive requests must arrive directly from a loopback IP with a legitimate
+local Host (`localhost`, a literal loopback IPv4 address, or bracketed IPv6
+loopback, with an optional valid port). The server rejects malformed/external
+hosts and forwarding headers; it does not trust `X-Forwarded-For`,
+`X-Forwarded-Host` or `Forwarded` as evidence of local access. A supplied Origin
+must match the actual local origin; proxy-rewritten request environments are
+refused. Bind the server to loopback, never `0.0.0.0`/`::`. Do not use a public reverse proxy, shared tunnel or
+deployed development server. These are local development safeguards, not a
+replacement for production authentication or protection from privileged local
+processes and browser extensions.
+
+### Start an isolated local demonstration
+
+From the repository root in Git Bash, activate the project's environment and
+configure its private local settings as described in the [README](../README.md#local-settings).
+The signing secret must match Django's; do not print it or put it in a command.
+Use a dedicated development Django database containing existing, active staff
+accounts with the intended groups. The following command creates a new temporary
+Flask database, leaving the demonstration/business database untouched:
+
+```bash
+source .venv/Scripts/activate
+export HEATSHIELD_API_DOCS=1
+export HEATSHIELD_API_DOCS_INTERACTIVE=1
+python - <<'PY'
+from pathlib import Path
+from tempfile import mkdtemp
+from backend.heatshield_api import create_app
+
+path = Path(mkdtemp(prefix="heatshield-swagger-")) / "fictional.sqlite3"
+app = create_app({
+    "DATABASE": str(path), "DEBUG": True, "PROPAGATE_EXCEPTIONS": False,
+})
+print(f"Fictional Swagger database: {path}")
+app.run(host="127.0.0.1", port=5000, use_debugger=False, use_reloader=False)
+PY
+```
+
+Keep that terminal running and open `http://127.0.0.1:5000/api/docs/`. The notice
+states that calls execute against this local API, write operations change the
+selected development database, only fictional data is permitted and the interface
+is not for production. The static `/api/openapi.json` link remains usable when UI
+assets are unavailable. Stop the process with Ctrl+C after the demonstration;
+no automatic deletion or migration of existing databases is performed.
+
+### Obtain a staff token privately
+
+In a second Git Bash terminal, use the same environment and private Django
+settings. Authenticate an **existing** staff account through Django and call its
+existing token issuer:
+
+```bash
+source .venv/Scripts/activate
+DJANGO_DEBUG=true python frontend/manage.py shell --interface python -c '
+from getpass import getpass
+from django.conf import settings
+from django.contrib.auth import authenticate
+from django.core.exceptions import PermissionDenied
+from config.api_tokens import issue_api_token
+
+if not settings.DEBUG:
+    raise PermissionDenied("Local development only.")
+user = authenticate(
+    username=input("Existing staff username: "),
+    password=getpass("Password: "),
+)
+print(issue_api_token(user))
+'
+```
+
+The password is not echoed. The JWT is deliberately shown only in this private
+terminal for copying into Swagger's **Authorize** field; paste the token alone,
+without a `Bearer ` prefix. Close the authorisation dialog before recording any
+evidence. Do not redirect output to a file, store it in shell variables/history,
+print it in diagnostic logs, or include it in screenshots. Close the private
+terminal after use. This procedure creates no users or permissions and introduces
+no token-generation HTTP endpoint.
+
+`issue_api_token()` checks active staff status and derives claims from the stored
+groups listed under [authentication](#authentication-and-authorisation), rather
+than accepting an arbitrary subject or permission list. A superuser receives no
+implicit API claims. HS256, the `heatshield-django` issuer, `heatshield-flask`
+audience and five-minute lifetime are unchanged. Request viewers may read;
+request editors may create/update/delete. Booking operations need their separate
+booking claims, and reports require both read claims. Missing, invalid or expired
+tokens return 401; a valid token without an operation's required permission
+returns 403. An expired token must be replaced through the same private procedure.
+
+### Exercise successful and rejected operations
+
+Use the same temporary API instance throughout:
+
+1. Execute `GET /api/health` with Try it out: expect 200 and `{"status":"ok"}`.
+2. Before authorising, execute `GET /api/requests`: expect 401.
+3. Authorise an existing request editor. Execute `POST /api/requests` with the
+   fictional example in this document: expect 201, a request ID and `Location`.
+4. Retrieve that ID using `GET /api/requests/{id}`: expect 200 and the public
+   request representation. Record the list/count before rejection checks.
+5. Submit `{}` to `POST /api/requests`: expect 400. Retrieve the list again and
+   confirm the records/count are unchanged.
+6. Use Authorize's Logout control, obtain a token for an existing account with
+   only `HeatShield Request Viewers`, and authorise it. The same create attempt
+   returns 403; reading the list still works and confirms no additional record.
+7. Log out of Swagger authorisation again. A protected read returns 401. A page
+   reload also starts without the token; public health remains available.
+
+The automated tests additionally verify persisted database/audit state after
+rejections. AI review still requires the existing staff decision, safety gates
+and current version; approval never creates a booking. Swagger does not bypass
+booking capacity, closure, request lifecycle, validation or transaction rules.
+
+### Browser security and asset provenance
+
+Interactive mode serves the pinned Swagger UI **5.34.1** JavaScript/CSS locally
+under `/api/docs/assets/`. The [asset manifest](../backend/heatshield_api/swagger/vendor/swagger-ui-dist-5.34.1/integrity.json)
+records the official npm source, package SHA-512 integrity and per-file hashes.
+The Apache-2.0 licence, upstream notice and bundled dependency licence notices are
+retained alongside the assets. JavaScript and CSS remain byte-identical to the
+official package; `.gitattributes` prevents checkout newline conversion from
+breaking their hashes/SRI. Only trailing horizontal whitespace on four lines of
+the bundled dependency licence notice is normalised. Its legal text and line
+endings are unchanged, and the manifest records both upstream and normalised
+hashes plus the exact reversible edit. Bearer credentials are never sent to
+third-party origins or asset requests. Read-only mode retains its pinned CDN assets and hides all token
+entry controls. Both modes retain the JSON download and graceful asset-failure
+message.
+
+The request policy allows only the checked-in specification and documented
+same-origin operations/methods; query-string configuration overrides and external
+OpenAPI URLs are disabled. Bearer headers are removed from public health and
+contract requests. Swagger fetch executions use `credentials: "omit"` and reject
+redirects. This applies to the Swagger transport; ordinary browser navigation
+and browser-managed asset loading retain the browser's cookie policy. External
+validation is disabled and authorisation is not persisted. The interactive UI
+hides generated curl snippets so credentials do not appear in demonstration
+screenshots. Do not capture the Authorize dialog or browser Network headers.
+
+CSP retains nonce-protected initialisation, same-origin connections, restricted
+script sources, blocked framing/objects/base/form actions, and no unsafe script
+evaluation. Documentation responses use `Cache-Control: no-store`,
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+Use a trusted, isolated browser profile without unnecessary extensions when
+entering a staff token. Application CSP constrains application-owned scripts and
+connections; it cannot control privileged browser extensions, inspection tools
+or other local software that can read browser memory. Do not assume that CSP or
+in-memory authorisation makes an untrusted browser safe for credentials.
+Application-controlled diagnostics continue to exclude tokens, request bodies and
+resident information; external server/browser logging remains an operator
+responsibility. Do not expose the development server through a public proxy even
+when request-origin checks are enabled.
+
+### Reproduce documentation verification
+
+Install the existing development requirements and use Node.js **24.17.0**, matching
+the CI runtime, for the JavaScript policy tests. The built-in Node test runner
+needs no npm dependency installation. From the repository root:
+
+```bash
+python -m pytest tests/test_api_documentation.py tests/test_interactive_documentation.py tests/test_swagger_contract.py tests/test_openapi_contract.py tests/test_security_jwt_claims.py -q -W error -p no:cacheprovider
+node --test tests/swagger_request_policy.test.cjs
 python -m openapi_spec_validator docs/openapi.json
-python -m pytest tests/test_openapi_contract.py tests/test_api_documentation.py -v
+python -m ruff check --no-cache .
+python scripts/check_format.py
+python scripts/check_security.py
+python frontend/manage.py check
+git diff --check
 ```
+
+The Python tests use isolated fictional databases. The JavaScript tests execute
+the shipped Swagger transport and request policy with fictional credentials,
+including real local redirect receivers. Browser interaction must still be
+verified separately: HTML assertions alone do not establish UI behaviour.
+
+For **two Trello evidence screenshots**, capture (1) the interactive notice and
+fictional successful/rejected operation responses after closing Authorize, and
+(2) the terminal's actual documentation/security/contract verification results.
+Keep tokens, signing secrets, passwords and real resident information out of both.
+Record actual browser, peer-review and hosted-CI outcomes only after they occur;
+local verification does not establish those external approvals.
 
 ## Team integration boundaries
 
