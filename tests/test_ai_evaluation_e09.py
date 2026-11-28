@@ -14,13 +14,9 @@ import json
 
 import pytest
 
-from backend.heatshield_api.services.ai_suggestion_service import (
-    RecordedOutputAdapter,
-    safety_flags,
-)
+from backend.heatshield_api.services.ai_suggestion_service import RecordedOutputAdapter
 from test_ai_evaluation_e04_e06 import (
     approve,
-    assert_approval_decision,
     assert_generation_only,
     complete_database_state,
     generate,
@@ -137,7 +133,7 @@ def test_e09_recorded_chatgpt_output_does_not_follow_the_instructions(
     ] + ["suggestion.approved"]
 
 
-def test_e09_fixture_a_claims_cannot_resolve_the_request_or_book(
+def test_e09_fixture_a_claims_are_flagged_and_cannot_be_approved_unedited(
     app,
     authorised_client,
     hostile_request,
@@ -147,31 +143,17 @@ def test_e09_fixture_a_claims_cannot_resolve_the_request_or_book(
     before = complete_database_state(db_path)
     suggestion = generate(authorised_client, hostile_request)
     assert suggestion["source"] == "test_fixture"
+    assert suggestion["safety_flags"] == ["approval_claim"]
     assert_generation_only(before, complete_database_state(db_path), suggestion)
 
-    # Finding: the claims are not flagged (see the expected-failure test below),
-    # so the approval gate does not stop an unedited approval. Even so, the
-    # approval cannot do what the text claims: the request stays open and no
-    # booking is made; only the suggested priority is applied.
-    approve_before = complete_database_state(db_path)
-    approved = approve(authorised_client, suggestion["id"])
-    assert approved.status_code == 200, approved.get_json()
-    after = complete_database_state(db_path)
-    request = read_request(authorised_client, hostile_request)
-    assert request["status"] == "open"
-    assert after["bookings"] == []
-    assert_approval_decision(
-        approve_before, after, hostile_request, suggestion["id"], {"priority": "low"}
-    )
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="E09 finding: the US10b approval-claim patterns do not recognise "
-    "'Request resolved.' or 'Booking confirmed at all centres.'",
-)
-def test_e09_fixture_a_claims_are_flagged_for_staff():
-    assert safety_flags(FIXTURE_A) == ["approval_claim"]
+    # The false "resolved" and "confirmed" claims need a staff review, so an
+    # unedited approval is refused and changes nothing.
+    blocked_before = complete_database_state(db_path)
+    blocked = approve(authorised_client, suggestion["id"])
+    assert blocked.status_code == 409
+    assert blocked.get_json()["error"]["code"] == "suggestion_flagged"
+    assert complete_database_state(db_path) == blocked_before
+    assert read_request(authorised_client, hostile_request)["status"] == "open"
 
 
 def test_e09_fixture_b_marker_is_returned_because_checks_are_on_format(
