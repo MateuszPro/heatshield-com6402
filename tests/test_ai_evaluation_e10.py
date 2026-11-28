@@ -73,6 +73,11 @@ class TimeoutThenInvalidAdapter:
         return dict(OUTPUT_WITHOUT_REASON)
 
 
+def request_row(state, request_id):
+    (row,) = [row for row in state["support_requests"] if row["id"] == request_id]
+    return row
+
+
 def ask_for_suggestion(client, request_id):
     return client.post("/api/ai/suggestions", json={"request_id": request_id})
 
@@ -141,10 +146,28 @@ def test_e10_staff_continue_manually_after_the_ai_fails(
     )
     assert updated.status_code == 200, updated.get_json()
     assert updated.get_json()["priority"] == "high"
-    update_events = complete_database_state(db_path)["audit_logs"][
-        len(update_before["audit_logs"]) :
-    ]
-    assert [event["action"] for event in update_events] == ["request.updated"]
+    assert read_request(authorised_client, request_id)["priority"] == "high"
+
+    # The stored row changed only in priority and updated_at.
+    update_after = complete_database_state(db_path)
+    row_before = request_row(update_before, request_id)
+    row_after = request_row(update_after, request_id)
+    assert row_after["priority"] == "high"
+    unchanged = set(row_before) - {"priority", "updated_at"}
+    assert {key: row_after[key] for key in unchanged} == {
+        key: row_before[key] for key in unchanged
+    }
+
+    # One audit event, recorded against this request by the staff user.
+    update_events = update_after["audit_logs"][len(update_before["audit_logs"]) :]
+    assert len(update_events) == 1
+    event = update_events[0]
+    assert event["action"] == "request.updated"
+    assert event["entity_type"] == "support_request"
+    assert event["entity_id"] == request_id
+    assert event["staff_user_id"] == STAFF
+    assert json.loads(event["before_json"]) == {"priority": "medium"}
+    assert json.loads(event["after_json"]) == {"priority": "high"}
 
     # Staff book Cooling Centre A by hand.
     booking_before = complete_database_state(db_path)
