@@ -191,6 +191,7 @@ Staff close the flag first; the request's priority, status and bookings are neve
 - The flag check comes after the existing `active_booking_conflict` check on `PATCH` and `DELETE`.
 - On close, `409 flag_not_open` is reported before `409 request_changed`. Invalid IDs return `400 invalid_request`, as for other endpoints.
 - Raising a flag is not audited (it is not a staff action); closing is audited as `emergency_flag.closed` with only `status` and `request_id`.
+- The note may not contain NUL or unpaired Unicode surrogates (the same rule as the request description); such a note returns `400 invalid_request`.
 
 **Existing data (`hs_0005`).** The migration gives every existing request `description_revision = 1` and raises an open flag for each `open` or `in_progress`, undeleted request whose description matches the patterns frozen in the migration. Resolved, cancelled and deleted requests are not flagged; one that is reopened later is checked then. This backfill policy is the team's decision (proposal v3, agreed on 27 November 2026).
 

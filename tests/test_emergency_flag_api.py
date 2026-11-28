@@ -362,6 +362,8 @@ def test_a_note_of_500_characters_is_accepted(authorised_client, urgent):
     ({"note": 5}, "note"),
     ({"note": "x" * 501}, "note"),
     ({"note": "bad\x00note"}, "note"),
+    # A lone surrogate cannot be stored as UTF-8; it must be a 400, not a 500.
+    ({"note": "bad \ud800 note"}, "note"),
     ({"expected_request_updated_at": None}, "expected_request_updated_at"),
     ({"expected_request_updated_at": ""}, "expected_request_updated_at"),
     ({"expected_request_updated_at": 3}, "expected_request_updated_at"),

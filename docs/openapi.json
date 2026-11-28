@@ -4838,7 +4838,7 @@
             "minLength": 1,
             "maxLength": 500,
             "pattern": "^[^\\u0000]*$",
-            "description": "What staff did or why it is a false alarm. Trimmed; must be 1-500 characters after trimming."
+            "description": "What staff did or why it is a false alarm. Trimmed; must be 1-500 characters after trimming, with no NUL or unpaired Unicode surrogates."
           },
           "expected_request_updated_at": {
             "$ref": "#/components/schemas/RequestVersion"

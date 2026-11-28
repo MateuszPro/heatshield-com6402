@@ -19,6 +19,15 @@ CLOSE_FIELDS = ("outcome", "note", "expected_request_updated_at")
 MAX_NOTE_LENGTH = 500
 
 
+def _encodable(text):
+    """A lone surrogate (valid in JSON, not in UTF-8) cannot be stored."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def validate_close(data):
     """Return (clean values, problems) for a close request body."""
     problems = {
@@ -38,6 +47,8 @@ def validate_close(data):
             problems["note"] = "Must be text."
         elif "\x00" in note:
             problems["note"] = "Must not contain NUL characters."
+        elif not _encodable(note):
+            problems["note"] = "Must contain valid Unicode text."
         else:
             note = note.strip()
             if not note:
