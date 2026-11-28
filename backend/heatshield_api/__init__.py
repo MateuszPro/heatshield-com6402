@@ -54,6 +54,7 @@ def create_app(test_config=None):
     app.config["DATABASE"] = str(Path(app.instance_path) / "heatshield.sqlite3")
     # Documentation also requires DEBUG or TESTING; production stays closed.
     app.config["API_DOCS_ENABLED"] = os.getenv("HEATSHIELD_API_DOCS") == "1"
+    app.config["API_DOCS_INTERACTIVE"] = os.getenv("HEATSHIELD_API_DOCS_INTERACTIVE") == "1"
     app.config["MAX_CONTENT_LENGTH"] = os.getenv(
         "HEATSHIELD_MAX_CONTENT_LENGTH", DEFAULT_MAX_CONTENT_LENGTH,
     )

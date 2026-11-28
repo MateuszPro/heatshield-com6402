@@ -59,7 +59,8 @@ Copy `.env.example` to `.env` and replace both secret placeholders with **differ
 | `DJANGO_DATABASE_PATH` | Optional path for Django's users/groups/sessions SQLite database |
 | `HEATSHIELD_FLASK_API_URL` | Flask server URL used by Django; default `http://127.0.0.1:5000` |
 | `HEATSHIELD_AI_REVIEW_ENABLED` | Set to `true` to enable the implemented Django AI review screens after verifying the agreed contract; default `false` |
-| `HEATSHIELD_API_DOCS` | Set to `1` to make read-only API documentation eligible for display in Flask debug/testing mode |
+| `HEATSHIELD_API_DOCS` | Set to `1` to enable the local API reference in Flask debug/testing mode; disabled by default |
+| `HEATSHIELD_API_DOCS_INTERACTIVE` | Separate opt-in (`1`) for interactive Swagger; also requires the documentation flag, explicit Flask DEBUG and direct loopback access |
 | `HEATSHIELD_MAX_CONTENT_LENGTH` | Optional positive request-body limit in bytes; default `32768` |
 
 The Django API clients require HTTPS for remote destinations, reject redirected requests and apply request timeouts. Loopback HTTP is permitted for local development. The JWT secret is only exchanged between the two servers; do not expose it in browser pages.
@@ -187,16 +188,43 @@ python frontend/manage.py runserver 127.0.0.1:8000
 
 The REST API is protected by JWT permissions; opening a protected endpoint directly in a browser without a token returns HTTP 401.
 
-## Read-only API documentation
+## API documentation
 
-Set the documentation opt-in and use local Flask debug mode:
+`/api/docs/` provides Swagger UI and `/api/openapi.json` provides the checked-in
+OpenAPI contract. Documentation is disabled by default. With
+`HEATSHIELD_API_DOCS=1`, Flask debug/testing mode permits the existing **read-only**
+reference: no token entry or API execution. The separate
+`HEATSHIELD_API_DOCS_INTERACTIVE=1` opt-in enables Authorize and Try it out only
+with explicit Flask DEBUG and direct loopback access. TESTING alone cannot enable
+interactive mode. Production with DEBUG disabled stays closed even if both flags
+are set.
 
-```powershell
-$env:HEATSHIELD_API_DOCS = '1'
-python -m flask --app backend.heatshield_api:create_app run --debug --no-reload --host 127.0.0.1 --port 5000
-```
+Interactive Swagger runs the real API: writes modify the selected development
+database. Use fictional data and a dedicated local database. Bind to
+`127.0.0.1` or `::1`, disable the debugger/reloader, and never expose interactive
+Swagger through a public reverse proxy or deployed development server. Exact
+[Git Bash demonstration and verification commands](docs/api.md#api-documentation-and-validation)
+create a fresh temporary Flask database and reuse an existing active Django staff
+account's actual permissions.
 
-View `http://127.0.0.1:5000/api/docs/` or the machine-readable document at `/api/openapi.json`. Swagger UI is **read-only**: request execution, token entry and external schema validation are disabled. The HTML interface uses pinned CDN assets. Both documentation URLs return 404 unless the opt-in and debug/testing mode are active. Do not enable debug mode on a deployed server.
+A developer obtains a five-minute JWT through the existing Django issuer and
+pastes it privately into Authorize; the signing secret never enters the browser.
+Authorisation stays in memory, with no localStorage/sessionStorage persistence.
+The normal staff UI still keeps API tokens server-side. Interactive Swagger uses
+locally served, integrity-checked Swagger UI 5.34.1 assets; the read-only mode
+retains its pinned CDN assets and static JSON fallback. Swagger fetch executions
+are restricted to same-origin documented methods, omit cookie credentials and
+reject redirects. Ordinary browser navigation and asset loading retain the
+browser's cookie policy. Use a trusted browser profile; application CSP cannot
+control privileged browser extensions.
+
+To return to read-only mode, explicitly set
+`HEATSHIELD_API_DOCS_INTERACTIVE=0` and restart Flask. To close documentation,
+set `HEATSHIELD_API_DOCS=0` and `HEATSHIELD_API_DOCS_INTERACTIVE=0`, then restart.
+Use explicit `0` values in the shell or `.env`; unsetting a shell variable can
+allow `.env` to restore its previous enabled value.
+Clearing Authorize or reloading the page removes its in-memory credential;
+opening documentation never grants API permissions.
 
 ## Tests and verification
 
