@@ -2905,7 +2905,7 @@
             }
           },
           "409": {
-            "description": "The suggestion cannot be approved; nothing was changed. US10c: approval is also refused, first, while the request has an open emergency flag.",
+            "description": "The suggestion cannot be approved; nothing was changed. US10c: approval is also refused while the request has an open emergency flag; this is checked after `suggestion_not_pending` and `suggestion_changed` and before the other conflicts.",
             "content": {
               "application/json": {
                 "schema": {
