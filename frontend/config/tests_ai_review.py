@@ -878,3 +878,93 @@ class AIReviewClientTests(TestCase):
             "safety_review": {"category": "cooling_space", "priority": "high"},
         })
         self.assertNotIn("centre_id", sent)
+
+
+@override_settings(HEATSHIELD_AI_REVIEW_ENABLED=True)
+class E05UnassessedPriorityTests(TestCase):
+    """US09 E05: an unassessed priority is labelled, and approval is blocked.
+
+    The suggestion mirrors Andre's recorded Gemini output: the stored category
+    is provisional and the priority is null. These tests use mocked API
+    responses and do not call a live AI service.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        users = get_user_model()
+        editors = Group.objects.create(name="HeatShield Request Editors")
+        cls.editor = users.objects.create_user(username="e05-editor", is_staff=True)
+        cls.editor.groups.add(editors)
+
+    def setUp(self):
+        self.client.force_login(self.editor)
+        self.detail = reverse("request-detail", args=[1])
+        self.action = reverse("suggestion-action", args=[1])
+        record = {**RECORD, "category": "practical_assistance"}
+        for target in ("config.views.fetch_request", "config.ai_review.fetch_request"):
+            patcher = patch(target, return_value=record.copy())
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def unassessed(self):
+        return suggestion(
+            category="practical_assistance",
+            priority=None,
+            source="recorded_ai_output",
+            summary=(
+                "A resident in Bolton Town Centre is finding the heat difficult "
+                "at home and is unsure what support they need."
+            ),
+            support_option=(
+                "Contact the resident to assess their home situation, "
+                "vulnerabilities, and specific support needs."
+            ),
+            missing_information=["specific difficulties or needs at home"],
+        )
+
+    def test_e05_unassessed_priority_is_labelled_and_not_confirmed(self):
+        with patch("config.ai_review.fetch_suggestions", return_value=[self.unassessed()]):
+            page = self.client.get(self.detail)
+
+        self.assertContains(page, "Practical assistance")
+        self.assertContains(page, "Not assessed")
+        self.assertContains(page, "Recorded AI output")
+        self.assertContains(page, "specific difficulties or needs at home")
+        # The approval summary names the unassessed priority rather than implying one.
+        self.assertContains(
+            page,
+            "I confirm approval will apply Practical assistance and Not assessed.",
+        )
+        self.assertNotContains(page, "I confirm approval will apply Practical assistance and Medium.")
+
+    def test_e05_approval_is_blocked_until_staff_assess_category_and_priority(self):
+        with patch(
+            "config.ai_review.fetch_suggestions", return_value=[self.unassessed()]
+        ), patch("config.ai_review.fetch_suggestion", return_value=self.unassessed()), patch(
+            "config.ai_review.decide_suggestion"
+        ) as decide:
+            response = self.client.post(
+                self.action,
+                payload("approve", confirm="on", safety_confirm="on"),
+                follow=True,
+            )
+
+        self.assertContains(response, "Save an assessed category and priority before approval.")
+        decide.assert_not_called()
+
+    def test_e05_staff_can_reject_as_clarification_required(self):
+        reason = "Contact the resident to clarify the need before choosing support."
+        with patch(
+            "config.ai_review.fetch_suggestions", return_value=[self.unassessed()]
+        ), patch("config.ai_review.fetch_suggestion", return_value=self.unassessed()), patch(
+            "config.ai_review.decide_suggestion"
+        ) as decide:
+            response = self.client.post(
+                self.action, payload("reject", reason=reason), follow=True
+            )
+
+        decide.assert_called_once_with(
+            self.editor, 1, 12, "reject",
+            {"reason": reason, "expected_edited_at": None},
+        )
+        self.assertContains(response, "The request was not changed by this decision.")
