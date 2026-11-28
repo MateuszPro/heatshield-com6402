@@ -14,6 +14,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.pool import NullPool
 
 from backend.heatshield_api.models import Base
+from backend.sqlite_connections import configure_sqlite_writer
 
 config = context.config
 target_metadata = Base.metadata
@@ -47,7 +48,7 @@ def run_migrations_online():
     @event.listens_for(engine, "connect")
     def configure_sqlite(connection, _record):
         connection.isolation_level = None
-        connection.execute("PRAGMA foreign_keys = ON")
+        configure_sqlite_writer(connection)
 
     @event.listens_for(engine, "begin")
     def begin_sqlite_transaction(connection):

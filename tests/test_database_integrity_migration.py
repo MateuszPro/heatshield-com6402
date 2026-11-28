@@ -206,7 +206,7 @@ def test_integrity_upgrade_matches_fresh_orm_and_alembic_schemas(historical_data
             if value[0] != "alembic_version"
         }
 
-    # First retain the frozen Phase 1 schema comparison at exactly hs_0003.
+    # Retain the frozen integrity-schema comparison at exactly hs_0003.
     assert business_schema(historical_database) == business_schema(fresh_alembic)
     # Today's ORM includes the later hs_0004 and hs_0005 migrations. Compare it
     # only after the current revision, without changing the historical test fixtures.

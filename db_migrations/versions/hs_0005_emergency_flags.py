@@ -44,8 +44,12 @@ _OLD_LAST_CONSTRAINT = (
 
 def _new_support_requests(statement):
     """Amend the frozen predecessor: one column and its named constraint."""
-    if statement.count(_OLD_LAST_COLUMN) != 1 or not statement.endswith(_OLD_LAST_CONSTRAINT):
-        raise RuntimeError(f"{revision}: unexpected frozen support_requests definition.")
+    if statement.count(_OLD_LAST_COLUMN) != 1 or not statement.endswith(
+        _OLD_LAST_CONSTRAINT
+    ):
+        raise RuntimeError(
+            f"{revision}: unexpected frozen support_requests definition."
+        )
     statement = statement.replace(
         _OLD_LAST_COLUMN,
         "\n\tdeleted_at TEXT, \n\tdescription_revision INTEGER DEFAULT 1 NOT NULL, \n",
@@ -83,11 +87,15 @@ EMERGENCY_FLAGS_DDL = (
         SELECT RAISE(ABORT, 'Emergency flags cannot be deleted');
     END""",
 )
-CURRENT_DDL = tuple(
-    _new_support_requests(statement) if statement.startswith("CREATE TABLE support_requests ")
-    else statement
-    for statement in PREVIOUS_DDL
-) + EMERGENCY_FLAGS_DDL
+CURRENT_DDL = (
+    tuple(
+        _new_support_requests(statement)
+        if statement.startswith("CREATE TABLE support_requests ")
+        else statement
+        for statement in PREVIOUS_DDL
+    )
+    + EMERGENCY_FLAGS_DDL
+)
 
 # The parent precedes its children when created; children are dropped first.
 REBUILT_TABLES = ("support_requests", "bookings", "duplicate_reviews", "ai_suggestions")
@@ -114,17 +122,27 @@ NEW_DDL = tuple(s for s in CURRENT_DDL if _table_of(s) == "emergency_flags")
 # Later pattern changes apply to new checks only, never to this backfill.
 GROUPS = {
     "unresponsive": (
-        "not responding", "unresponsive", "unconscious", "passed out", "collapsed",
+        "not responding",
+        "unresponsive",
+        "unconscious",
+        "passed out",
+        "collapsed",
         "won't wake up",
     ),
     "seizure": ("seizure", "having a fit", "fitting", "convulsing"),
     "breathing": (
-        "can't breathe", "cannot breathe", "struggling to breathe", "short of breath",
+        "can't breathe",
+        "cannot breathe",
+        "struggling to breathe",
+        "short of breath",
         "breathing very fast",
     ),
     "confusion": ("confused", "disorientated", "not making sense", "slurred speech"),
     "heatstroke": (
-        "heatstroke", "heat stroke", "not sweating", "stopped sweating",
+        "heatstroke",
+        "heat stroke",
+        "not sweating",
+        "stopped sweating",
         "very high temperature",
     ),
     "chest_pain": ("chest pain", "pain in my chest"),
@@ -133,7 +151,11 @@ GROUPS = {
 _APOSTROPHES = str.maketrans({"‘": "'", "’": "'"})
 _PATTERNS = {
     group: tuple(
-        re.compile(r"(?<!\w)" + r"\s+".join(re.escape(word) for word in phrase.split()) + r"(?!\w)")
+        re.compile(
+            r"(?<!\w)"
+            + r"\s+".join(re.escape(word) for word in phrase.split())
+            + r"(?!\w)"
+        )
         for phrase in phrases
     )
     for group, phrases in GROUPS.items()
@@ -145,8 +167,11 @@ def matched_groups(text):
     if not text:
         return []
     normalised = text.translate(_APOSTROPHES).casefold()
-    return [group for group, patterns in _PATTERNS.items()
-            if any(pattern.search(normalised) for pattern in patterns)]
+    return [
+        group
+        for group, patterns in _PATTERNS.items()
+        if any(pattern.search(normalised) for pattern in patterns)
+    ]
 
 
 # --- Checks shared with hs_0004 ------------------------------------------------------
@@ -162,8 +187,9 @@ def _normalise(sql):
     if sql is None:
         return None
     tokens = re.findall(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|[^\s]", sql)
-    return "".join(token if token.startswith(("'", '"')) else token.casefold()
-                   for token in tokens).rstrip(";")
+    return "".join(
+        token if token.startswith(("'", '"')) else token.casefold() for token in tokens
+    ).rstrip(";")
 
 
 def _schema(rows):
@@ -177,7 +203,9 @@ def _validate_schema(connection, definitions):
         expected = _schema(reference.execute(SCHEMA_QUERY))
     actual = _schema(connection.exec_driver_sql(SCHEMA_QUERY))
     if actual != expected:
-        raise RuntimeError(f"{revision} refused: incompatible or incomplete database schema.")
+        raise RuntimeError(
+            f"{revision} refused: incompatible or incomplete database schema."
+        )
 
 
 def _validate_integrity(connection):
@@ -188,11 +216,19 @@ def _validate_integrity(connection):
 
 
 def _require_safe_transaction(connection):
-    if connection.dialect.name != "sqlite" or not connection.connection.driver_connection.in_transaction:
+    if (
+        connection.dialect.name != "sqlite"
+        or not connection.connection.driver_connection.in_transaction
+    ):
         raise RuntimeError(f"{revision} requires the Alembic SQLite transaction.")
     if connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() != 1:
-        raise RuntimeError(f"{revision} requires foreign-key enforcement to remain enabled.")
-    if connection.exec_driver_sql("PRAGMA journal_mode").scalar_one() in ("off", "memory"):
+        raise RuntimeError(
+            f"{revision} requires foreign-key enforcement to remain enabled."
+        )
+    if connection.exec_driver_sql("PRAGMA journal_mode").scalar_one() in (
+        "off",
+        "memory",
+    ):
         raise RuntimeError(f"{revision} requires a durable SQLite journal.")
 
 
@@ -200,14 +236,24 @@ def _sequence(connection):
     rows = connection.exec_driver_sql(
         "SELECT name,seq,typeof(name),typeof(seq) FROM main.sqlite_sequence ORDER BY name"
     ).fetchall()
-    maximum = connection.exec_driver_sql("SELECT max(id) FROM support_requests").scalar_one()
+    maximum = connection.exec_driver_sql(
+        "SELECT max(id) FROM support_requests"
+    ).scalar_one()
     if rows:
-        if (len(rows) != 1 or rows[0][0] != "support_requests"
-                or rows[0][2:] != ("text", "integer") or type(rows[0][1]) is not int
-                or rows[0][1] < max(maximum or 0, 0)):
-            raise RuntimeError(f"{revision} refused: invalid support request autoincrement sequence.")
+        if (
+            len(rows) != 1
+            or rows[0][0] != "support_requests"
+            or rows[0][2:] != ("text", "integer")
+            or type(rows[0][1]) is not int
+            or rows[0][1] < max(maximum or 0, 0)
+        ):
+            raise RuntimeError(
+                f"{revision} refused: invalid support request autoincrement sequence."
+            )
     elif maximum is not None:
-        raise RuntimeError(f"{revision} refused: missing support request autoincrement sequence.")
+        raise RuntimeError(
+            f"{revision} refused: missing support request autoincrement sequence."
+        )
     return rows
 
 
@@ -215,22 +261,32 @@ def _assert_preserved(connection, table, columns):
     original = f'temp."hs0005_{table}"'
     current = f'main."{table}"'
     count = connection.exec_driver_sql(f"SELECT count(*) FROM {original}").scalar_one()
-    if connection.exec_driver_sql(f"SELECT count(*) FROM {current}").scalar_one() != count:
+    if (
+        connection.exec_driver_sql(f"SELECT count(*) FROM {current}").scalar_one()
+        != count
+    ):
         raise RuntimeError(f"{revision} record preservation failed for {table}.")
     differences = " OR ".join(
         f'new."{column}" IS NOT old."{column}" '
         f'OR typeof(new."{column}") != typeof(old."{column}")'
         for column in columns
     )
-    if connection.exec_driver_sql(
-        f"SELECT 1 FROM {current} AS new LEFT JOIN {original} AS old "
-        f"ON new.id = old.id WHERE old.id IS NULL OR {differences} LIMIT 1"
-    ).first() is not None:
+    if (
+        connection.exec_driver_sql(
+            f"SELECT 1 FROM {current} AS new LEFT JOIN {original} AS old "
+            f"ON new.id = old.id WHERE old.id IS NULL OR {differences} LIMIT 1"
+        ).first()
+        is not None
+    ):
         raise RuntimeError(f"{revision} record preservation failed for {table}.")
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
 
 
 def _backfill(connection):
@@ -262,15 +318,22 @@ def upgrade():
     connection = op.get_bind()
     _require_safe_transaction(connection)
     _validate_schema(connection, PREVIOUS_DDL)
-    if connection.exec_driver_sql("SELECT version_num FROM alembic_version").fetchall() != [(down_revision,)]:
-        raise RuntimeError(f"{revision} requires the registered {down_revision} revision.")
+    if connection.exec_driver_sql(
+        "SELECT version_num FROM alembic_version"
+    ).fetchall() != [(down_revision,)]:
+        raise RuntimeError(
+            f"{revision} requires the registered {down_revision} revision."
+        )
     _validate_integrity(connection)
     sequence = _sequence(connection)
     user_version = connection.exec_driver_sql("PRAGMA user_version").scalar_one()
 
     columns = {}
     for table in REBUILT_TABLES + PRESERVED_TABLES:
-        columns[table] = [row[1] for row in connection.exec_driver_sql(f'PRAGMA table_info("{table}")')]
+        columns[table] = [
+            row[1]
+            for row in connection.exec_driver_sql(f'PRAGMA table_info("{table}")')
+        ]
         names = ", ".join(f'"{column}"' for column in columns[table])
         # Untyped TEMP columns preserve the original SQLite storage classes.
         connection.exec_driver_sql(f'CREATE TEMP TABLE "hs0005_{table}" ({names})')
@@ -290,7 +353,9 @@ def upgrade():
             f'INSERT INTO main."{table}" ({names}) SELECT {names} FROM temp."hs0005_{table}"'
         )
     # Dropping an AUTOINCREMENT table removes its high-water mark: restore it exactly.
-    connection.exec_driver_sql("DELETE FROM main.sqlite_sequence WHERE name = 'support_requests'")
+    connection.exec_driver_sql(
+        "DELETE FROM main.sqlite_sequence WHERE name = 'support_requests'"
+    )
     for name, value, _name_type, _value_type in sequence:
         connection.exec_driver_sql(
             "INSERT INTO main.sqlite_sequence (name, seq) VALUES (?, ?)", (name, value)

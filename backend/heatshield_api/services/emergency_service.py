@@ -15,23 +15,35 @@ import re
 
 from sqlalchemy import exists, func, select
 
+from ..errors import ApplicationError
 from ..models import EmergencyFlag
+from ..representations import support_request_response
 
 # Group name -> phrases. The order of the groups is the order they are reported.
 GROUPS = {
     "unresponsive": (
-        "not responding", "unresponsive", "unconscious", "passed out", "collapsed",
+        "not responding",
+        "unresponsive",
+        "unconscious",
+        "passed out",
+        "collapsed",
         "won't wake up",
     ),
     # A bare "fit" is left out on purpose: "fit and well" would match.
     "seizure": ("seizure", "having a fit", "fitting", "convulsing"),
     "breathing": (
-        "can't breathe", "cannot breathe", "struggling to breathe", "short of breath",
+        "can't breathe",
+        "cannot breathe",
+        "struggling to breathe",
+        "short of breath",
         "breathing very fast",
     ),
     "confusion": ("confused", "disorientated", "not making sense", "slurred speech"),
     "heatstroke": (
-        "heatstroke", "heat stroke", "not sweating", "stopped sweating",
+        "heatstroke",
+        "heat stroke",
+        "not sweating",
+        "stopped sweating",
         "very high temperature",
     ),
     "chest_pain": ("chest pain", "pain in my chest"),
@@ -58,7 +70,8 @@ def matched_groups(text):
         return []
     normalised = text.translate(_APOSTROPHES).casefold()
     return [
-        group for group, patterns in _PATTERNS.items()
+        group
+        for group, patterns in _PATTERNS.items()
         if any(pattern.search(normalised) for pattern in patterns)
     ]
 
@@ -70,17 +83,33 @@ CLOSED_REQUEST_STATUSES = ("resolved", "cancelled")
 OUTCOMES = ("escalated", "dismissed")
 
 
+def emergency_review_required(action):
+    """The 409 for an action that would hide or bypass an open flag."""
+    return ApplicationError(
+        "emergency_review_required",
+        f"This request has an open emergency flag. Escalate or dismiss the flag before {action}.",
+        409,
+    )
+
+
 def open_flag_exists(request_id_column):
     """SQL condition: the request has an open flag (for filters and ordering)."""
     return exists().where(
-        EmergencyFlag.request_id == request_id_column, EmergencyFlag.status == "open",
+        EmergencyFlag.request_id == request_id_column,
+        EmergencyFlag.status == "open",
     )
 
 
 def has_open_flag(session, request_id):
-    return session.scalar(select(EmergencyFlag.id).where(
-        EmergencyFlag.request_id == request_id, EmergencyFlag.status == "open",
-    )) is not None
+    return (
+        session.scalar(
+            select(EmergencyFlag.id).where(
+                EmergencyFlag.request_id == request_id,
+                EmergencyFlag.status == "open",
+            )
+        )
+        is not None
+    )
 
 
 def raise_flag_if_needed(session, support_request, now):
@@ -91,13 +120,15 @@ def raise_flag_if_needed(session, support_request, now):
     groups = matched_groups(support_request.description)
     if not groups or has_open_flag(session, support_request.id):
         return
-    session.add(EmergencyFlag(
-        request_id=support_request.id,
-        groups=json.dumps(groups),
-        raised_for_revision=support_request.description_revision,
-        raised_at=now,
-        status="open",
-    ))
+    session.add(
+        EmergencyFlag(
+            request_id=support_request.id,
+            groups=json.dumps(groups),
+            raised_for_revision=support_request.description_revision,
+            raised_at=now,
+            status="open",
+        )
+    )
     session.flush()
 
 
@@ -123,13 +154,22 @@ def request_responses(session, rows):
     rows = list(rows)
     latest = {}
     if rows:
-        newest_ids = select(func.max(EmergencyFlag.id)).where(
-            EmergencyFlag.request_id.in_([row.id for row in rows]),
-        ).group_by(EmergencyFlag.request_id)
-        for flag in session.scalars(select(EmergencyFlag).where(EmergencyFlag.id.in_(newest_ids))):
+        newest_ids = (
+            select(func.max(EmergencyFlag.id))
+            .where(
+                EmergencyFlag.request_id.in_([row.id for row in rows]),
+            )
+            .group_by(EmergencyFlag.request_id)
+        )
+        for flag in session.scalars(
+            select(EmergencyFlag).where(EmergencyFlag.id.in_(newest_ids))
+        ):
             latest[flag.request_id] = flag
     return [
-        {**row.as_dict(), "emergency": flag_response(latest[row.id]) if row.id in latest else None}
+        {
+            **support_request_response(row),
+            "emergency": flag_response(latest[row.id]) if row.id in latest else None,
+        }
         for row in rows
     ]
 
@@ -139,7 +179,11 @@ def request_response(session, row):
 
 
 def flag_history(session, request_id):
-    flags = session.scalars(select(EmergencyFlag).where(
-        EmergencyFlag.request_id == request_id,
-    ).order_by(EmergencyFlag.id.desc()))
+    flags = session.scalars(
+        select(EmergencyFlag)
+        .where(
+            EmergencyFlag.request_id == request_id,
+        )
+        .order_by(EmergencyFlag.id.desc())
+    )
     return [flag_response(flag, with_note=True) for flag in flags]

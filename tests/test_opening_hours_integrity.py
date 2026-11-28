@@ -1,4 +1,4 @@
-"""Phase 2 structured opening-hours requirements, using fictional SQLite data.
+"""Structured opening-hours requirements, using fictional SQLite data.
 
 The shared app fixture creates an isolated database from the real ORM metadata.
 Missing minute columns are reported as an unimplemented schema requirement before

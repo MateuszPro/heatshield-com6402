@@ -7,32 +7,229 @@ flowchart TD
     Browser[Staff browser] -->|Django session and CSRF-protected forms| Django[Django views and templates]
     Django -->|Django ORM| Users[(Django SQLite: users, groups and sessions)]
     Django -->|HTTP JSON, short-lived staff JWT| Routes[Flask Blueprints and authentication]
-    Routes --> Logic[Request validation and domain services]
+    Routes --> Logic[RequestService and other domain services]
+    Logic --> Responses[Explicit public response mappings]
     Logic -->|SQLAlchemy ORM and transaction helper| Data[(Flask SQLite: business records)]
     Migrations[Alembic: explicit versioned upgrades] -->|Validated schema and data migration| Data
 ```
 
 ## Application layers
 
-**Presentation — Django.** `frontend/config/views.py`, forms and templates provide staff login, support-request list/search/detail/status updates, centre availability and a booking form. `frontend/config/api.py` and `frontend/config/flask_client.py` communicate with Flask server-side. Django does not access the business database directly.
+**Presentation — Django.** `frontend/config/views.py`, forms and templates provide staff login, support-request list/search/detail/status updates, centre availability, booking creation, centre closure and manual reassignment. `ai_review.py` provides generation, editing, approval and rejection when `HEATSHIELD_AI_REVIEW_ENABLED` is explicitly enabled. The API clients communicate with Flask server-side; Django does not access the business database directly.
 
-**Transport and authorisation — Flask.** `backend/heatshield_api/__init__.py` creates the application and registers separate route Blueprints. `auth.py` verifies the JWT issuer, audience, signature, expiry, subject and required permission. The route modules validate JSON, IDs and filters, then call the relevant business operation. Request creation, modification and deletion logic resides in `routes/requests.py`; service classes handle bookings, centres, duplicate reviews, reporting and auditing.
+**Transport and authorisation — Flask.** `backend/heatshield_api/__init__.py` creates the application and registers separate route Blueprints. `auth.py` verifies the JWT issuer, audience, signature, expiry, subject and required permission. Routes parse HTTP bodies, IDs and query parameters, enforce permissions and render responses, status codes and headers. Expected application errors use a small shared response helper; database and unexpected failures propagate to transaction rollback. Request detail now belongs to the request blueprint and retains its existing `Cache-Control: no-store` policy.
 
-**Domain operations — services.** `booking_service.py` validates request eligibility, centre state, available places, booking uniqueness, cancellation and manual reassignment. `centre_service.py` calculates availability and closes centres. `duplicate_service.py` evaluates possible duplicate requests and persists staff decisions. `report_service.py` produces consistent aggregate counts. `audit_service.py` and `request_audit_service.py` record authorised changes without sensitive resident values.
+**Domain operations — services.** `request_service.py` owns request creation, retrieval, filtering/search, updates and soft deletion, including business validation, booking restrictions, versions and transactional audit recording. `request_validation.py` holds request value/filter rules, using shared runtime choices from `request_values.py`. `booking_service.py` validates request eligibility, centre state, available places, booking uniqueness, cancellation and manual reassignment. `centre_service.py` calculates availability and closes centres. `duplicate_service.py` evaluates possible duplicate requests and persists staff decisions. `report_service.py` produces consistent aggregate counts. `audit_service.py` and `request_audit_service.py` record authorised changes without sensitive resident values; their approved-event policies remain independent so wider runtime choices cannot silently widen durable audit content.
+
+**Public representations.** `representations.py` explicitly names the public fields for requests, bookings, centres and duplicate reviews. API responses no longer discover fields from ORM columns or depend on exclusion lists. Internal `deleted_at` and opening-minute columns remain private; `opening_hours`, availability and history-only `is_current` retain their existing representations. The model `as_dict()` methods remain available for internal compatibility but are not used at these API boundaries. AI responses retain their separate explicit mapping and historical-text redaction.
+
+**Shared infrastructure.** Framework-independent modules under `backend/` provide ordinary UTC timestamps, monotonically increasing versions, signing-key validation and SQLite writer configuration. They import without initialising Flask or SQLAlchemy. Supported writer callers retain transaction ownership, SQL functions and maintenance durability settings. Pure ID validation lives below routes; route compatibility imports preserve existing consumers. Dependency direction is routes → services → persistence and neutral utilities; services do not import routes.
 
 **Persistence — SQLAlchemy.** `models.py` defines `SupportRequest`, `CoolingCentre`, `Booking`, `AuditLog`, `DuplicateReview` and `AiSuggestion` with their relationships and database constraints. `db.py` provides one engine per Flask application, application-context sessions, startup schema checks and transactional helpers. `sqlite_integrity.py` defines triggers that prevent modification or deletion of audit and duplicate-review records. Alembic manages explicit schema upgrades separately from application startup.
 
 ## Authentication and data access
 
-Django provisions active staff accounts with explicit request and booking groups. It signs five-minute HS256 JWTs for server-to-server requests; Flask verifies them independently. Request read/write permissions and booking read/write permissions are separate. Aggregate reports require both `requests:read` and `bookings:read`. The browser does not receive the shared signing secret or staff API token.
+Django provisions active staff accounts with explicit request and booking groups. It signs five-minute HS256 JWTs for server-to-server requests; Flask verifies them independently. Request read/write permissions and booking read/write permissions are separate. Aggregate reports require both `requests:read` and `bookings:read`. The normal Django staff interface does not expose the shared signing secret or staff API token to the browser. Explicit local interactive Swagger is a separate developer tool: a developer manually supplies a short-lived staff token, never the signing secret.
 
 The Django database stores authentication-related information. The Flask database stores fictional support requests and resources. Audit entries use the verified staff identifier from the JWT; they do not require a foreign key to Django's user table.
+
+`backend/signing_keys.py` rejects missing, blank, non-string, unencodable, short
+and documented placeholder shared keys without including their values in errors.
+HS256 keys must contain at least 32 UTF-8 bytes; validation does not trim or change
+the signing key. Length is only a minimum configuration check, not proof of
+entropy: use independently generated random Django and shared API keys. Flask
+validates before database initialisation and again before token verification.
+Only explicit `TESTING=True` permits short fictional Flask keys; DEBUG is not a
+bypass. Django validates before issuance with no testing bypass. Invalid tokens
+retain 401, valid but insufficient permissions retain 403, and unavailable
+authentication configuration retains the generic 503 response.
+
+`request_limits.py` supplies a default 32,768-byte body limit, configurable with
+`HEATSHIELD_MAX_CONTENT_LENGTH`. Startup and runtime configuration must be a
+positive integer or decimal string; the validated integer is assigned to the
+request-local Flask limit before reading. Enforcement follows authentication and
+permissions, covering protected writes even when a route ignores its body.
+Oversized bodies return JSON 413 `request_too_large`; field validation within
+the transport limit retains endpoint-specific 400 errors. The tested largest
+valid escaped-Unicode request is 27,752 bytes, leaving headroom within the
+default without removing field-length limits.
+
+For server-terminated streams, reads are bounded to the limit plus one byte,
+including short reads and absent `Content-Length`. A valid buffered body receives
+its measured length before normal Flask parsing. Without declared length or
+trusted termination, Werkzeug's safe empty-stream fallback remains; the
+application does not attempt an unbounded read. Proxy/WSGI framing, read timeouts
+and transport resource limits remain deployment responsibilities.
+
+The shared Unicode validator rejects NUL and text that cannot be encoded as
+UTF-8 before persistence. It covers request values/searches, generated AI text
+and missing-information items, and staff AI edits/rejection reasons. Client
+errors remain 400; invalid generated output is 502 `ai_invalid_response`.
+Endpoint-specific blank/null rules and maximum lengths remain separate. Polish
+and other international names, punctuation, emoji and supported multiline text
+are preserved. No blanket ASCII/control-character policy or repair of historical
+values is implied. Explicit response mappings and audit allowlists prevent
+future ORM fields from becoming public merely because they are mapped.
+
+## Local API documentation boundary
+
+`routes/documentation.py` owns documentation access and protected local asset
+serving; it does not issue tokens or invoke business services. Documentation is
+disabled by default. `HEATSHIELD_API_DOCS=1` makes a read-only reference available
+in Flask debug/testing mode. The separate `HEATSHIELD_API_DOCS_INTERACTIVE=1`
+flag also requires explicit DEBUG and a direct loopback client with a strict
+local Host. TESTING alone cannot enable request execution. Production with DEBUG
+disabled refuses accidental interactive opt-ins. Forwarding headers are not
+accepted as proof of a local origin; public proxies/tunnels and non-loopback
+server binds are outside the supported deployment boundary.
+
+The template conditionally exposes Authorize/Try it out. Interactive mode uses
+locally vendored, integrity-checked Swagger UI 5.34.1 assets and a fixed request
+policy derived from the checked-in OpenAPI operations. Only same-origin approved
+paths/methods may execute. Public health and contract fetches carry no bearer
+header; Swagger fetch executions omit cookie credentials and reject redirects.
+Ordinary browser navigation and asset loading retain browser-managed cookie
+behaviour. Query configuration, external schema validation and token persistence
+are disabled. The original
+read-only mode keeps its request-execution and token-entry restrictions. Both
+modes retain CSP nonce protection, framing restrictions, no-store, nosniff,
+referrer protection and a static JSON fallback.
+
+Local token acquisition reuses Django password authentication and
+`issue_api_token()` for an existing active staff account. Actual group membership
+controls claims; no identity/permission override, automatic administrator grant or
+new token endpoint is introduced. Swagger holds that five-minute credential only
+in memory. API authentication, validation, response mappings, audit transactions,
+AI approval and booking eligibility remain unchanged. This boundary assumes a
+trusted local workstation and browser profile. Application CSP cannot control
+privileged browser extensions or inspection tools, and in-memory storage cannot
+protect tokens from privileged local software or a compromised browser.
+The [API guide](api.md#api-documentation-and-validation)
+provides isolated-database demonstration commands and evidence precautions.
+
+## Reliability and private diagnostics
+
+`failure_handling.py` handles Flask's final `InternalServerError` boundary after
+the service transaction has unwound. Genuine SQLAlchemy `OperationalError`
+instances wrapping SQLite `OperationalError` use the numeric DBAPI result code:
+primary `SQLITE_BUSY`, including its extended codes, returns JSON 503
+`database_unavailable`. Integrity violations, `SQLITE_LOCKED`, invalid SQL,
+read-only failures and programming errors retain JSON 500 `internal_error`.
+Messages are fixed and contain no exception-derived details. There are no
+automatic retries or changes to transaction/session ownership. Flask decides
+whether to propagate an exception in testing before this handler runs.
+
+`observability.py` provides the small `SafeFlask` integration. It replaces Flask's
+pre-handler exception logging and sanitises the app-owned fallback exception
+logging path before handlers receive records. Safe categories and numeric SQLite
+codes come from the actual exception; original exception objects, messages, SQL
+parameters and traceback information are not attached to diagnostics. This
+preserves useful error logging without fabricating replacement exceptions.
+
+Every HTTP request receives a fresh server-generated UUID4 in request-local
+state and the `X-Request-ID` response header. Caller-supplied identifiers are
+ignored. Completion is recorded after Flask response processing, including
+unmatched routes and handled failures. One `request.completed` record carries
+`request_id`, allowlisted `method`, registered `route` template (or `<unmatched>`),
+`status_code` and finite non-negative `duration_ms` measured with a monotonic
+clock. Failure records additionally carry a fixed `failure_category` and, where
+available, validated `sqlite_errorcode`. Informational diagnostics are enabled
+on the application logger under normal configuration; 5xx completions and
+`request.failed` diagnostics use ERROR. Standard log messages also render the
+approved metadata so the correlation ID is useful without a custom collector.
+
+Diagnostics are not business audit events. They never include resident/AI/staff
+text, credentials, raw bodies, request paths or query strings. Root, dependency
+and deployment-server logging configuration remains separate: operators must
+review collection, access, retention and redaction, and keep production debug
+tracebacks disabled. Request processing outside the Flask error-handling
+boundary is not made safe by an API JSON handler alone.
+
+SQLite's five-second busy timeout is unchanged. Django also uses a five-second
+HTTP timeout, so receipt of a 503 cannot be guaranteed at that boundary without
+an agreed end-to-end timeout budget. A client timeout is not proof that a write
+failed. Diagnostics describe response preparation, not delivery to the client
+or consumption of streamed responses.
+
+Real independent-connection tests cover both blocked `BEGIN IMMEDIATE` and late
+commit contention across request updates, bookings, closure, duplicate review
+and AI approval. Complete six-entity snapshots, audit history and availability
+remain unchanged, and subsequent requests and reused sessions recover. These
+checks do not establish behaviour for disk corruption, disk-full conditions,
+WAL contention or deployment/network failures.
+
+## Collection scalability
+
+Collection reads are currently unbounded. A retained fictional-data experiment
+used the existing booking dataset generator with 1,000 and 5,000 support
+requests, SQLite 3.45.3, two warm-ups and seven measured in-process HTTP reads.
+Medians include database retrieval and JSON generation, not network latency.
+Every response was 200 and six-entity hashes, integrity and foreign-key checks
+were unchanged.
+
+| Unfiltered collection | Small: rows / bytes / median ms | Large: rows / bytes / median ms |
+| --- | --- | --- |
+| Requests | 896 / 417,083 / 19.719 | 4,488 / 2,097,064 / 74.752 |
+| Bookings | 2,310 / 394,441 / 23.310 | 11,495 / 1,978,931 / 121.870 |
+| AI suggestions | 448 / 216,613 / 22.454 | 2,249 / 1,090,829 / 145.277 |
+
+These measurements demonstrate growing materialisation costs and payloads, not
+a production timeout or exhaustion defect. Request-filtered booking/AI reads
+remain small; reports return fixed aggregates and there is no public audit
+collection. Duplicate matching compares eligible rows in Python, so slicing its
+response alone would not bound the work.
+
+Django currently paginates request rows after retrieving the complete set.
+Dashboard counts, location choices, booking checks and pending-AI selection
+also assume complete inputs; its clients require `count == len(results)`.
+Reports require both read permissions and cannot simply replace a request-only
+dashboard. Using the existing request-detail endpoint instead of a collection
+scan is a possible first optimisation.
+
+Pagination remains deferred pending an agreed workload and frontend contract.
+A future opt-in `limit` of 1–100 with an opaque cursor and `Link` continuation
+could retain default responses, existing count semantics, filters and stable ID
+ordering. Fetching at most `limit + 1` would bound each response; pages would not
+form one transactional snapshot. Verification must cover legacy responses,
+page bounds, filters, empty/final pages, duplicate parameters, soft deletion and
+concurrent changes. These are design options, not implemented API features.
 
 ## Booking consistency
 
 A booking reserves **one place for one simulated heatwave session**. Booking creation requires a visible `cooling_space` request in `open` or `in_progress` status, an open centre with capacity, and no other active booking for the same request. An active booking must be cancelled before the request can be deleted, marked `resolved`/`cancelled` or changed to another category.
 
 Writes use SQLAlchemy sessions and SQLite `BEGIN IMMEDIATE` before validation reads. This coordinates capacity checks, closure, reassignments, request changes and audit writes across independent connections. A partial unique index prevents more than one active booking per request. Business changes and audit records commit together; failure rolls back the operation. Reports and duplicate candidate lists use consistent read snapshots.
+
+Public RequestService commands own their transactions. `apply_request_changes()`
+instead participates in the caller's existing write transaction and never begins,
+commits or rolls it back. Manual updates and AI approval share actual-change
+detection, active-booking restrictions, version advancement and private-field-safe
+audit construction. AI approval retains its own readiness, safety, request-status
+and stale-version checks before calling this operation. Its request update,
+suggestion decision and audit records still commit atomically; approval never
+creates a booking. AI generation continues to release its read snapshot before
+calling the adapter, then revalidates under the write lock.
+
+Creation retains the existing no-request-creation-audit contract. Actual private
+edits record field names rather than resident values. Expected application errors
+carry public metadata independently of Flask responses; route rendering retains
+endpoint-specific messages and optional fields, including AI conflict details.
+Database/audit failures propagate through the transaction instead of becoming
+client validation errors.
+
+Update routes retain the initial existence check before body validation, followed
+by a fresh locked read. No-op changes preserve timestamps and audits. Historical
+naive timestamps mean UTC; changed versions advance at millisecond precision,
+including under frozen or backwards clocks. Original creation timestamps and
+untouched records are preserved. The shared `next_version(previous)` compares
+the complete historical instant, including sub-millisecond precision, before
+selecting the next representable UTC millisecond. This prevents the former
+naive/aware comparison failure during cancellation, reassignment and closure.
+Its guarantee is per record, not a global ordering. Malformed or unrepresentable
+history raises and leaves rollback to the caller rather than repairing records.
+`utc_now()` supplies ordinary event timestamps, which may repeat or move
+backwards with the clock. CentreService imports the public version utility
+directly instead of a private booking helper.
 
 Closing a centre marks it unavailable and flags active bookings for manual reassignment. A move validates that the selected destination is different, open and has free capacity; the existing booking ID is retained. Cancelled bookings do not consume capacity.
 
@@ -41,7 +238,7 @@ whether a centre is operationally open, and booking services do not compare it
 with the current clock. Three non-unique indexes support active bookings by
 centre, all booking history by request and the reassignment queue. They retain
 the existing partial unique index and all booking rules. The
-[benchmark record](booking-index-green.md) documents actual bound SQL, measured
+[benchmark record](booking-index-performance.md) documents actual bound SQL, measured
 benefits, storage/write costs and planner limitations.
 
 ## Database schema and operational boundaries
@@ -50,7 +247,27 @@ Flask startup creates the schema from SQLAlchemy metadata for a database with no
 
 Request records have an internal `deleted_at` marker; soft-deleted requests are excluded from ordinary request results and cannot be booked. Audit and duplicate-review records remain immutable. Report counts contain no resident names, telephone numbers, descriptions or identifying locations.
 
-Phase 1 adds named checks for centre capacity and request choices:
+History protection depends on supported writer connection configuration. Flask,
+Alembic and legacy-maintenance connections set `recursive_triggers=ON` and verify
+the setting before transactions begin, refusing access if it cannot be enabled.
+The existing DELETE triggers then also reject implicit deletions made by
+`INSERT OR REPLACE` and `REPLACE INTO`. The UPDATE/DELETE triggers and schema
+remain unchanged. Seeding uses Flask connections; verified registration uses
+Alembic connections. External connections that disable recursion, code that
+changes it after setup, and administrators able to modify the schema are outside
+this safeguard. Arbitrary direct-SQL audit inserts are not authenticated by the
+triggers, and integrity/foreign-key checks cannot detect a valid replacement
+that already changed historical meaning.
+
+`configure_sqlite_writer()` rejects an already active transaction before issuing
+SQL. It enables foreign keys and recursive triggers and requires recursive
+readback `(1,)`; it does not begin, commit or roll back work. Flask retains its
+isolation/events and `heatshield_casefold` SQL function, Alembic retains revision
+transaction ownership, and legacy maintenance retains `synchronous=FULL`,
+journal validation and locking. Read-only preflight and in-memory historical
+reference schemas are not business-writing connections.
+
+Named database checks protect centre capacity and request choices:
 
 | Database rule | Constraint |
 | --- | --- |
@@ -105,37 +322,23 @@ requires decomposition for the current workflows.
 
 ## Versioned integrity upgrade
 
-The revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI suggestions),
-`hs_0003` (Phase 1 constraints), `hs_0004` (structured hours and booking
-indexes), then `hs_0005` (US10c emergency flags). The released `hs_0001`–`hs_0003` definitions remain
-unchanged. The integrity migration validates the exact historical schema and
-records before modifying it; incompatible capacities or request choices are
-reported without rounding, replacement or deletion.
+The frozen revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI
+suggestions), `hs_0003` (capacity/status/priority constraints), `hs_0004`
+(structured opening hours and booking indexes), then `hs_0005` (US10c emergency
+flags). Released definitions are not rewritten when current models change. Each
+upgrade validates its exact predecessor schema and historical records before
+rebuilding dependent tables. Incompatible values are rejected rather than rounded,
+truncated or repaired.
 
-For `hs_0003`, the Alembic environment owns one `BEGIN IMMEDIATE` transaction through the
-revision update. Foreign keys remain enabled. Untyped temporary copies preserve
-stored values while referencing child tables are removed before their parents.
-Parents are recreated and restored before children. Audit logs remain in place;
-duplicate reviews and AI suggestions are restored verbatim. Verification covers
-all six entities, SQLite storage types, primary keys, relationships, timestamps,
-indexes, triggers and the support-request autoincrement sequence, including
-previously deleted high IDs. Only the intended capacity and request-choice
-constraints change. Any failure rolls back schema, data and revision changes.
-
-The combined `hs_0004` revision validates the complete frozen `hs_0003` schema,
-including all indexes and triggers, before writes. Historical hours are checked
-as full stored bytes: only NULL or exact ASCII `HH:MM-HH:MM` text is accepted.
-This rejects embedded NULs and trailing content that the historical SQLite text
-constraint could accept, as well as invalid UTF-8; no trimming or repair occurs.
-Every supported string must reconstruct exactly after conversion to minutes.
-
-Untyped temporary snapshots verify all six entities. Only bookings and cooling
-centres are rebuilt: bookings are removed first, and centres are restored first.
-Foreign keys remain enabled. Existing indexes, triggers, unrelated values and
-storage types, relationships, audit/review/AI history and autoincrement metadata
-are preserved. The three booking indexes are created after record restoration.
-Validation, rebuilding, index creation and the Alembic marker share one
-`BEGIN IMMEDIATE` transaction; any failure rolls them back together.
+The Alembic environment owns one `BEGIN IMMEDIATE` transaction through the
+revision update, keeping foreign keys enabled. Temporary snapshots verify all
+six entities, storage types, IDs, relationships, timestamps, indexes, triggers,
+audit/review/AI history and autoincrement metadata. Parent/child rebuild order
+preserves foreign keys. Historical hours must be NULL or complete canonical
+ASCII bytes and reconstruct exactly after conversion; embedded NULs and malformed
+UTF-8 are rejected. A failure rolls back schema, data and revision together.
+The [persistence decision](decisions/sqlalchemy-orm.md#versioned-schema-changes)
+describes each revision's validation and rebuilding procedure.
 
 Registration recognises exact frozen unversioned `hs_0001` through `hs_0005`
 schemas and assigns the matching revision. It rechecks schema and integrity
@@ -164,14 +367,117 @@ same record, storage-type, sequence and rollback checks apply.
 The tests exercise direct SQLite inserts and updates independently of API input
 validation, plus populated migrations, historical registration, schema equality
 and rollback after injected failures. The [README verification record](../README.md#tests-and-verification)
-records the RED, GREEN and independent targeted results.
+records the before/after TDD evidence and independent targeted results.
 
 The root `pytest.ini` sets `testpaths = tests` for default pytest discovery.
 It does not configure database isolation or run the Django suite; existing
 fixtures provide temporary databases and Django retains its separate test runner.
 
+## Automated quality assurance
+
+The existing GitHub Actions workflow runs each regression suite once, under
+branch coverage. Backend tests use `-W error`; Django retains its own test runner
+and system check. Ruff, incremental formatting, Bandit and dependency auditing
+are independent checks within the same job. Pull-request, main-push and manual
+triggers, read-only permissions and disabled checkout credential persistence
+remain. Actions are pinned to reviewed commit SHAs. The 15-minute job timeout
+remains; local timings do not establish hosted-runner execution time.
+
+`requirements-bootstrap.txt` pins pip 26.2, which contains the reviewed installer
+security fixes. The only existing application direct dependency upgrade is
+python-dotenv 1.2.1 to 1.2.2. Its patched `.env` rewriting APIs are not used by
+HeatShield, but retaining the affected package version is unnecessary. See the
+[dotenv advisory](https://github.com/advisories/GHSA-mf9w-mj56-hr94) and
+[pip release notes](https://pip.pypa.io/en/stable/news/).
+`requirements-dev.txt` pins Ruff 0.17.6, Bandit 1.9.4, pip-audit 2.10.1 and
+coverage 7.17.5. Shared transitive constraints retain existing application
+versions; stevedore 5.5.0 avoids a Bandit API deprecation without suppressing
+warnings. Dependency metadata retains platform-specific selection. These pins
+improve reproducibility but are not a hash-verified lock of downloaded artefacts.
+
+Dependency auditing covers the installed application, development and installer
+packages, with strict failure on incomplete collection and no vulnerability
+ignores. This avoids relying solely on a requirements resolver that can omit
+already satisfied bootstrap dependencies. Advisory-service or package-index
+failure is a failed/incomplete audit, never evidence of zero vulnerabilities.
+
+Ruff selects only `E4`, `E7`, `E9` and `F`, targeting Python 3.12. Fixture imports
+use explicit re-export aliases to retain pytest discovery. The six inline
+`E402` exceptions identify required Django/path bootstrap ordering. Formatting
+uses an exact deferred-file list rather than directory exclusions: initially
+128 legacy files and four released revisions are deferred/frozen. New modules
+and future migrations enter formatting checks automatically. Adopting a file
+requires formatting it and removing its deferred entry; no global reformat or
+change to released migration definitions is required.
+
+Bandit scans all application, maintenance and migration modules, excluding test
+code. No rule is disabled and `nosec` annotations cannot bypass the checker.
+`quality/bandit-baseline.json` records each of the 24 reviewed findings with its
+path, line, rule, severity/confidence, code hash and reason. Whole-file hashes
+also protect the surrounding safeguards, normalising only checkout newlines.
+New, moved, duplicated or stale findings, changed sources, tool-version drift
+and incomplete scans fail verification.
+
+| Reviewed findings | Safeguard and boundary |
+| --- | --- |
+| 18 medium `B608` findings in the legacy migration utility and frozen `hs_0003`/`hs_0004` | Fixed table lists and exact historical-schema validation under the write transaction constrain interpolated identifiers. Business values are copied or bound, not interpolated. Released definitions remain unchanged. |
+| Low `B105` in `scripts/us09_evaluation_probe.py` | Explicitly fictional signing key in a temporary `TESTING` application. It is not a deployment credential. |
+| Low `B404` and `B603` in that probe | Fixed Git command and allowlisted revision, with no shell. |
+| Low `B607` in that probe | Developer-only Git lookup assumes a trusted local PATH; it is not reachable through an API request. |
+| Low `B404` and `B603` in `scripts/check_format.py` | Fixed arguments invoke Ruff through the current Python executable, without a shell or PATH-selected executable. Report and baseline paths are validated. |
+
+The coverage configurations measure production Python separately for backend
+and frontend, excluding test code. Backend reports also show migration and
+maintenance coverage separately; neither changes the application threshold.
+Django entrypoints remain in its scope. Some Django entrypoint/token cases also
+run in backend security tests, so separate-suite percentages do not credit every
+cross-suite execution. The standalone evaluation probe is reported separately
+and does not reduce the backend application denominator.
+
+| Application | Measured Windows baseline: lines / branches | Provisional floors: lines / branches |
+| --- | --- | --- |
+| Flask/backend | 98.78% / 96.76% | 98% / 96% |
+| Django/frontend | 91.37% / 83.82% | 91% / 83% |
+
+`scripts/check_coverage.py` validates that every application module appears in a
+branch-enabled report and compares aggregated counts independently. Rounded or
+combined coverage percentages cannot satisfy either threshold. Below-floor
+results are visibly reported but are not mandatory CI gates yet; invalid or
+incomplete data always fails. After reviewing equivalent Linux measurements,
+add `--enforce` to both workflow invocations to enable the provisional floors as
+mandatory gates. Linux dependency markers and wheel availability are verified,
+but they do not establish Linux test execution or hosted Actions success.
+Coverage is evidence of execution, not proof of software correctness.
+
+The workflow uses fresh temporary databases and fictional settings with dotenv
+loading disabled. Failure artefacts contain only explicit coverage summaries,
+sanitised security findings and dependency audit data, retained for seven days.
+Databases, backups, `.env`, raw test output and caches are excluded. The existing
+business audit trail and application logging are unaffected. Local commands are
+in the [README](../README.md#automated-quality-checks).
+
 ## Current implementation scope
 
 The Flask API supports health, requests, centres, bookings, duplicate reviews, reporting and staff-reviewed AI suggestions. The integrity, structured-hours and booking-index changes preserve API contracts and Django workflows. Approving an AI suggestion still does not create a booking; staff use the separate booking API and its current availability checks.
 
-The SQLite design is appropriate for the assessed local prototype. It is not a claim of high-throughput production scalability. Swagger documentation is available only with explicit local debug/testing opt-in and cannot execute requests.
+The merged copied-text refusal work from
+[PR #37](https://github.com/MateuszPro/heatshield-com6402/pull/37) remains in force.
+The unfinished US10c work in
+[PR #38](https://github.com/MateuszPro/heatshield-com6402/pull/38) remains a separate
+integration dependency. Passing current tests does not establish compatibility
+with that unmerged implementation. Preserve AI refusal/error precedence and
+complete-state rollback when combining overlapping route, service, Django and
+test changes.
+
+The agreed emergency contract requires description revisions distinct from
+`updated_at`, detection on creation/description change/reopening, lifecycle and
+deletion restrictions for open flags, and an explicit AI approval gate even when
+request values would be unchanged. These belong in the existing caller-owned
+transaction. Closing an emergency flag changes the flag and its audit without
+changing the request version. Emergency listing/order rules and the public
+`description_revision`/`emergency` additions must be integrated with OpenAPI and
+Django together; private review notes must not enter ordinary request responses,
+audits or AI input. These requirements are separate from AI `safety_flags` and
+are not implemented by the shared request mutation service.
+
+The SQLite design is appropriate for the assessed local prototype. It is not a claim of high-throughput production scalability. Swagger remains read-only unless the separate interactive opt-in, explicit DEBUG and direct loopback access requirements are satisfied; interactive calls use the existing protected API.

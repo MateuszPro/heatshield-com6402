@@ -15,13 +15,16 @@
 
 from pathlib import Path
 
-from flask import Flask
-
 import os
 
 from dotenv import load_dotenv
 
+from backend.signing_keys import validate_signing_key
+
 from .db import init_db
+from .failure_handling import configure_error_handlers
+from .observability import SafeFlask, configure_observability
+from .request_limits import DEFAULT_MAX_CONTENT_LENGTH, configure_request_limits
 from .routes.health import health_bp
 from .routes.requests import requests_bp
 from .routes.centres import centres_bp
@@ -39,7 +42,7 @@ load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 def create_app(test_config=None):
     """Create and configure the HeatShield Flask application."""
-    app = Flask(__name__)
+    app = SafeFlask(__name__)
 
     # Configure authentication between Django and Flask.
     app.config.update(
@@ -52,9 +55,21 @@ def create_app(test_config=None):
     app.config["DATABASE"] = str(Path(app.instance_path) / "heatshield.sqlite3")
     # Documentation also requires DEBUG or TESTING; production stays closed.
     app.config["API_DOCS_ENABLED"] = os.getenv("HEATSHIELD_API_DOCS") == "1"
+    app.config["API_DOCS_INTERACTIVE"] = os.getenv("HEATSHIELD_API_DOCS_INTERACTIVE") == "1"
+    app.config["MAX_CONTENT_LENGTH"] = os.getenv(
+        "HEATSHIELD_MAX_CONTENT_LENGTH", DEFAULT_MAX_CONTENT_LENGTH,
+    )
     if test_config:
         app.config.update(test_config)
 
+    # Refuse insecure deployment configuration before creating business storage.
+    # Explicit test applications may exercise missing or fictional short keys.
+    if app.config.get("TESTING") is not True:
+        validate_signing_key(app.config.get("API_JWT_SECRET"))
+
+    configure_request_limits(app)
+    configure_error_handlers(app)
+    configure_observability(app)
     init_db(app)
 
     # Register the API routes.

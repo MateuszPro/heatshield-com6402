@@ -159,8 +159,8 @@ def test_review_request_update_race_uses_locked_versions(
         saved = after["duplicate_reviews"][0]
         assert saved["version_low"] == source["updated_at"]
         assert saved["version_high"] == candidate["updated_at"]
-    for event in after["audit_logs"]:
-        assert event["staff_user_id"] == "test-staff-1"
+    for audit_event in after["audit_logs"]:
+        assert audit_event["staff_user_id"] == "test-staff-1"
 
 
 @pytest.mark.parametrize("kind", ["duplicate-candidates", "duplicate-reviews"])

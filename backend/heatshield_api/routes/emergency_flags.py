@@ -5,33 +5,36 @@
 
 from flask import Blueprint, g, jsonify, request
 
+from backend.timestamps import utc_now
+
 from ..auth import require_permission
 from ..db import get_session, transaction
 from ..models import EmergencyFlag
 from ..services.audit_service import record_audit_event
 from ..services.emergency_service import OUTCOMES, flag_history, flag_response
-from .requests import choices_message, error_response, find_request, request_not_found, utc_now
+from ..request_values import choices_message
+from ..services.request_service import find_request
+from ..validation import unicode_text_problem
+from .responses import error_response
 from .validation import parse_path_id
 
 emergency_flags_bp = Blueprint("emergency_flags", __name__)
+
+
+def request_not_found():
+    return error_response("Support request not found.", None, 404, "request_not_found")
+
 
 CLOSE_FIELDS = ("outcome", "note", "expected_request_updated_at")
 MAX_NOTE_LENGTH = 500
 
 
-def _encodable(text):
-    """A lone surrogate (valid in JSON, not in UTF-8) cannot be stored."""
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
-
-
 def validate_close(data):
     """Return (clean values, problems) for a close request body."""
     problems = {
-        field: "This field is not accepted." for field in data if field not in CLOSE_FIELDS
+        field: "This field is not accepted."
+        for field in data
+        if field not in CLOSE_FIELDS
     }
     for field in CLOSE_FIELDS:
         if field not in data:
@@ -45,10 +48,8 @@ def validate_close(data):
     if "note" in data:
         if not isinstance(note, str):
             problems["note"] = "Must be text."
-        elif "\x00" in note:
-            problems["note"] = "Must not contain NUL characters."
-        elif not _encodable(note):
-            problems["note"] = "Must contain valid Unicode text."
+        elif problem := unicode_text_problem(note):
+            problems["note"] = problem
         else:
             note = note.strip()
             if not note:
@@ -70,7 +71,9 @@ def validate_close(data):
 @require_permission("requests:read")
 def list_emergency_flags(request_id):
     if parse_path_id(request_id) is None:
-        return error_response("Request ID must be a positive integer in the supported range.")
+        return error_response(
+            "Request ID must be a positive integer in the supported range."
+        )
     session = get_session()
     with transaction(session, write=False):
         support_request = find_request(session, request_id)
@@ -85,7 +88,9 @@ def list_emergency_flags(request_id):
 def close_emergency_flag(flag_id):
     parsed_id = parse_path_id(flag_id)
     if parsed_id is None:
-        return error_response("Flag ID must be a positive integer in the supported range.")
+        return error_response(
+            "Flag ID must be a positive integer in the supported range."
+        )
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return error_response("Request body must be a JSON object.")
@@ -97,20 +102,24 @@ def close_emergency_flag(flag_id):
     with transaction(session, write=True):
         flag = session.get(EmergencyFlag, parsed_id, populate_existing=True)
         if flag is None:
-            return error_response("Emergency flag not found.", None, 404, "flag_not_found")
+            return error_response(
+                "Emergency flag not found.", None, 404, "flag_not_found"
+            )
         support_request = find_request(session, str(flag.request_id))
         if support_request is None:
             return request_not_found()
         if flag.status != "open":
             return error_response(
                 "This emergency flag has already been closed.",
-                status=409, code="flag_not_open",
+                status=409,
+                code="flag_not_open",
             )
         if support_request.updated_at != clean["expected"]:
             return error_response(
                 "The support request changed after you opened it. "
                 "Reload it and read the current description before closing the flag.",
-                status=409, code="request_changed",
+                status=409,
+                code="request_changed",
             )
         flag.status = clean["outcome"]
         flag.closed_by = g.staff_user_id
@@ -120,8 +129,11 @@ def close_emergency_flag(flag_id):
         flag.note = clean["note"]
         session.flush()
         record_audit_event(
-            session, action="emergency_flag.closed", entity_type="emergency_flag",
-            entity_id=flag.id, before={"status": "open"},
+            session,
+            action="emergency_flag.closed",
+            entity_type="emergency_flag",
+            entity_id=flag.id,
+            before={"status": "open"},
             after={"request_id": support_request.id, "status": flag.status},
         )
         return jsonify(flag_response(flag, with_note=True))

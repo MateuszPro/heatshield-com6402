@@ -15,7 +15,7 @@ The business schema contains `support_requests`, `cooling_centres`, `bookings`, 
 
 ## Schema initialisation
 
-`create_app()` configures the Flask database path and initialises an application-owned SQLAlchemy engine. SQLite connections enable foreign keys and the Unicode case-fold function. A transaction with `BEGIN IMMEDIATE` serialises schema inspection and initialisation.
+`create_app()` configures the Flask database path and initialises an application-owned SQLAlchemy engine. SQLite connections enable foreign keys, verify that recursive triggers are enabled, and register the Unicode case-fold function. A transaction with `BEGIN IMMEDIATE` serialises schema inspection and initialisation.
 
 A database without SQLite schema objects is created using `Base.metadata.create_all()`, including its indexes and four immutable-history triggers. For a database that contains schema objects, startup compares SQLite DDL with the compiled SQLAlchemy model definitions and trigger SQL. Any missing, incompatible or additional schema object produces an explicit startup error, leaving the existing database unchanged.
 
@@ -32,7 +32,7 @@ A database without SQLite schema objects is created using `Base.metadata.create_
 
 No database relationship cascades delete booking or review history. Audit actors are stored as verified JWT subjects, not foreign keys to Django's separate database.
 
-Phase 1 adds three named database constraints without changing API choices,
+Three named database constraints protect stored values without changing API choices,
 defaults or existing `NOT NULL` requirements:
 
 | Constraint | Stored value required |
@@ -102,7 +102,7 @@ they are not redundant copies that should be replaced with current values.
 
 The existing unique partial `idx_bookings_one_active_per_request` remains in
 place. The full request index serves history that this active-only index cannot
-cover. The [benchmark record](../booking-index-green.md) retains measured query
+cover. The [benchmark record](../booking-index-performance.md) retains measured query
 plans, storage and write costs and a command for a fresh dynamic report. These
 indexes do not change query results or booking rules; planner benefits depend
 on workload, SQLite version and statistics.
@@ -114,6 +114,40 @@ on workload, SQLite version and statistics.
 Read transactions use `BEGIN` for a consistent snapshot. The helper expires cached ORM state and rejects a nested/active transaction rather than silently committing unrelated changes.
 
 Audit insertion uses the same session and transaction as the associated booking or request operation. If validation, persistence or audit insertion fails, the whole operation rolls back. Rejected or no-op operations do not generate successful audit events. SQLite triggers prohibit updates/deletes of audit and duplicate-review history, including direct SQL attempts.
+
+SQLite replacement writes can implicitly delete conflicting rows. With recursive
+triggers disabled, those deletions bypass DELETE triggers. Supported Flask,
+Alembic and legacy-maintenance writer connections therefore execute
+`PRAGMA recursive_triggers = ON` and read back the setting before beginning any
+transaction. A result other than `1` raises an error and refuses database access.
+This also covers the Flask seeding command and Alembic registration writer.
+Read-only preflight handles and in-memory frozen-schema references are not
+business-writing connections.
+
+The four existing history triggers remain unchanged; no BEFORE INSERT guards,
+new constraints or migration are introduced. This preserves generated IDs,
+negative/zero IDs and harmless `OR IGNORE`/`DO NOTHING` operations. Duplicate
+review retries still return the existing decision before any insert. Trigger
+`ABORT` is statement-local, so the caller-owned transaction remains responsible
+for rolling back associated business changes and earlier audit events.
+
+Regression tests attempt replacement through conflicting audit primary keys and
+duplicate-review primary/pair-version keys, including simultaneous conflicts
+with two rows, identical payloads and multirow statements. They catch the
+rejection inside the transaction, allow that transaction to end, then inspect
+persisted records independently. This ensures an automatic test rollback cannot
+conceal a partial statement change. Existing UPDATE/DELETE and UPSERT-update
+protection, legitimate generated IDs, idempotent review retries and harmless
+conflict no-ops remain separate compatibility checks.
+
+The setting is per connection, not a permanent database-file policy. Arbitrary
+external writers can disable it, and application code must not change it after
+setup. The protection does not resist administrators who can drop triggers or
+replace the database file. Arbitrary direct-SQL audit inserts are not
+authenticated by these triggers, and ordinary SQLite integrity/foreign-key
+checks cannot distinguish a valid replacement that has already changed history.
+The retained external-connection tests deliberately disable recursion and verify
+this unsupported boundary rather than claiming protection for arbitrary writers.
 
 ## Access and privacy boundaries
 
@@ -128,7 +162,7 @@ From the repository root:
 ```powershell
 python -m pytest tests/test_sqlalchemy_models.py tests/test_orm_fields.py tests/test_current_schema.py tests/test_database_startup.py -v
 python -m pytest tests/test_booking_integrity.py tests/test_audit_integrity.py tests/test_duplicate_integrity.py -v
-python -m pytest tests -q
+python -m pytest tests -q -W error
 python frontend/manage.py test frontend -v 1
 ```
 
@@ -139,7 +173,7 @@ and temporary working directories. It does not configure database isolation or
 temporary paths; the fixtures provide isolation, and Django still uses its
 separate test runner.
 
-Phase 1's targeted files are
+The database-integrity regression files are
 [`test_database_integrity_constraints.py`](../../tests/test_database_integrity_constraints.py),
 [`test_database_integrity_migration.py`](../../tests/test_database_integrity_migration.py)
 and [`test_alembic_migrations.py`](../../tests/test_alembic_migrations.py).
@@ -148,7 +182,7 @@ compare complete records, SQLite storage types, relationships, schema objects
 and sequence metadata, and inject failures after table removal, record
 restoration and revision updating to verify rollback. See the
 [README verification record](../../README.md#tests-and-verification) for the
-verified RED, GREEN and independent targeted results and reproduction commands.
+verified before/after TDD evidence, independent targeted results and reproduction commands.
 These results do not establish that the demonstration database has been upgraded.
 
 Structured-hours checks additionally cover direct storage constraints, ORM
@@ -168,9 +202,9 @@ Use actual test and CI output from the reviewed revision as verification evidenc
 The Flask database has an Alembic revision history in `db_migrations/versions/`.
 `hs_0001` is the frozen original five-table schema, including constraints,
 indexes and immutable-history triggers. `hs_0002` adds saved AI suggestions.
-`hs_0003` follows `hs_0002` and adds the Phase 1 integrity constraints. All three
-released definitions remain unchanged. `hs_0004` follows `hs_0003`
-and combines structured opening hours with the three booking indexes. The current
+`hs_0003` follows `hs_0002` and adds the capacity/status/priority constraints.
+All released definitions remain unchanged. `hs_0004` follows `hs_0003` and
+combines structured opening hours with the three booking indexes. The current
 `hs_0005` follows `hs_0004` and adds US10c emergency flags and `description_revision`.
 Alembic upgrades run before Flask is started, and future schema changes have
 separate reviewed revisions. `render_as_batch=True` supports SQLite migration
@@ -192,7 +226,7 @@ Use an explicit path to avoid targeting the demonstration database. The applicat
 still validates the resulting schema at startup. Never use an unverified
 `stamp` or delete a populated database to resolve a mismatch.
 
-### Phase 1 integrity migration
+### Capacity and request-choice integrity migration
 
 [`hs_0003_database_integrity.py`](../../db_migrations/versions/hs_0003_database_integrity.py)
 uses frozen predecessor DDL rather than importing current model definitions.

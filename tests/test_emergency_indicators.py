@@ -65,42 +65,54 @@ def test_several_groups_are_listed_once_in_a_fixed_order():
     assert matched_groups(text) == ["unresponsive", "confusion", "explicit_emergency"]
 
 
-@pytest.mark.parametrize("text", [
-    "HE IS NOT RESPONDING",
-    "He Is Not Responding",
-    "he   is not\nresponding",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "HE IS NOT RESPONDING",
+        "He Is Not Responding",
+        "he   is not\nresponding",
+    ],
+)
 def test_matching_ignores_case_and_spacing(text):
     assert matched_groups(text) == ["unresponsive"]
 
 
-@pytest.mark.parametrize("text", [
-    "He won't wake up.",
-    "He won’t wake up.",
-    "I can’t breathe.",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "He won't wake up.",
+        "He won’t wake up.",
+        "I can’t breathe.",
+    ],
+)
 def test_straight_and_curly_apostrophes_match_the_same(text):
     assert matched_groups(text) != []
 
 
-@pytest.mark.parametrize("text", [
-    "My flat is very hot and I would like somewhere cooler to sit.",
-    "I need help with shopping, not a cooling centre.",
-    "I am fit and well but my flat is too hot.",
-    "Please call me on 07700 999123.",
-    "The bus number is 1999.",
-    "I am fitter than my brother.",
-    "",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "My flat is very hot and I would like somewhere cooler to sit.",
+        "I need help with shopping, not a cooling centre.",
+        "I am fit and well but my flat is too hot.",
+        "Please call me on 07700 999123.",
+        "The bus number is 1999.",
+        "I am fitter than my brother.",
+        "",
+    ],
+)
 def test_ordinary_requests_and_look_alikes_are_not_flagged(text):
     assert matched_groups(text) == []
 
 
-@pytest.mark.parametrize("text, groups", [
-    # Known false alarms, accepted because a missed emergency is worse.
-    ("I am confused about the booking form.", ["confusion"]),
-    ("He is not unconscious, just tired.", ["unresponsive"]),
-])
+@pytest.mark.parametrize(
+    "text, groups",
+    [
+        # Known false alarms, accepted because a missed emergency is worse.
+        ("I am confused about the booking form.", ["confusion"]),
+        ("He is not unconscious, just tired.", ["unresponsive"]),
+    ],
+)
 def test_known_false_alarms_are_flagged(text, groups):
     assert matched_groups(text) == groups
 

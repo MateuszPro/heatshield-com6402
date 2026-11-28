@@ -1,0 +1,8 @@
+# Includes the existing application and regression-test dependencies.
+-r requirements.txt
+-r requirements-bootstrap.txt
+
+ruff==0.17.6
+bandit==1.9.4
+pip-audit==2.10.1
+coverage==7.17.5

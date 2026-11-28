@@ -44,7 +44,7 @@ def business_state(path):
 
 @pytest.fixture
 def unversioned_integrity_database(tmp_path):
-    """Reproduce a populated, unversioned Phase 1 schema without using the ORM."""
+    """Reproduce a populated, unversioned hs_0003 schema without using the ORM."""
     path = tmp_path / "fictional_hs0003.sqlite3"
     config = Config(str(ROOT / "alembic.ini"))
     config.attributes["database_path"] = str(path)
