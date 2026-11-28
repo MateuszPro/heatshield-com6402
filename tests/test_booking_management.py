@@ -303,7 +303,7 @@ def timestamp_booking_state(app, client, booking):
 def test_booking_creation_uses_millisecond_utc(app, client, valid_payload):
     """Store identical millisecond UTC timestamps when creating a booking."""
     with patch(
-        "backend.heatshield_api.services.booking_service.datetime",
+        "backend.timestamps.datetime",
         wraps=datetime,
     ) as clock:
         clock.now.return_value = datetime(
@@ -366,7 +366,7 @@ def test_cancellation_timestamp_advances(
 ):
     """Advance persisted cancellation time without changing creation time."""
     with patch(
-        "backend.heatshield_api.services.booking_service.datetime",
+        "backend.timestamps.datetime",
         wraps=datetime,
     ) as clock:
         clock.now.return_value = datetime.fromisoformat(created_time)
@@ -407,7 +407,7 @@ def test_repeated_cancellation_preserves_time_and_capacity(
 ):
     """Keep the full cancelled record unchanged even when the clock advances."""
     with patch(
-        "backend.heatshield_api.services.booking_service.datetime",
+        "backend.timestamps.datetime",
         wraps=datetime,
     ) as clock:
         clock.now.return_value = datetime(

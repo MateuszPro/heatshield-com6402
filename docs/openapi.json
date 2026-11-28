@@ -61,7 +61,15 @@
                   "status": "ok"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
           }
         },
         "security": []
@@ -105,6 +113,11 @@
                   ]
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -124,6 +137,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -233,6 +251,9 @@
                   "type": "string"
                 },
                 "example": "/api/requests/12"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -257,6 +278,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -270,6 +296,9 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         },
         "requestBody": {
@@ -334,6 +363,9 @@
                     "no-store"
                   ]
                 }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -355,6 +387,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "404": {
@@ -374,6 +411,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -435,6 +477,11 @@
                   "description": null
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -454,6 +501,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -475,6 +527,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "409": {
@@ -495,6 +552,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -508,6 +570,9 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         },
         "parameters": [
@@ -560,7 +625,12 @@
         ],
         "responses": {
           "204": {
-            "description": "Request soft-deleted successfully. No response body."
+            "description": "Request soft-deleted successfully. No response body.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "400": {
             "description": "Malformed, zero or out-of-range request ID.",
@@ -579,6 +649,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -600,6 +675,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "409": {
@@ -616,6 +696,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -629,6 +714,9 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         }
       }
@@ -673,6 +761,9 @@
                     "no-store"
                   ]
                 }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -694,6 +785,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "404": {
@@ -713,6 +809,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -790,6 +891,9 @@
                     "no-store"
                   ]
                 }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -811,6 +915,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "404": {
@@ -830,6 +939,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -898,6 +1012,9 @@
                     "no-store"
                   ]
                 }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -929,6 +1046,9 @@
                     "no-store"
                   ]
                 }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -950,6 +1070,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "404": {
@@ -969,6 +1094,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1006,6 +1136,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -1019,6 +1154,9 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         },
         "parameters": [
@@ -1085,6 +1223,11 @@
                   }
                 ]
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -1131,6 +1274,11 @@
                   "opening_hours": "09:00-18:00"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -1150,6 +1298,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1177,6 +1330,11 @@
                 },
                 "example": "<!doctype html><html lang=\"en\"><title>404 Not Found</title><h1>Not Found</h1></html>"
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -1190,6 +1348,9 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         },
         "parameters": [
@@ -1251,6 +1412,11 @@
                   }
                 ]
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -1270,6 +1436,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1358,6 +1529,9 @@
                   "type": "string"
                 },
                 "example": "/api/bookings/7"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1378,6 +1552,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1406,6 +1585,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1459,6 +1643,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -1472,6 +1661,9 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         },
         "requestBody": {
@@ -1519,6 +1711,11 @@
                   "updated_at": "2026-11-22T10:00:00.123Z"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -1538,6 +1735,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1564,6 +1766,11 @@
                   "type": "string"
                 },
                 "example": "<!doctype html><html lang=\"en\"><title>404 Not Found</title><h1>Not Found</h1></html>"
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1621,6 +1828,11 @@
                   "updated_at": "2026-11-22T10:06:00.000Z"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -1640,6 +1852,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1667,6 +1884,11 @@
                 },
                 "example": "<!doctype html><html lang=\"en\"><title>404 Not Found</title><h1>Not Found</h1></html>"
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -1680,6 +1902,9 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         },
         "parameters": [
@@ -1738,6 +1963,11 @@
                   "updated_at": "2026-11-22T10:07:00.000Z"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -1757,6 +1987,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1799,6 +2034,11 @@
                   "type": "string"
                 },
                 "example": "<!doctype html><html lang=\"en\"><title>404 Not Found</title><h1>Not Found</h1></html>"
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1852,6 +2092,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "401": {
@@ -1865,6 +2110,9 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         },
         "parameters": [
@@ -1975,6 +2223,9 @@
                     "attachment; filename=\"heatshield-summary.csv\""
                   ]
                 }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -1995,6 +2246,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2071,6 +2327,11 @@
                   "opening_hours": "09:00-18:00"
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -2091,6 +2352,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "404": {
@@ -2106,6 +2372,11 @@
                     "message": "Cooling centre does not exist."
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2189,6 +2460,9 @@
                   "type": "string"
                 },
                 "example": "/api/ai/suggestions/7"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2212,6 +2486,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2238,6 +2517,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2284,6 +2568,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "500": {
@@ -2310,10 +2599,15 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "503": {
-            "description": "Staff authentication is not configured, or the AI service is unavailable. Staff continue manually.",
+            "description": "Staff authentication is not configured, the AI service is unavailable, or SQLite reports verified SQLITE_BUSY contention after rollback. Existing AI and authentication error codes are retained; no automatic retry is performed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2335,10 +2629,26 @@
                         "message": "AI suggestions are unavailable. Continue to manage this request manually."
                       }
                     }
+                  },
+                  "database_unavailable": {
+                    "value": {
+                      "error": {
+                        "code": "database_unavailable",
+                        "message": "Database temporarily unavailable. Please try again."
+                      }
+                    }
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         }
       },
@@ -2417,6 +2727,11 @@
                   ]
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -2439,6 +2754,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2513,6 +2833,11 @@
                   "safety_flags": []
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "404": {
@@ -2540,6 +2865,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2630,6 +2960,11 @@
                   "safety_flags": []
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -2652,6 +2987,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2693,6 +3033,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "409": {
@@ -2721,7 +3066,15 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         }
       }
@@ -2795,6 +3148,11 @@
                   "safety_flags": []
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -2817,6 +3175,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2857,6 +3220,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -2938,7 +3306,15 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         }
       }
@@ -3013,6 +3389,11 @@
                   "safety_flags": []
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "400": {
@@ -3035,6 +3416,11 @@
                     }
                   }
                 }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
               }
             }
           },
@@ -3076,6 +3462,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
           },
           "409": {
@@ -3104,7 +3495,15 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
             }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
           }
         }
       }
@@ -4312,6 +4711,11 @@
               }
             }
           }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
         }
       },
       "Forbidden": {
@@ -4332,10 +4736,15 @@
               }
             }
           }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
         }
       },
       "AuthenticationUnavailable": {
-        "description": "A Bearer header was supplied but Flask signing configuration is unavailable.",
+        "description": "Staff authentication is not configured, or SQLite reports verified SQLITE_BUSY contention (including extended BUSY codes). Database contention is classified by DBAPI numeric result code after rollback; SQLITE_LOCKED and unrelated failures are not automatically classified as temporary. No automatic retry is performed.",
         "content": {
           "application/json": {
             "schema": {
@@ -4349,20 +4758,77 @@
                     "message": "Authentication is not configured."
                   }
                 }
+              },
+              "database_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "database_unavailable",
+                    "message": "Database temporarily unavailable. Please try again."
+                  }
+                }
               }
             }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
           }
         }
       },
       "UnexpectedFailure": {
-        "description": "Unexpected server/database failures retain Flask error handling; there is no stable JSON error contract. Transactional operations roll back on failure.",
+        "description": "Unexpected internal failures return generic JSON without exception, SQL or private data. Transactional operations roll back before rendering; test exception propagation is preserved. Integrity violations, invalid SQL, read-only failures and programming errors remain internal failures.",
         "content": {
-          "text/html": {
+          "application/json": {
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "internal_error",
+                "message": "An internal error occurred."
+              }
             }
           }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
         }
+      },
+      "RequestTooLarge": {
+        "description": "Authorised request body exceeds the configured byte limit (32,768 bytes by default). Authentication and permissions take precedence. Applies even when the operation ignores its body; no business changes or successful audit events are recorded. The exact byte boundary is allowed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "request_too_large",
+                "message": "Request body exceeds the configured size limit."
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        }
+      }
+    },
+    "headers": {
+      "RequestId": {
+        "description": "Fresh server-generated UUID4 for this request, including rejected and failed requests. All caller-supplied correlation identifiers are ignored. The value is also included in application diagnostics; it does not grant access or identify a resident.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "example": "12345678-1234-4123-8123-123456789abc"
       }
     }
   }

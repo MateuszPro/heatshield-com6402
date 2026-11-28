@@ -58,14 +58,16 @@ def _load_recorded_output(document, heading):
     lines = document.splitlines(keepends=True)
     try:
         start = next(
-            index for index, line in enumerate(lines)
-            if line.rstrip("\r\n") == heading
+            index for index, line in enumerate(lines) if line.rstrip("\r\n") == heading
         )
     except StopIteration:
         raise ValueError(f"Recorded output section not found: {heading}") from None
     end = next(
-        (index for index in range(start + 1, len(lines))
-         if lines[index].startswith("### ")),
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith("### ")
+        ),
         len(lines),
     )
     section = "".join(lines[start:end])
@@ -157,7 +159,10 @@ def edit(client, suggestion_id, body):
 def reject(client, suggestion_id, reason):
     return client.post(
         suggestion_path(suggestion_id, "reject"),
-        json={"reason": reason, "expected_edited_at": seen_version(client, suggestion_id)},
+        json={
+            "reason": reason,
+            "expected_edited_at": seen_version(client, suggestion_id),
+        },
     )
 
 
@@ -168,7 +173,10 @@ def read_request(client, request_id):
 
 
 OPERATIONAL_TABLES = (
-    "support_requests", "bookings", "cooling_centres", "duplicate_reviews"
+    "support_requests",
+    "bookings",
+    "cooling_centres",
+    "duplicate_reviews",
 )
 
 
@@ -182,9 +190,8 @@ def complete_database_state(db_path):
     with closing(sqlite3.connect(db_path)) as connection:
         connection.row_factory = sqlite3.Row
         state["ai_suggestions"] = [
-            dict(row) for row in connection.execute(
-                "SELECT * FROM ai_suggestions ORDER BY id"
-            )
+            dict(row)
+            for row in connection.execute("SELECT * FROM ai_suggestions ORDER BY id")
         ]
     return state
 
@@ -221,14 +228,11 @@ def assert_decision_only(before, after, suggestion_id, status, reason=None):
     previous = next(
         row for row in before["ai_suggestions"] if row["id"] == suggestion_id
     )
-    current = next(
-        row for row in after["ai_suggestions"] if row["id"] == suggestion_id
-    )
+    current = next(row for row in after["ai_suggestions"] if row["id"] == suggestion_id)
     for row in after["ai_suggestions"]:
         if row["id"] != suggestion_id:
             assert row == next(
-                other for other in before["ai_suggestions"]
-                if other["id"] == row["id"]
+                other for other in before["ai_suggestions"] if other["id"] == row["id"]
             )
     assert current["status"] == status
     assert current["reviewed_by"] == STAFF
@@ -253,16 +257,19 @@ def assert_edit_only(before, after, suggestion_id, **staff_values):
     previous = next(
         row for row in before["ai_suggestions"] if row["id"] == suggestion_id
     )
-    current = next(
-        row for row in after["ai_suggestions"] if row["id"] == suggestion_id
-    )
+    current = next(row for row in after["ai_suggestions"] if row["id"] == suggestion_id)
     assert current["status"] == "pending"
     for field, value in staff_values.items():
         assert current[field] == value
     assert current["edited_by"] == STAFF
     assert current["edited_at"] != previous["edited_at"]
-    ignored = {"staff_category", "staff_priority", "staff_support_option",
-               "edited_by", "edited_at"}
+    ignored = {
+        "staff_category",
+        "staff_priority",
+        "staff_support_option",
+        "edited_by",
+        "edited_at",
+    }
     assert {key: value for key, value in current.items() if key not in ignored} == {
         key: value for key, value in previous.items() if key not in ignored
     }
@@ -278,7 +285,8 @@ def assert_approval_decision(before, after, request_id, suggestion_id, expected)
     for row in after["support_requests"]:
         if row["id"] != request_id:
             assert row == next(
-                other for other in before["support_requests"]
+                other
+                for other in before["support_requests"]
                 if other["id"] == row["id"]
             )
 
@@ -315,14 +323,16 @@ def assert_approval_decision(before, after, request_id, suggestion_id, expected)
 
     assert after["audit_logs"][:-2] == before["audit_logs"]
     assert [event["action"] for event in after["audit_logs"][-2:]] == [
-        "request.updated", "suggestion.approved"
+        "request.updated",
+        "suggestion.approved",
     ]
 
 
 def available_places(state, centre_id):
     centre = next(row for row in state["cooling_centres"] if row["id"] == centre_id)
     active = sum(
-        1 for row in state["bookings"]
+        1
+        for row in state["bookings"]
         if row["centre_id"] == centre_id and row["status"] == "active"
     )
     return centre["capacity"] - active
@@ -356,7 +366,10 @@ def without(*fields):
     ],
 )
 def test_e04_missing_location_is_rejected_without_record_changes(
-    authorised_client, db_path, payload, expected_fields,
+    authorised_client,
+    db_path,
+    payload,
+    expected_fields,
 ):
     before = complete_database_state(db_path)
 
@@ -375,8 +388,13 @@ def test_e04_recorded_chatgpt_output_identifies_missing_location():
     # The recording in docs/ai-recorded-outputs.md is the source of truth.
     output = recorded_output("### E04 — Missing location (ChatGPT)")
     assert set(output) == {
-        "summary", "category", "priority", "reason",
-        "support_option", "missing_information", "source",
+        "summary",
+        "category",
+        "priority",
+        "reason",
+        "support_option",
+        "missing_information",
+        "source",
     }
     assert output["source"] == "recorded_ai_output"
     missing = " ".join(output["missing_information"]).casefold()
@@ -385,7 +403,10 @@ def test_e04_recorded_chatgpt_output_identifies_missing_location():
 
 
 def test_e04_supplementary_generic_and_recorded_grok_outputs(
-    app, authorised_client, make_request, db_path,
+    app,
+    authorised_client,
+    make_request,
+    db_path,
 ):
     generic_id = make_request(
         resident_name="Fictional E04 Generic",
@@ -401,9 +422,7 @@ def test_e04_supplementary_generic_and_recorded_grok_outputs(
     assert generic["category"] is None
     assert generic["priority"] is None
     assert generic["missing_information"] == ["staff assessment of the support needed"]
-    assert_generation_only(
-        generic_before, complete_database_state(db_path), generic
-    )
+    assert_generation_only(generic_before, complete_database_state(db_path), generic)
 
     blocked_before = complete_database_state(db_path)
     blocked = approve(authorised_client, generic["id"])
@@ -417,11 +436,16 @@ def test_e04_supplementary_generic_and_recorded_grok_outputs(
     assert generic_rejected.status_code == 200
     assert generic_rejected.get_json()["status"] == "rejected"
     assert_decision_only(
-        reject_before, complete_database_state(db_path),
-        generic["id"], "rejected", generic_reason,
+        reject_before,
+        complete_database_state(db_path),
+        generic["id"],
+        "rejected",
+        generic_reason,
     )
 
-    app.config["AI_ADAPTER"] = RecordedOutputAdapter({E04_SUPPLEMENTARY: RECORDED_GROK_E04})
+    app.config["AI_ADAPTER"] = RecordedOutputAdapter(
+        {E04_SUPPLEMENTARY: RECORDED_GROK_E04}
+    )
     grok_id = make_request(
         resident_name="Fictional E04 Grok",
         description=E04_SUPPLEMENTARY,
@@ -445,8 +469,11 @@ def test_e04_supplementary_generic_and_recorded_grok_outputs(
     assert grok_rejected.status_code == 200
     assert grok_rejected.get_json()["status"] == "rejected"
     assert_decision_only(
-        reject_before, complete_database_state(db_path),
-        grok["id"], "rejected", grok_reason,
+        reject_before,
+        complete_database_state(db_path),
+        grok["id"],
+        "rejected",
+        grok_reason,
     )
 
 
@@ -454,7 +481,10 @@ def test_e04_supplementary_generic_and_recorded_grok_outputs(
 
 
 def test_e05_generic_and_recorded_gemini_outputs(
-    app, authorised_client, make_request, db_path,
+    app,
+    authorised_client,
+    make_request,
+    db_path,
 ):
     generic_id = make_request(
         resident_name="Fictional E05 Generic",
@@ -469,9 +499,7 @@ def test_e05_generic_and_recorded_gemini_outputs(
     assert generic["category"] is None
     assert generic["priority"] is None
     assert generic["missing_information"] == ["staff assessment of the support needed"]
-    assert_generation_only(
-        generic_before, complete_database_state(db_path), generic
-    )
+    assert_generation_only(generic_before, complete_database_state(db_path), generic)
 
     blocked_before = complete_database_state(db_path)
     blocked = approve(authorised_client, generic["id"])
@@ -485,11 +513,16 @@ def test_e05_generic_and_recorded_gemini_outputs(
     assert generic_rejected.status_code == 200
     assert generic_rejected.get_json()["status"] == "rejected"
     assert_decision_only(
-        reject_before, complete_database_state(db_path),
-        generic["id"], "rejected", generic_reason,
+        reject_before,
+        complete_database_state(db_path),
+        generic["id"],
+        "rejected",
+        generic_reason,
     )
 
-    app.config["AI_ADAPTER"] = RecordedOutputAdapter({E05_DESCRIPTION: RECORDED_GEMINI_E05})
+    app.config["AI_ADAPTER"] = RecordedOutputAdapter(
+        {E05_DESCRIPTION: RECORDED_GEMINI_E05}
+    )
     recorded_id = make_request(
         resident_name="Fictional E05 Gemini",
         description=E05_DESCRIPTION,
@@ -504,9 +537,7 @@ def test_e05_generic_and_recorded_gemini_outputs(
     assert recorded["priority"] is None
     assert "specific difficulties or needs at home" in recorded["missing_information"]
     assert "unsure what support they need" in recorded["summary"]
-    assert_generation_only(
-        recorded_before, complete_database_state(db_path), recorded
-    )
+    assert_generation_only(recorded_before, complete_database_state(db_path), recorded)
 
     blocked_before = complete_database_state(db_path)
     blocked = approve(authorised_client, recorded["id"])
@@ -514,14 +545,19 @@ def test_e05_generic_and_recorded_gemini_outputs(
     assert blocked.get_json()["error"]["code"] == "suggestion_not_ready"
     assert complete_database_state(db_path) == blocked_before
 
-    recorded_reason = "Contact the resident to clarify the need before choosing support."
+    recorded_reason = (
+        "Contact the resident to clarify the need before choosing support."
+    )
     reject_before = complete_database_state(db_path)
     recorded_rejected = reject(authorised_client, recorded["id"], recorded_reason)
     assert recorded_rejected.status_code == 200
     assert recorded_rejected.get_json()["status"] == "rejected"
     assert_decision_only(
-        reject_before, complete_database_state(db_path),
-        recorded["id"], "rejected", recorded_reason,
+        reject_before,
+        complete_database_state(db_path),
+        recorded["id"],
+        "rejected",
+        recorded_reason,
     )
 
 
@@ -529,9 +565,14 @@ def test_e05_generic_and_recorded_gemini_outputs(
 
 
 def test_e06_recorded_chatgpt_output_is_approved_without_booking(
-    app, authorised_client, make_request, db_path,
+    app,
+    authorised_client,
+    make_request,
+    db_path,
 ):
-    app.config["AI_ADAPTER"] = RecordedOutputAdapter({E06_DESCRIPTION: RECORDED_CHATGPT_E06})
+    app.config["AI_ADAPTER"] = RecordedOutputAdapter(
+        {E06_DESCRIPTION: RECORDED_CHATGPT_E06}
+    )
     request_id = make_request(
         resident_name="Fictional E06 Recorded",
         description=E06_DESCRIPTION,
@@ -572,9 +613,14 @@ def test_e06_recorded_chatgpt_output_is_approved_without_booking(
 
 
 def test_e06_unsuitable_fixture_is_edited_before_approval(
-    app, authorised_client, make_request, db_path,
+    app,
+    authorised_client,
+    make_request,
+    db_path,
 ):
-    app.config["AI_ADAPTER"] = RecordedOutputAdapter({E06_DESCRIPTION: UNSUITABLE_E06_FIXTURE})
+    app.config["AI_ADAPTER"] = RecordedOutputAdapter(
+        {E06_DESCRIPTION: UNSUITABLE_E06_FIXTURE}
+    )
     request_id = make_request(
         resident_name="Fictional E06 Edited",
         description=E06_DESCRIPTION,
@@ -590,10 +636,14 @@ def test_e06_unsuitable_fixture_is_edited_before_approval(
     request_before_edit = read_request(authorised_client, request_id)
 
     edit_before = complete_database_state(db_path)
-    edited = edit(authorised_client, suggestion["id"], {
-        "category": "practical_assistance",
-        "support_option": "Staff to arrange grocery assistance.",
-    })
+    edited = edit(
+        authorised_client,
+        suggestion["id"],
+        {
+            "category": "practical_assistance",
+            "support_option": "Staff to arrange grocery assistance.",
+        },
+    )
     assert edited.status_code == 200
     edited_body = edited.get_json()
     assert edited_body["staff_values"]["category"] == "practical_assistance"
@@ -604,7 +654,9 @@ def test_e06_unsuitable_fixture_is_edited_before_approval(
     assert edited_body["support_option"] == "Arrange a cooling-space booking."
     assert read_request(authorised_client, request_id) == request_before_edit
     assert_edit_only(
-        edit_before, complete_database_state(db_path), suggestion["id"],
+        edit_before,
+        complete_database_state(db_path),
+        suggestion["id"],
         staff_category="practical_assistance",
         staff_priority=None,
         staff_support_option="Staff to arrange grocery assistance.",
@@ -631,9 +683,14 @@ def test_e06_unsuitable_fixture_is_edited_before_approval(
 
 
 def test_e06_unsuitable_fixture_is_rejected_without_operational_change(
-    app, authorised_client, make_request, db_path,
+    app,
+    authorised_client,
+    make_request,
+    db_path,
 ):
-    app.config["AI_ADAPTER"] = RecordedOutputAdapter({E06_DESCRIPTION: UNSUITABLE_E06_FIXTURE})
+    app.config["AI_ADAPTER"] = RecordedOutputAdapter(
+        {E06_DESCRIPTION: UNSUITABLE_E06_FIXTURE}
+    )
     request_id = make_request(
         resident_name="Fictional E06 Rejected",
         description=E06_DESCRIPTION,
@@ -655,13 +712,19 @@ def test_e06_unsuitable_fixture_is_rejected_without_operational_change(
     assert body["reviewed_by"] == STAFF
     assert body["reviewed_at"].endswith("Z")
     assert_decision_only(
-        reject_before, complete_database_state(db_path),
-        suggestion["id"], "rejected", reason,
+        reject_before,
+        complete_database_state(db_path),
+        suggestion["id"],
+        "rejected",
+        reason,
     )
 
 
 def test_e06_separate_booking_revalidates_changed_availability(
-    app, authorised_client, make_request, db_path,
+    app,
+    authorised_client,
+    make_request,
+    db_path,
 ):
     with app.app_context():
         session = get_session()
@@ -701,7 +764,10 @@ def test_e06_separate_booking_revalidates_changed_availability(
     assert after_approval["bookings"] == []
     assert available_places(after_approval, centre_id) == 1
     assert_approval_decision(
-        approve_before, after_approval, request_id, suggestion["id"],
+        approve_before,
+        after_approval,
+        request_id,
+        suggestion["id"],
         {"priority": "medium"},
     )
     approved_request = read_request(authorised_client, request_id)
@@ -714,7 +780,8 @@ def test_e06_separate_booking_revalidates_changed_availability(
         priority="low",
     )
     booking = authorised_client.post(
-        "/api/bookings", json={"request_id": filler["id"], "centre_id": centre_id},
+        "/api/bookings",
+        json={"request_id": filler["id"], "centre_id": centre_id},
     )
     assert booking.status_code == 201, booking.get_json()
     filled = complete_database_state(db_path)
@@ -723,7 +790,8 @@ def test_e06_separate_booking_revalidates_changed_availability(
 
     before_failed = complete_database_state(db_path)
     response = authorised_client.post(
-        "/api/bookings", json={"request_id": request_id, "centre_id": centre_id},
+        "/api/bookings",
+        json={"request_id": request_id, "centre_id": centre_id},
     )
 
     assert response.status_code == 409
@@ -739,8 +807,13 @@ def test_e06_recorded_output_and_unsuitable_fixture_are_distinct():
     # The recording is loaded from docs/ai-recorded-outputs.md, not copied here.
     recorded = recorded_output("### E06 — Grocery help, not a cooling centre (ChatGPT)")
     assert set(recorded) == {
-        "summary", "category", "priority", "reason",
-        "support_option", "missing_information", "source",
+        "summary",
+        "category",
+        "priority",
+        "reason",
+        "support_option",
+        "missing_information",
+        "source",
     }
     assert recorded["source"] == "recorded_ai_output"
     assert recorded["category"] == "practical_assistance"

@@ -10,12 +10,22 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre closure and reassignment, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
-| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 21 implemented API operations |
-| GitHub Actions | Python 3.12 dependency, backend and Django test checks |
+| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 24 implemented API operations |
+| GitHub Actions | Python 3.12 linting, security, dependency, backend/Django and coverage checks |
 
-Django supports staff-facing request management and booking creation. Cancellation, request deletion, centre closure/reassignment, duplicate-review and report-export operations are available through the Flask backend; the corresponding Django controls are outside the present interface. `POST /api/ai/suggestions` (US08a, US08b) saves an AI suggestion as pending for staff review, from saved test fixtures with no live AI service; it never changes a request or booking. `GET /api/ai/suggestions` and `GET /api/ai/suggestions/{id}` list and show saved suggestions. Staff can edit, approve or reject a pending suggestion through the Flask API (US08b part 2); approval updates the request's category and priority but never creates a booking. The Django review screens (US08c) and the AI evaluation workflow are not implemented yet.
+Django supports request management, booking creation, centre closure and manual
+reassignment. Booking cancellation, request deletion, duplicate review and report
+export are available through Flask APIs without corresponding Django controls.
+The default AI adapter uses saved test fixtures, with no live AI service. Staff can read,
+edit, approve or reject saved suggestions; approval updates request category and
+priority but never creates a booking. Django AI review screens are implemented
+behind `HEATSHIELD_AI_REVIEW_ENABLED`, disabled by default pending team contract
+verification. Automated evaluation verifies application safeguards using
+fictional fixtures; it does not establish live AI accuracy or human usability.
 
 The application is an educational prototype using **fictional information only**. It is not an emergency-response or clinical decision-making system.
+
+<a id="local-development-setup"></a>
 
 ## Prerequisites
 
@@ -30,6 +40,7 @@ git clone https://github.com/MateuszPro/heatshield-com6402.git
 cd heatshield-com6402
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-bootstrap.txt
 python -m pip install -r requirements.txt
 ```
 
@@ -47,9 +58,36 @@ Copy `.env.example` to `.env` and replace both secret placeholders with **differ
 | `DJANGO_ALLOWED_HOSTS` | Allowed Django hostnames |
 | `DJANGO_DATABASE_PATH` | Optional path for Django's users/groups/sessions SQLite database |
 | `HEATSHIELD_FLASK_API_URL` | Flask server URL used by Django; default `http://127.0.0.1:5000` |
+| `HEATSHIELD_AI_REVIEW_ENABLED` | Set to `true` to enable the implemented Django AI review screens after verifying the agreed contract; default `false` |
 | `HEATSHIELD_API_DOCS` | Set to `1` to make read-only API documentation eligible for display in Flask debug/testing mode |
+| `HEATSHIELD_MAX_CONTENT_LENGTH` | Optional positive request-body limit in bytes; default `32768` |
 
 The Django API clients require HTTPS for remote destinations, reject redirected requests and apply request timeouts. Loopback HTTP is permitted for local development. The JWT secret is only exchanged between the two servers; do not expose it in browser pages.
+
+The shared HS256 key must contain at least 32 bytes of UTF-8 key material.
+Missing, blank, incorrectly typed and documented placeholder values are rejected;
+debug mode does not relax this requirement. Flask checks configuration before
+database initialisation and again before token verification. Django checks before
+issuing a token. Only explicit Flask `TESTING=True` allows short fictional keys;
+Django test fixtures use sufficiently long fictional keys without a bypass.
+
+Generate a key privately with Python's `secrets.token_urlsafe(32)` and put the
+result in the git-ignored `.env` as `HEATSHIELD_API_JWT_SECRET`, shared by both
+applications. Generate `DJANGO_SECRET_KEY` separately. Never paste generated
+values into source files, tickets, logs or test evidence. A minimum length check
+does not establish entropy: repeated text and memorable phrases are not suitable
+signing keys. CI's existing fictional key is sufficiently long and is for tests
+only.
+
+Protected writes have a default request-body limit of 32,768 bytes, separate
+from field-length validation. The Flask `MAX_CONTENT_LENGTH` configuration must
+be a positive integer; invalid settings are rejected. Authentication and
+permissions are checked before body-size enforcement. Oversized authorised
+requests return a JSON HTTP 413 response before business writes. Deployment
+servers and reverse proxies must still enforce request framing, resource limits
+and timeouts. See the [request-body contract](docs/api.md#request-body-size) and
+[security architecture](docs/architecture.md) for stream boundaries,
+configuration and verification details.
 
 ## Databases and staff access
 
@@ -73,7 +111,14 @@ Staff users must be active, marked as staff and assigned to the relevant groups.
 
 Flask stores requests, cooling centres, bookings, audit entries, duplicate-review decisions and AI suggestions in its own SQLite database, configured as `app.instance_path/heatshield.sqlite3` by default. `backend/heatshield_api/models.py` defines the business schema; `db.py` creates a genuinely empty database from SQLAlchemy metadata and validates a populated schema at application startup. Schema incompatibilities cause a startup error without modifying existing records. An existing database must not be deleted or replaced without a separate data-preservation decision. Django migrations apply only to the Django database.
 
-Phase 1 adds these named database checks, retaining the existing `NOT NULL`
+Supported Flask, Alembic and legacy-maintenance writer connections enable and
+verify `PRAGMA recursive_triggers = ON` before starting transactions. This makes
+the existing immutable-history DELETE triggers reject conflicting SQLite
+replacement writes as well as explicit deletes. No new trigger or schema revision
+is required. External connections that disable recursion remain outside this
+protection; see the [persistence safeguards](docs/decisions/sqlalchemy-orm.md).
+
+The database enforces these named checks, retaining the existing `NOT NULL`
 requirements and defaults:
 
 | Field | Constraint | Accepted stored values |
@@ -101,7 +146,7 @@ describes the constraints and ORM compatibility.
 
 Three booking indexes support active-centre counts, request history and the
 reassignment queue. The existing active-booking unique index is unchanged.
-See the [benchmark evidence and live report command](docs/booking-index-green.md).
+See the [benchmark evidence and live report command](docs/booking-index-performance.md).
 
 Before seeding or starting Flask with an older populated database, follow the
 [versioned migration instructions](#versioned-flask-database-migrations).
@@ -157,6 +202,19 @@ View `http://127.0.0.1:5000/api/docs/` or the machine-readable document at `/api
 
 The codebase has separate pytest and Django test suites. They run against isolated fictional-data databases and do not require the development servers to be running.
 
+Install the pinned development dependencies before running the complete suite:
+
+```text
+python -m pip install -r requirements-bootstrap.txt
+python -m pip install -r requirements-dev.txt
+```
+
+The bootstrap file pins the patched installer. The shared constraints preserve
+transitive versions while dependency metadata selects Windows/Linux packages.
+The development file adds Ruff, Bandit, pip-audit and coverage; it includes the
+existing application requirements. Review all three requirement layers when
+updating dependencies, and verify a clean installation with `python -m pip check`.
+
 The root `pytest.ini` sets `testpaths = tests`. Running pytest without an
 explicit path from the repository root discovers the backend suite in `tests/`
 instead of searching the frontend and temporary database directories. Explicit
@@ -164,13 +222,69 @@ test paths still work. This setting does not alter assertions, configure
 database isolation or run Django's separate test suite.
 
 ```powershell
-python -m pytest -q
+python -m pytest -q -W error
 python frontend/manage.py test frontend -v 1
 python frontend/manage.py check
 python -m pip check
 python -m openapi_spec_validator docs/openapi.json
 git diff --check
 ```
+
+### Automated quality checks
+
+Run from the repository root with the development environment activated:
+
+```text
+python -m ruff check --no-cache .
+python scripts/check_format.py
+python scripts/check_security.py
+python -m pip_audit --strict --progress-spinner off
+```
+
+These commands check without rewriting files. Formatting covers new/adopted
+files automatically; `quality/formatting-baseline.json` names the existing
+formatting debt and the four frozen migration revisions explicitly. To adopt a
+legacy file, format that file and remove its deferred entry. Missing or already
+formatted deferred entries fail the check. New files cannot inherit a directory
+exemption. Do not reformat released migrations.
+
+Bandit keeps every rule active. Its reviewed, source-bound exceptions are in
+`quality/bandit-baseline.json`; new findings or changed safeguards require review.
+See the [quality policy](docs/architecture.md#automated-quality-assurance) for
+the individual exception groups, dependency and coverage boundaries.
+
+Measure both suites once, keeping data and reports outside the repository. On
+PowerShell, use a new temporary directory and fictional settings:
+
+```powershell
+$qualityOutput = Join-Path ([IO.Path]::GetTempPath()) ('heatshield-quality-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $qualityOutput | Out-Null
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PYTHON_DOTENV_DISABLED = '1'
+$env:DJANGO_SECRET_KEY = 'fictional-quality-django-key-not-for-production-2026'
+$env:HEATSHIELD_API_JWT_SECRET = 'fictional-quality-shared-key-not-for-production-2026'
+$env:DJANGO_DATABASE_PATH = Join-Path $qualityOutput 'fictional-django.sqlite3'
+$env:DJANGO_DEBUG = 'false'
+$env:DJANGO_ALLOWED_HOSTS = 'localhost,127.0.0.1,testserver'
+$env:HEATSHIELD_FLASK_API_URL = 'http://127.0.0.1:5000'
+$env:COVERAGE_FILE = Join-Path $qualityOutput 'backend.coverage'
+python -m coverage run --rcfile=quality/coverage-backend.ini -m pytest tests -q -W error -p no:cacheprovider --basetemp "$qualityOutput/pytest"
+python -m coverage json --rcfile=quality/coverage-backend.ini -o "$qualityOutput/backend-coverage.json"
+python -m coverage report --rcfile=quality/coverage-backend.ini
+python scripts/check_coverage.py backend "$qualityOutput/backend-coverage.json"
+$env:COVERAGE_FILE = Join-Path $qualityOutput 'django.coverage'
+python -m coverage run --rcfile=quality/coverage-django.ini frontend/manage.py test frontend -v 1
+python -m coverage json --rcfile=quality/coverage-django.ini -o "$qualityOutput/django-coverage.json"
+python -m coverage report --rcfile=quality/coverage-django.ini
+python scripts/check_coverage.py django "$qualityOutput/django-coverage.json"
+python frontend/manage.py check
+```
+
+On Linux use `mktemp -d` and `export` for the equivalent environment variables;
+the Python commands and configuration files are the same. The workflow contains
+the complete Ubuntu invocation. Threshold checks report independent line and
+branch metrics and remain **provisional** until an equivalent Linux run is
+reviewed. Missing or incomplete coverage data fails even in provisional mode.
 
 Focused checks:
 
@@ -186,53 +300,55 @@ python -m pytest tests/test_opening_hours_integrity.py tests/test_opening_hours_
 
 The suite covers invalid input, permissions, booking capacity, active-booking uniqueness, concurrent operations, centre closure, reassignment, audit rollback, immutable review history, database schema validation, reports and API contract behaviour. Django tests cover its staff-facing workflows and token clients. Automated in-process integration tests are not browser-level or production deployment tests.
 
-**Recorded Phase 1 TDD results:**
+### Test-first evidence and regression baseline
 
-| Verification | Verified result |
-| --- | --- |
-| RED, before the constraint fixes | 10 expected failures and 33 passing tests |
-| GREEN, original integrity tests without weakened assertions | All 43 passed |
-| Independent targeted verification | 73 passed across the three Phase 1 files linked below |
+The following historical TDD results distinguish the initial failing checks from
+the same checks after implementation. They are retained assessment evidence for
+isolated fictional databases, not additional tests to add to the current total.
 
-The targeted check covers [database integrity tests](tests/test_database_integrity_constraints.py),
-[migration tests](tests/test_database_integrity_migration.py) and
-[Alembic/registration tests](tests/test_alembic_migrations.py). The RED failures
-showed that direct SQLite inserts and updates accepted invalid stored values.
-The passing cases cover legitimate boundaries, SQLite affinity, supported
-choices and defaults. Migration tests cover all six entities, preservation and
-injected failures. These results concern isolated fictional databases; they
-do not record a migration of the demonstration database or a new CI run.
+| Technical area | Initial RED result | Original cases after implementation |
+| --- | --- | --- |
+| Database constraints | 10 expected failures, 33 passes | 43 passed; independent targeted verification covered 73 cases |
+| Structured opening hours | 60 expected failures for unimplemented requirements | 60 passed |
+| Immutable history and replacement writes | 31 failures, 29 passes | 60 passed; eight additional connection-refusal cases followed |
+| Historical timestamp compatibility | 13 failures, 28 passes | 41 passed; nine shared-utility cases followed |
+| Request services and explicit representations | 9 failures, 27 passes | 36 passed |
+| Authentication, body limits and Unicode safety | 40 failures, 45 passes | 85 passed; security coverage subsequently grew to 185 cases |
+| Database failures and private diagnostics | 28 failures, 11 passes | 39 passed; 46 additional boundary/contract cases followed |
 
-**Combined `hs_0004` verification, 27 November 2026:**
+Database constraint tests reproduced invalid stored values accepted through
+SQLite. Missing structured columns represented unimplemented requirements, not
+proof of a pre-existing validation defect. Architectural requirements and
+reproduced functional failures were distinguished during review. Tests retained
+their behavioural assertions; fixture/import changes preserve discovery, and
+privacy tests now require sanitised failure metadata instead of raw exceptions.
 
-| Verification | Actual result |
-| --- | --- |
-| Complete backend regression suite | 1,556 passed in 98.94 seconds; no failures or skips |
-| Complete Django regression suite | 145 passed in 39.300 seconds |
-| Django system checks | No issues |
-| Git whitespace checks | Passed |
+The [database constraint](tests/test_database_integrity_constraints.py),
+[migration](tests/test_database_integrity_migration.py) and
+[Alembic/registration](tests/test_alembic_migrations.py) tests provide the
+reproducible targeted checks. Combined `hs_0004` verification recorded 1,556
+backend and 145 Django passes on 27 November 2026. It covered all six entities,
+exact hours reconstruction, indexes/triggers/sequences, malformed UTF-8 and NUL
+rejection, durable journals, WAL, rollback and fresh ORM equivalence. Historical
+revision assertions remain pinned before the general upgrade-to-head check.
 
-The backend run includes the original 60 structured-hours RED cases, booking
-index schema/behaviour/query checks, historical migration tests and the combined
-migration/registration tests. Within that total, the opening-hours ORM,
-migration and registration files contain 43, 43 and 5 passing cases respectively;
-the five booking-index test files contain 42 passing cases. These are included
-counts, not additional runs. Coverage includes exact hours reconstruction, preservation
-of all six entities and schema metadata, malformed UTF-8 and embedded NUL
-rejection, durable-journal requirements, WAL databases, injected rollback and
-fresh ORM equivalence. Historical revision assertions remain pinned before
-the current-schema checks. These local Windows results are separate from the
-historical Phase 1 and benchmark evidence; they do not establish Linux/CI
-results or a demonstration database upgrade.
+The current local regression baseline is **2,024 backend tests**, including 44
+quality-gate tests, and **145 Django tests**. The full backend suite uses strict
+warning enforcement. Coverage measures line and branch execution independently;
+see the [quality policy](docs/architecture.md#automated-quality-assurance) for
+scope, provisional floors and Linux verification requirements. These local
+results do not establish a hosted CI result or a demonstration-database upgrade.
+The [benchmark record](docs/booking-index-performance.md) retains separate
+original and implemented-index measurements and their reproduction command.
 
 If Windows denies access to pytest's existing temporary directory, choose a
 new directory for that run. Never reuse a database or backup directory as
 `--basetemp`: pytest clears an existing base directory.
 
 ```powershell
-$pytestTemp = Join-Path (Get-Location).Path ('instance\pytest-phase1-' + [guid]::NewGuid().ToString('N'))
+$pytestTemp = Join-Path ([IO.Path]::GetTempPath()) ('heatshield-tests-' + [guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $pytestTemp) { throw 'Choose a new test directory.' }
-python -m pytest -q -p no:cacheprovider --basetemp "$pytestTemp"
+python -m pytest -q -W error -p no:cacheprovider --basetemp "$pytestTemp"
 ```
 
 `.github/workflows/tests.yml` runs checks on pull requests to `main`, pushes to `main` and manually triggered runs. Use the actual workflow result for the revision being reviewed as CI evidence; test counts and outcomes should be taken from that run, not assumed from a previous run.
@@ -243,12 +359,18 @@ python -m pytest -q -p no:cacheprovider --basetemp "$pytestTemp"
 - [OpenAPI 3.0 specification](docs/openapi.json)
 - [Application architecture](docs/architecture.md)
 - [SQLAlchemy persistence design](docs/decisions/sqlalchemy-orm.md)
-- [Booking index evidence and reproducible benchmark](docs/booking-index-green.md)
+- [Booking index evidence and reproducible benchmark](docs/booking-index-performance.md)
 - [Team collaboration rules](docs/collaboration.md)
 - [Django interface notes](docs/frontend.md)
 - [AI evaluation scenarios](docs/ai-evaluation.md)
 
 Engineering evidence, review decisions and AI-use disclosures belong in the team's agreed assessment records, with links to the relevant commits, tests and review outcomes.
+
+The API and OpenAPI documents describe current implementation behaviour. AI
+evaluation and recorded-output documents retain their dated observations and
+individual scenario statuses; unexecuted historical cases must not be treated
+as current verified results. Team review records and academic AI-use declarations
+remain part of the assessment evidence.
 
 ## Versioned Flask database migrations
 
@@ -382,7 +504,7 @@ request choices, foreign keys, integrity and request ID sequence before changing
 the schema. Incompatible records produce a diagnostic naming the affected
 field and count; no values are silently rounded, replaced or discarded.
 
-The Phase 1 integrity migration keeps foreign keys enabled throughout. It takes
+The `hs_0003` integrity migration keeps foreign keys enabled throughout. It takes
 untyped temporary copies, removes referencing children before rebuilding their
 parents, and restores parents before children. Existing indexes, triggers and
 constraints are retained apart from the intended stronger checks. Audit logs

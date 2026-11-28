@@ -11,13 +11,14 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime
+from unittest.mock import Mock
 
 import pytest
 
 from auth_helpers import staff_headers
 from backend.heatshield_api.db import get_session
-from backend.heatshield_api.routes import ai_suggestions as ai_routes
-from backend.heatshield_api.routes import requests as request_routes
+from backend import timestamps
 from backend.heatshield_api.seed import seed_cooling_centres
 from db_helpers import database_state
 
@@ -466,8 +467,9 @@ def test_a_decision_on_an_outdated_view_is_refused(
 def test_every_edit_gives_a_new_version(authorised_client, suggestion, monkeypatch):
     # A frozen clock: both edits happen "in the same millisecond".
     frozen = "2026-11-26T12:00:00.000Z"
-    monkeypatch.setattr(ai_routes, "utc_now", lambda: frozen)
-    monkeypatch.setattr(request_routes, "utc_now", lambda: frozen)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime.fromisoformat(frozen)
+    monkeypatch.setattr(timestamps, "datetime", clock)
 
     first = edit(authorised_client, suggestion["id"], {"priority": "high"}).get_json()
     second = edit(authorised_client, suggestion["id"], {"priority": "high"}).get_json()

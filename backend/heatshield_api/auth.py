@@ -14,6 +14,9 @@ from functools import wraps
 import jwt
 from flask import current_app, g, jsonify, request
 
+from backend.signing_keys import SigningKeyError, validate_signing_key
+
+from .request_limits import enforce_request_body_limit
 
 def access_error(code, message, status):
     """Return a standard authentication or permission error."""
@@ -46,9 +49,12 @@ def require_permission(permission):
                 )
 
             # The signing secret must be configured securely.
-            secret = current_app.config.get("API_JWT_SECRET")
-
-            if not secret:
+            try:
+                secret = validate_signing_key(
+                    current_app.config.get("API_JWT_SECRET"),
+                    allow_insecure_testing=current_app.config.get("TESTING") is True,
+                )
+            except SigningKeyError:
                 return access_error(
                     "auth_unavailable",
                     "Authentication is not configured.",
@@ -110,6 +116,8 @@ def require_permission(permission):
             # Store the verified identity for this request.
             g.staff_user_id = staff_id
 
+            # Read or reject bodies only after authentication and permissions.
+            enforce_request_body_limit()
             return view_function(*args, **kwargs)
 
         return protected_view

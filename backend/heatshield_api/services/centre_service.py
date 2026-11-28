@@ -13,10 +13,13 @@
 
 from sqlalchemy import func, select
 
+from backend.timestamps import next_version
+
 from ..db import get_session, transaction
 from ..models import Booking, CoolingCentre
+from ..representations import centre_response
 from .audit_service import record_audit_event
-from .booking_service import BookingError, _booking_timestamp
+from .booking_service import BookingError
 
 
 def _read_centres(session, centre_id=None):
@@ -31,16 +34,10 @@ def _read_centres(session, centre_id=None):
     if centre_id is not None:
         statement = statement.where(CoolingCentre.id == centre_id)
     return [
-        {
-            "id": centre.id,
-            "name": centre.name,
-            "capacity": centre.capacity,
-            "is_open": centre.is_open,
-            "available_places": max(0, centre.capacity - active_count)
-                if centre.is_open else 0,
-            "area": centre.area,
-            "opening_hours": centre.opening_hours,
-        }
+        centre_response(
+            centre,
+            available_places=max(0, centre.capacity - active_count) if centre.is_open else 0,
+        )
         for centre, active_count in session.execute(statement)
     ]
 
@@ -95,7 +92,7 @@ class CentreService:
             ).order_by(Booking.id)).all()
             for booking in affected:
                 booking.needs_reassignment = True
-                booking.updated_at = _booking_timestamp(booking.updated_at)
+                booking.updated_at = next_version(booking.updated_at)
                 session.flush()
                 record_audit_event(
                     session, action="booking.reassignment_required",
