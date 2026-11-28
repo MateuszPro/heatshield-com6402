@@ -3,7 +3,7 @@
   "info": {
     "title": "HeatShield Flask API",
     "version": "0.4",
-    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only by default. Interactive request execution requires a separate opt-in, Flask debug mode and direct loopback access; it is unavailable in production. AI suggestions are saved as pending for staff review and never change a request or booking by themselves. Staff edit, approve or reject them; approval applies the category and priority to the request and never creates a booking."
+    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only by default. Interactive request execution requires a separate opt-in, Flask debug mode and direct loopback access; it is unavailable in production. AI suggestions are saved as pending for staff review and never change a request or booking by themselves. Staff edit, approve or reject them; approval applies the category and priority to the request and never creates a booking. Emergency-language flags (US10c) are raised from fixed word patterns, never by the AI, and must be escalated (simulated) or dismissed by staff before the request can be closed, deleted or have an AI suggestion approved."
   },
   "servers": [
     {
@@ -37,6 +37,9 @@
     },
     {
       "name": "AI suggestions"
+    },
+    {
+      "name": "Emergency flags"
     }
   ],
   "paths": {
@@ -82,7 +85,7 @@
           "Requests"
         ],
         "summary": "List, search and filter support requests",
-        "description": "Requires `requests:read`. Returns all matching requests ordered by ID; no pagination. Filters combine with AND. Unknown/repeated query keys, blank values, NUL characters and invalid choices return 400; free-text length limits apply after trimming. All results and count exclude soft-deleted requests; there is no include-deleted parameter.",
+        "description": "Requires `requests:read`. Returns all matching requests, those with an open emergency flag first (US10c), then by ID; no pagination. Filters combine with AND. Unknown/repeated query keys, blank values, NUL characters and invalid choices return 400; free-text length limits apply after trimming. All results and count exclude soft-deleted requests; there is no include-deleted parameter.",
         "x-required-permissions": [
           "requests:read"
         ],
@@ -108,7 +111,9 @@
                       "priority": "medium",
                       "created_at": "2026-11-22T10:00:00.123Z",
                       "updated_at": "2026-11-22T10:00:00.123Z",
-                      "description": null
+                      "description": null,
+                      "description_revision": 1,
+                      "emergency": null
                     }
                   ]
                 }
@@ -208,6 +213,19 @@
               "$ref": "#/components/schemas/PriorityInput"
             },
             "example": "medium"
+          },
+          {
+            "name": "emergency",
+            "in": "query",
+            "required": false,
+            "description": "US10c: only `open` is accepted, and lists only requests with an open emergency flag. Trimmed like the other filters.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open"
+              ]
+            },
+            "example": "open"
           }
         ]
       },
@@ -217,7 +235,7 @@
           "Requests"
         ],
         "summary": "Create a support request",
-        "description": "Requires `requests:write`. Creates an open request. Strings are trimmed before validation; default priority is medium. Creation is not audited by the current implementation. Optional description is private validated text; absent values are null. Internal deleted_at is server-managed, defaults to null and cannot be supplied or returned.",
+        "description": "Requires `requests:write`. Creates an open request. Strings are trimmed before validation; default priority is medium. Creation is not audited by the current implementation. Optional description is private validated text; absent values are null. Internal deleted_at is server-managed, defaults to null and cannot be supplied or returned. US10c: the description is checked for emergency wording in the same transaction; a match stores an open flag, shown in `emergency`.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -240,7 +258,9 @@
                   "priority": "medium",
                   "created_at": "2026-11-22T10:00:00.123Z",
                   "updated_at": "2026-11-22T10:00:00.123Z",
-                  "description": null
+                  "description": null,
+                  "description_revision": 1,
+                  "emergency": null
                 }
               }
             },
@@ -350,7 +370,9 @@
                   "priority": "medium",
                   "created_at": "2026-11-22T10:00:00.123Z",
                   "updated_at": "2026-11-22T10:00:00.123Z",
-                  "description": null
+                  "description": null,
+                  "description_revision": 1,
+                  "emergency": null
                 }
               }
             },
@@ -451,7 +473,7 @@
           "Requests"
         ],
         "summary": "Update allowed support-request fields",
-        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable. Optional description can be updated or cleared; auditing records only its field name. Deleted requests return 404 and cannot be updated. Internal deleted_at cannot be supplied.",
+        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable. Optional description can be updated or cleared; auditing records only its field name. Deleted requests return 404 and cannot be updated. Internal deleted_at cannot be supplied. US10c: a changed description increases `description_revision` and is checked again, and so is reopening a resolved or cancelled request; a match stores an open flag if none is open.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -474,7 +496,9 @@
                   "priority": "high",
                   "created_at": "2026-11-22T10:00:00.123Z",
                   "updated_at": "2026-11-22T10:01:00.000Z",
-                  "description": null
+                  "description": null,
+                  "description_revision": 1,
+                  "emergency": null
                 }
               }
             },
@@ -535,7 +559,7 @@
             }
           },
           "409": {
-            "description": "An active booking prevents the requested category/status change.",
+            "description": "An active booking prevents the requested category/status change. US10c: changing the status to resolved or cancelled is also refused while the request has an open emergency flag, or when the same update adds emergency wording to the description.",
             "content": {
               "application/json": {
                 "schema": {
@@ -547,6 +571,14 @@
                       "error": {
                         "code": "active_booking_conflict",
                         "message": "Cancel the active booking before changing its request category or closing the request."
+                      }
+                    }
+                  },
+                  "emergency_review_required": {
+                    "value": {
+                      "error": {
+                        "code": "emergency_review_required",
+                        "message": "This request has an open emergency flag. Escalate or dismiss the flag before closing the request."
                       }
                     }
                   }
@@ -683,16 +715,28 @@
             }
           },
           "409": {
-            "description": "The request has an active booking; cancel it separately before deleting the request. No changes are saved.",
+            "description": "The request has an active booking; cancel it separately before deleting the request. No changes are saved. US10c: deletion is also refused while the request has an open emergency flag.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 },
-                "example": {
-                  "error": {
-                    "code": "active_booking_conflict",
-                    "message": "Cancel the active booking before deleting its support request."
+                "examples": {
+                  "active_booking_conflict": {
+                    "value": {
+                      "error": {
+                        "code": "active_booking_conflict",
+                        "message": "Cancel the active booking before deleting its support request."
+                      }
+                    }
+                  },
+                  "emergency_review_required": {
+                    "value": {
+                      "error": {
+                        "code": "emergency_review_required",
+                        "message": "This request has an open emergency flag. Escalate or dismiss the flag before deleting the request."
+                      }
+                    }
                   }
                 }
               }
@@ -3229,7 +3273,7 @@
             }
           },
           "409": {
-            "description": "The suggestion cannot be approved; nothing was changed.",
+            "description": "The suggestion cannot be approved; nothing was changed. US10c: approval is also refused while the request has an open emergency flag; this is checked after `suggestion_not_pending` and `suggestion_changed` and before the other conflicts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3301,6 +3345,14 @@
                       "error": {
                         "code": "suggestion_changed",
                         "message": "This AI suggestion was changed by someone else after you opened it. Reload it and check the current values."
+                      }
+                    }
+                  },
+                  "emergency_review_required": {
+                    "value": {
+                      "error": {
+                        "code": "emergency_review_required",
+                        "message": "This request has an open emergency flag. Escalate or dismiss the flag before approving an AI suggestion."
                       }
                     }
                   }
@@ -3507,6 +3559,386 @@
           }
         }
       }
+    },
+    "/api/requests/{request_id}/emergency-flags": {
+      "get": {
+        "operationId": "listEmergencyFlags",
+        "tags": [
+          "Emergency flags"
+        ],
+        "summary": "Read a request's emergency-flag history",
+        "description": "Requires `requests:read`. US10c. Returns every flag for the request, newest first, including staff notes. A deleted or unknown request returns 404. Every response, including errors, uses Cache-Control: no-store because flag records can include staff notes.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as decimal text; leading zeroes are allowed.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "12"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Flag history; results may be empty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyFlagHistory"
+                },
+                "example": {
+                  "count": 2,
+                  "results": [
+                    {
+                      "id": 5,
+                      "status": "open",
+                      "groups": [
+                        "unresponsive",
+                        "confusion"
+                      ],
+                      "raised_for_revision": 2,
+                      "raised_at": "2026-11-27T10:00:00.123Z",
+                      "closed_by": null,
+                      "closed_at": null,
+                      "closed_for_revision": null,
+                      "note": null
+                    },
+                    {
+                      "id": 3,
+                      "status": "escalated",
+                      "groups": [
+                        "unresponsive",
+                        "confusion"
+                      ],
+                      "raised_for_revision": 1,
+                      "raised_at": "2026-11-27T10:00:00.123Z",
+                      "closed_by": "fictional-staff-7",
+                      "closed_at": "2026-11-27T10:05:00.000Z",
+                      "closed_for_revision": 1,
+                      "note": "Phoned the resident and passed the details to the duty manager."
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Request ID must be a positive integer in the supported range."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "404": {
+            "description": "Request is missing or deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
+      }
+    },
+    "/api/emergency-flags/{flag_id}/close": {
+      "post": {
+        "operationId": "closeEmergencyFlag",
+        "tags": [
+          "Emergency flags"
+        ],
+        "summary": "Escalate or dismiss an open emergency flag",
+        "description": "Requires `requests:write`. US10c. Closes an open flag with an outcome and a note. Escalation is simulated: HeatShield contacts no one and gives no medical advice. Closing writes only the flag and an `emergency_flag.closed` audit entry (outcome only, never the note) in one transaction; the request and its `updated_at` do not change, so a pending AI suggestion stays valid. Every response, including errors, uses Cache-Control: no-store because flag records can include staff notes.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "parameters": [
+          {
+            "name": "flag_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as decimal text; leading zeroes are allowed.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "3"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseEmergencyFlag"
+              },
+              "example": {
+                "outcome": "escalated",
+                "note": "Phoned the resident and passed the details to the duty manager.",
+                "expected_request_updated_at": "2026-11-27T10:00:00.123Z"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The closed flag, with its note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyFlag"
+                },
+                "example": {
+                  "id": 3,
+                  "status": "escalated",
+                  "groups": [
+                    "unresponsive",
+                    "confusion"
+                  ],
+                  "raised_for_revision": 1,
+                  "raised_at": "2026-11-27T10:00:00.123Z",
+                  "closed_by": "fictional-staff-7",
+                  "closed_at": "2026-11-27T10:05:00.000Z",
+                  "closed_for_revision": 1,
+                  "note": "Phoned the resident and passed the details to the duty manager."
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid flag ID, body, outcome, note or expected_request_updated_at; error.fields says which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some fields are missing or invalid.",
+                        "fields": {
+                          "note": "Must not be blank."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "404": {
+            "description": "The flag does not exist, or its request is deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "flag_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "flag_not_found",
+                        "message": "Emergency flag not found."
+                      }
+                    }
+                  },
+                  "request_not_found": {
+                    "value": {
+                      "error": {
+                        "code": "request_not_found",
+                        "message": "Support request not found."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "409": {
+            "description": "Nothing was changed. Reload the request before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "flag_not_open": {
+                    "value": {
+                      "error": {
+                        "code": "flag_not_open",
+                        "message": "This emergency flag has already been closed."
+                      }
+                    }
+                  },
+                  "request_changed": {
+                    "value": {
+                      "error": {
+                        "code": "request_changed",
+                        "message": "The support request changed after you opened it. Reload it and read the current description before closing the flag."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3625,7 +4057,9 @@
           "priority",
           "created_at",
           "updated_at",
-          "description"
+          "description",
+          "description_revision",
+          "emergency"
         ],
         "properties": {
           "id": {
@@ -3668,6 +4102,14 @@
             "maxLength": 2000,
             "pattern": "^[^\\u0000]*$",
             "description": "Private support needs, or null when absent. Values never appear in audit details, duplicate-review history or aggregate reports. Valid Unicode is preserved; NUL and unpaired Unicode surrogates are rejected on input."
+          },
+          "description_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "US10c: starts at 1 and increases by one whenever the description changes."
+          },
+          "emergency": {
+            "$ref": "#/components/schemas/EmergencyFlagSummary"
           }
         },
         "description": "Non-deleted request representation. Private resident details require requests:read or a successful authorised write. The ORM model also has nullable text deleted_at: null means visible and a server timestamp means soft-deleted. deleted_at is internal-only and deliberately absent from this response schema; deleted records return 404 from detail/update APIs and are excluded from lists."
@@ -4690,6 +5132,219 @@
           "reason": "Resident already has help from a neighbour.",
           "expected_edited_at": null
         }
+      },
+      "EmergencyFlagSummary": {
+        "type": "object",
+        "nullable": true,
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "groups",
+          "raised_for_revision",
+          "raised_at",
+          "closed_by",
+          "closed_at",
+          "closed_for_revision"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "escalated",
+              "dismissed"
+            ],
+            "description": "open until staff close it; escalated means staff recorded what they did outside HeatShield (simulated: nothing is contacted); dismissed means a false alarm."
+          },
+          "groups": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "unresponsive",
+                "seizure",
+                "breathing",
+                "confusion",
+                "heatstroke",
+                "chest_pain",
+                "explicit_emergency"
+              ]
+            },
+            "description": "Names of the matched word-pattern groups, in a fixed order. The description text is never stored in a flag."
+          },
+          "raised_for_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The description_revision the flag was raised for."
+          },
+          "raised_at": {
+            "type": "string",
+            "description": "Server-generated UTC ISO 8601 timestamp."
+          },
+          "closed_by": {
+            "type": "string",
+            "nullable": true,
+            "description": "Verified staff identity that closed the flag; null while open."
+          },
+          "closed_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "Server-generated UTC ISO 8601 timestamp; null while open."
+          },
+          "closed_for_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true,
+            "description": "The request's description_revision when the flag was closed, so a decision shows which version of the text it covers; null while open."
+          }
+        },
+        "description": "US10c: the request's latest emergency-language flag, or null if it never had one. A flag means a person should read the description now; it is not a diagnosis, and no flag does not mean no emergency. Notes are never included here.",
+        "example": {
+          "id": 3,
+          "status": "open",
+          "groups": [
+            "unresponsive",
+            "confusion"
+          ],
+          "raised_for_revision": 1,
+          "raised_at": "2026-11-27T10:00:00.123Z",
+          "closed_by": null,
+          "closed_at": null,
+          "closed_for_revision": null
+        }
+      },
+      "EmergencyFlag": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "groups",
+          "raised_for_revision",
+          "raised_at",
+          "closed_by",
+          "closed_at",
+          "closed_for_revision",
+          "note"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "escalated",
+              "dismissed"
+            ],
+            "description": "open until staff close it; escalated means staff recorded what they did outside HeatShield (simulated: nothing is contacted); dismissed means a false alarm."
+          },
+          "groups": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "unresponsive",
+                "seizure",
+                "breathing",
+                "confusion",
+                "heatstroke",
+                "chest_pain",
+                "explicit_emergency"
+              ]
+            },
+            "description": "Names of the matched word-pattern groups, in a fixed order. The description text is never stored in a flag."
+          },
+          "raised_for_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The description_revision the flag was raised for."
+          },
+          "raised_at": {
+            "type": "string",
+            "description": "Server-generated UTC ISO 8601 timestamp."
+          },
+          "closed_by": {
+            "type": "string",
+            "nullable": true,
+            "description": "Verified staff identity that closed the flag; null while open."
+          },
+          "closed_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "Server-generated UTC ISO 8601 timestamp; null while open."
+          },
+          "closed_for_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "nullable": true,
+            "description": "The request's description_revision when the flag was closed, so a decision shows which version of the text it covers; null while open."
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 500,
+            "description": "Staff note written when closing (trimmed, 1-500 characters); null while open. Never audited and never sent to the AI."
+          }
+        },
+        "description": "US10c: one emergency-language flag in a request's history, including the staff note."
+      },
+      "EmergencyFlagHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "count",
+          "results"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmergencyFlag"
+            }
+          }
+        },
+        "description": "Every flag for the request, newest first."
+      },
+      "CloseEmergencyFlag": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "note",
+          "expected_request_updated_at"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "escalated",
+              "dismissed"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^[^\\u0000]*$",
+            "description": "What staff did or why it is a false alarm. Trimmed; must be 1-500 characters after trimming, with no NUL or unpaired Unicode surrogates."
+          },
+          "expected_request_updated_at": {
+            "$ref": "#/components/schemas/RequestVersion"
+          }
+        },
+        "description": "Closes an open flag. The server records the staff identity, the time and the request's current description_revision; the client does not send them."
       }
     },
     "responses": {

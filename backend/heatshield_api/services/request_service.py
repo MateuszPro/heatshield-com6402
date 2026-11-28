@@ -7,10 +7,13 @@ from backend.timestamps import next_version, utc_now
 from ..db import get_session, transaction
 from ..errors import ApplicationError
 from ..models import Booking, SupportRequest
-from ..representations import support_request_response
 from ..request_validation import SEARCH_FIELDS, clean_request_filters, clean_request_values
 from ..validation import is_valid_id, parse_path_id
 from .audit_service import PRIVATE_REQUEST_FIELDS
+from .emergency_service import (
+    CLOSED_REQUEST_STATUSES, emergency_review_required, has_open_flag, matched_groups,
+    open_flag_exists, raise_flag_if_needed, request_response, request_responses,
+)
 from .request_audit_service import record_request_changes, record_request_deletion
 
 
@@ -61,8 +64,20 @@ def apply_request_changes(session, row, values):
     )
     if incompatible_change and has_active_booking(session, row.id):
         raise ApplicationError('active_booking_conflict', ACTIVE_BOOKING_MESSAGE, 409)
+    # US10c: an open flag, or one this change would raise, cannot be hidden by
+    # closing the request.
+    if changes.get('status') in CLOSED_REQUEST_STATUSES and (
+        has_open_flag(session, row.id)
+        or ('description' in changes and matched_groups(changes['description']))
+    ):
+        raise emergency_review_required('closing the request')
     if not changes:
         return
+    # The check runs again when the description changes or a closed request reopens.
+    check_emergency = 'description' in changes or (
+        row.status in CLOSED_REQUEST_STATUSES
+        and changes.get('status') not in (None, *CLOSED_REQUEST_STATUSES)
+    )
     # Detect actual changes once, including private fields. Future request
     # lifecycle policy belongs here, within the same transaction as the save.
     audit_before = {
@@ -74,8 +89,12 @@ def apply_request_changes(session, row, values):
     version = next_version(row.updated_at)
     for field, value in changes.items():
         setattr(row, field, value)
+    if 'description' in changes:
+        row.description_revision += 1
     row.updated_at = version
     session.flush()
+    if check_emergency:
+        raise_flag_if_needed(session, row, version)
     record_request_changes(
         session, row.id, before=audit_before, after=audit_after,
         changed_private_fields=private_fields,
@@ -94,13 +113,15 @@ class RequestService:
             row = SupportRequest(**clean, created_at=now, updated_at=now)
             session.add(row)
             session.flush()
+            raise_flag_if_needed(session, row, now)
             # Creation intentionally retains the existing no-creation-audit contract.
-            return support_request_response(row)
+            return request_response(session, row)
 
     def get_request(self, request_id):
         session = get_session()
         with transaction(session, write=False):
-            return support_request_response(require_request(session, request_id))
+            # US10c: the single-request response also shows the latest emergency flag.
+            return request_response(session, require_request(session, request_id))
 
     def list_requests(self, parameters):
         filters = clean_request_filters(parameters)
@@ -116,10 +137,15 @@ class RequestService:
                 func.heatshield_casefold(getattr(SupportRequest, field)),
                 func.heatshield_casefold(filters['q']),
             ) > 0 for field in SEARCH_FIELDS)))
+        if 'emergency' in filters:
+            conditions.append(open_flag_exists(SupportRequest.id))
         session = get_session()
         with transaction(session, write=False):
-            rows = session.scalars(select(SupportRequest).where(*conditions).order_by(SupportRequest.id))
-            results = [support_request_response(row) for row in rows]
+            # Requests with an open emergency flag come first (US10c).
+            rows = session.scalars(select(SupportRequest).where(*conditions).order_by(
+                open_flag_exists(SupportRequest.id).desc(), SupportRequest.id,
+            ))
+            results = request_responses(session, rows)
             return {'count': len(results), 'results': results}
 
     def update_request(self, request_id, data):
@@ -130,7 +156,7 @@ class RequestService:
         with transaction(session, write=True):
             row = require_request(session, request_id)
             apply_request_changes(session, row, clean)
-            return support_request_response(row)
+            return request_response(session, row)
 
     def delete_request(self, request_id):
         session = get_session()
@@ -141,6 +167,8 @@ class RequestService:
                     'active_booking_conflict',
                     'Cancel the active booking before deleting its support request.', 409,
                 )
+            if has_open_flag(session, row.id):
+                raise emergency_review_required('deleting the request')
             row.deleted_at = utc_now()
             row.updated_at = next_version(row.updated_at)
             session.flush()

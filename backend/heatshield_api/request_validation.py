@@ -12,7 +12,8 @@ CREATE_FIELDS = REQUIRED_FIELDS + ("priority", "description")
 UPDATE_FIELDS = CREATE_FIELDS + ("status",)
 SEARCH_FIELDS = ("town_city", "area")
 FILTER_CHOICES = {"category": CATEGORIES, "status": STATUSES, "priority": PRIORITIES}
-LIST_PARAMETERS = ("q", "area") + tuple(FILTER_CHOICES)
+# US10c: "emergency=open" lists only requests with an open emergency flag.
+LIST_PARAMETERS = ("q", "area", "emergency") + tuple(FILTER_CHOICES)
 MAX_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 2000
 PHONE_FORMAT = re.compile(r"^\+?[0-9 ()-]+$")
@@ -107,6 +108,11 @@ def clean_request_filters(parameters):
                 problems[name] = choices_message(choices)
             else:
                 clean[name] = value
+    if "emergency" in parameters and "emergency" not in problems:
+        if parameters["emergency"][0].strip() != "open":
+            problems["emergency"] = "Must be open."
+        else:
+            clean["emergency"] = "open"
     for name in ("area", "q"):
         if name not in parameters or name in problems:
             continue

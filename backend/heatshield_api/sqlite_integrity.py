@@ -51,3 +51,37 @@ DUPLICATE_REVIEW_HISTORY_TRIGGERS = (
     END
     """,
 )
+
+
+# Emergency flags (US10c): how a flag was raised never changes, a closed flag is
+# final, and no flag is deleted, so the record of a staff decision is kept.
+EMERGENCY_FLAG_TRIGGERS = (
+    """
+    CREATE TRIGGER emergency_flags_closed_are_final
+    BEFORE UPDATE ON emergency_flags
+    WHEN OLD.status <> 'open'
+    BEGIN
+        SELECT RAISE(ABORT, 'Closed emergency flags cannot be changed');
+    END
+    """,
+    """
+    CREATE TRIGGER emergency_flags_raised_fields_are_fixed
+    BEFORE UPDATE ON emergency_flags
+    WHEN OLD.status = 'open' AND (
+        NEW.id IS NOT OLD.id OR NEW.request_id IS NOT OLD.request_id
+        OR NEW.groups IS NOT OLD.groups
+        OR NEW.raised_for_revision IS NOT OLD.raised_for_revision
+        OR NEW.raised_at IS NOT OLD.raised_at
+    )
+    BEGIN
+        SELECT RAISE(ABORT, 'How an emergency flag was raised cannot be changed');
+    END
+    """,
+    """
+    CREATE TRIGGER emergency_flags_no_delete
+    BEFORE DELETE ON emergency_flags
+    BEGIN
+        SELECT RAISE(ABORT, 'Emergency flags cannot be deleted');
+    END
+    """,
+)

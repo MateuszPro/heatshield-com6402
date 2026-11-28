@@ -6,7 +6,7 @@ from threading import Event, Lock, local
 import pytest
 from sqlalchemy import event
 
-from db_helpers import get_db
+from db_helpers import as_stored, get_db
 from backend.heatshield_api.db import get_engine, get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
@@ -177,7 +177,7 @@ def test_active_booking_allows_compatible_request_updates(
     assert response.status_code == 200
     after = persisted_state(app, authorised_client)
     assert "deleted_at" not in response.get_json()
-    assert after[0] == [{**response.get_json(), "deleted_at": None}]
+    assert after[0] == [as_stored(response.get_json())]
     assert after[1:] == before[1:]
     assert response.get_json()["created_at"] == support_request["created_at"]
     for field, value in payload.items():
@@ -213,7 +213,7 @@ def test_cancelled_booking_history_allows_request_update(
     assert response.status_code == 200
     after_update = persisted_state(app, authorised_client)
     assert "deleted_at" not in response.get_json()
-    assert after_update[0] == [{**response.get_json(), "deleted_at": None}]
+    assert after_update[0] == [as_stored(response.get_json())]
     assert after_update[1:] == before_update[1:]
     assert response.get_json()["created_at"] == support_request["created_at"]
     for field, value in payload.items():
@@ -340,7 +340,7 @@ def test_concurrent_booking_and_request_update_remain_consistent(
         assert results["booking"][0] == 409
         assert results["booking"][1]["error"]["code"] == booking_error
         assert "deleted_at" not in results["update"][1]
-        assert after[0] == [{**results["update"][1], "deleted_at": None}]
+        assert after[0] == [as_stored(results["update"][1])]
         assert after[1:] == before[1:]
 
     assert after[0][0]["created_at"] == support_request["created_at"]

@@ -17,6 +17,8 @@ from test_duplicate_reviews import decide, review_body
 REQUEST_FIELDS = {
     'id', 'resident_name', 'phone_number', 'town_city', 'area', 'category',
     'status', 'priority', 'created_at', 'updated_at', 'description',
+    # US10c agreed contract: the description version and the latest emergency flag.
+    'description_revision', 'emergency',
 }
 BOOKING_FIELDS = {
     'id', 'request_id', 'centre_id', 'status', 'needs_reassignment',

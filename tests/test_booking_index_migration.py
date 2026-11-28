@@ -27,6 +27,7 @@ from test_opening_hours_migration import assert_hours_preserved
 
 PREVIOUS = "hs_0003"
 REVISION = "hs_0004"
+CURRENT_REVISION = "hs_0005"  # US10c emergency flags follow hs_0004.
 INDEX_NAMES = tuple(statement.split()[2] for statement in INDEX_DDL)
 
 
@@ -250,6 +251,11 @@ def test_combined_migration_matches_fresh_orm_and_fresh_alembic_schema(tmp_path)
     app.extensions["heatshield_engine"].dispose()
     def schema(path):
         return {key: value for key, value in snapshot(path)["schema"].items() if value[0] != "alembic_version"}
+    # The frozen hs_0004 comparison stays exact; today's ORM also includes hs_0005
+    # (US10c), so it is compared only after both databases reach the current head.
+    assert schema(migrated) == schema(fresh_alembic)
+    for path in (migrated, fresh_alembic):
+        command.upgrade(migration_config(path), CURRENT_REVISION)
     assert schema(migrated) == schema(fresh_alembic) == schema(fresh_orm)
     for path in (migrated, fresh_alembic, fresh_orm):
         assert_integrity(path)
