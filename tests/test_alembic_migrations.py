@@ -316,23 +316,25 @@ def test_pre_integrity_database_is_registered_at_historical_revision_then_upgrad
     assert values(path, "SELECT version_num FROM alembic_version") == [
         (CURRENT_REVISION,)
     ]
+    changed = ("cooling_centres", "support_requests")
     assert {
         table: values(path, f"SELECT * FROM {table}")
         for table in tables
-        if table != "cooling_centres"
-    } == {table: rows for table, rows in before.items() if table != "cooling_centres"}
+        if table not in changed
+    } == {table: rows for table, rows in before.items() if table not in changed}
+    # hs_0005 (US10c) appends description_revision = 1 and changes nothing else.
+    assert values(path, "SELECT * FROM support_requests") == [
+        (*row, 1) for row in before["support_requests"]
+    ]
     # The hours representation changes only after hs_0003; reconstruct it
     # independently while retaining the original complete centre-row assertion.
-    assert (
-        values(
-            path,
-            "SELECT id,name,capacity,is_open,area,"
-            "CASE WHEN opens_at_minutes IS NULL THEN NULL ELSE "
-            "printf('%02d:%02d-%02d:%02d',opens_at_minutes/60,opens_at_minutes%60,"
-            "closes_at_minutes/60,closes_at_minutes%60) END FROM cooling_centres",
-        )
-        == before["cooling_centres"]
-    )
+    assert values(
+        path,
+        "SELECT id,name,capacity,is_open,area,"
+        "CASE WHEN opens_at_minutes IS NULL THEN NULL ELSE "
+        "printf('%02d:%02d-%02d:%02d',opens_at_minutes/60,opens_at_minutes%60,"
+        "closes_at_minutes/60,closes_at_minutes%60) END,deleted_at FROM cooling_centres",
+    ) == [(*row, None) for row in before["cooling_centres"]]
     app = create_app({"TESTING": True, "DATABASE": str(path)})
     app.extensions["heatshield_engine"].dispose()
 

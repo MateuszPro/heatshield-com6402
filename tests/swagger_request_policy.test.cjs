@@ -258,18 +258,17 @@ test('URL normalisation still applies public-operation credential stripping', as
   assert.deepEqual(observed, { url: 'http://127.0.0.1:5000/api/health', hasAuthorization: false });
 });
 
-// Follow the checked-in contract for the new centre-management operations.
-const centreSpecification = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'openapi.json'), 'utf8'));
-const centreOperations = [];
-for (const [route, item] of Object.entries(centreSpecification.paths)) {
-  if (!route.startsWith('/api/centres')) continue;
+// Build the execution allowlist from the checked-in contract.
+const specification = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'openapi.json'), 'utf8'));
+const documentedOperations = [];
+for (const [route, item] of Object.entries(specification.paths)) {
   for (const method of ['get', 'post', 'patch', 'delete']) {
     if (!item[method]) continue;
     const operation = item[method];
     const parameters = [...(item.parameters || []), ...(operation.parameters || [])].map(parameter =>
-      parameter.$ref ? centreSpecification.components.parameters[parameter.$ref.split('/').pop()] : parameter);
-    centreOperations.push({ path: route, method,
-      protected: Boolean((operation.security || centreSpecification.security).length),
+      parameter.$ref ? specification.components.parameters[parameter.$ref.split('/').pop()] : parameter);
+    documentedOperations.push({ path: route, method,
+      protected: Boolean((operation.security || specification.security).length),
       query: parameters.filter(parameter => parameter.in === 'query').map(parameter => parameter.name) });
   }
 }
@@ -277,10 +276,11 @@ for (const [method, route] of [
   ['POST', '/api/centres'], ['PATCH', '/api/centres/7'],
   ['POST', '/api/centres/7/reopen'], ['DELETE', '/api/centres/7'],
   ['GET', '/api/centres?archived=true'],
+  ['GET', '/api/requests/7/emergency-flags'], ['POST', '/api/emergency-flags/3/close'],
 ]) {
-  test(`real Swagger transport permits documented centre lifecycle ${method} ${route}`, async () => {
+  test(`real Swagger transport permits documented operation ${method} ${route}`, async () => {
     const apply = require(path.join(swaggerDirectory, 'request_policy.js')).createInterceptor(
-      { url: '/api/openapi.json', interactive: true, operations: centreOperations }, locationHref);
+      { url: '/api/openapi.json', interactive: true, operations: documentedOperations }, locationHref);
     let sends = 0;
     await transport({ url: route, method,
       headers: { Authorization: fictionalAuthorization, Cookie: 'fictional=value', 'Content-Type': 'application/json' },

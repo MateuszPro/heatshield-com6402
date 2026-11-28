@@ -286,8 +286,8 @@ explicit combined upgrade,
 [`hs_0004`](../db_migrations/versions/hs_0004_opening_hours_and_booking_indexes.py),
 which follows `hs_0003` and applies both structured opening hours and these three
 indexes. Startup continues to reject an older schema rather than repairing it.
-The planned emergency migration follows as `hs_0005`; compatibility with
-that unmerged implementation is not established here.
+Later revisions add emergency flags (`hs_0005`) and centre archival (`hs_0006`).
+The recorded measurements describe the booking indexes introduced at `hs_0004`.
 
 The combined migration validates the frozen predecessor and historical hours
 before writes. It preserves all six entities, unrelated storage types,

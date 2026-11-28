@@ -25,7 +25,7 @@ flowchart TD
 
 **Shared infrastructure.** Framework-independent modules under `backend/` provide ordinary UTC timestamps, monotonically increasing versions, signing-key validation and SQLite writer configuration. They import without initialising Flask or SQLAlchemy. Supported writer callers retain transaction ownership, SQL functions and maintenance durability settings. Pure ID validation lives below routes; route compatibility imports preserve existing consumers. Dependency direction is routes → services → persistence and neutral utilities; services do not import routes.
 
-**Persistence — SQLAlchemy.** `models.py` defines `SupportRequest`, `CoolingCentre`, `Booking`, `AuditLog`, `DuplicateReview` and `AiSuggestion` with their relationships and database constraints. `db.py` provides one engine per Flask application, application-context sessions, startup schema checks and transactional helpers. `sqlite_integrity.py` defines triggers that prevent modification or deletion of audit and duplicate-review records. Alembic manages explicit schema upgrades separately from application startup.
+**Persistence — SQLAlchemy.** `models.py` defines `SupportRequest`, `CoolingCentre`, `Booking`, `AuditLog`, `DuplicateReview`, `AiSuggestion` and `EmergencyFlag` with their relationships and database constraints. `db.py` provides one engine per Flask application, application-context sessions, startup schema checks and transactional helpers. `sqlite_integrity.py` defines triggers that protect audit records, duplicate-review decisions and closed emergency flags. Alembic manages explicit schema upgrades separately from application startup.
 
 ## Authentication and data access
 
@@ -332,7 +332,7 @@ internal minute columns are not exposed to Flask API or Django consumers.
 
 ## Normalisation assessment
 
-The assessment follows the attributes and dependencies required by the current
+The opening-hours assessment at `hs_0004` follows the attributes and dependencies required by the current
 application. Every entity has a single-column primary key, so there are no
 partial dependencies on a composite primary key. Historical observations and
 document payloads are distinguished from duplicated current business facts.
@@ -358,15 +358,17 @@ requires decomposition for the current workflows.
 ## Versioned integrity upgrade
 
 The frozen revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI
-suggestions), `hs_0003` (capacity/status/priority constraints), then `hs_0004`
-(structured opening hours and booking indexes). Released definitions are not
-rewritten when current models change. Each upgrade validates its exact
-predecessor schema and historical records before applying schema changes.
-Incompatible values are rejected rather than rounded, truncated or repaired.
+suggestions), `hs_0003` (capacity/status/priority constraints), `hs_0004`
+(structured opening hours and booking indexes), `hs_0005` (US10c emergency flags) and `hs_0006`
+(centre archival). Released definitions are not rewritten when current models change. Each
+upgrade validates its exact predecessor schema and historical records before
+applying schema changes. Incompatible values are rejected rather than rounded,
+truncated or repaired.
 
 The Alembic environment owns one `BEGIN IMMEDIATE` transaction through the
-revision update, keeping foreign keys enabled. Temporary snapshots verify all
-six entities, storage types, IDs, relationships, timestamps, indexes, triggers,
+revision update, keeping foreign keys enabled. The table rebuilds at `hs_0003`
+and `hs_0004` use temporary snapshots to verify the six business entities then
+present, including storage types, IDs, relationships, timestamps, indexes, triggers,
 audit/review/AI history and autoincrement metadata. Parent/child rebuild order
 preserves foreign keys. Historical hours must be NULL or complete canonical
 ASCII bytes and reconstruct exactly after conversion; embedded NULs and malformed
@@ -374,8 +376,8 @@ UTF-8 are rejected. A failure rolls back schema, data and revision together.
 The [persistence decision](decisions/sqlalchemy-orm.md#versioned-schema-changes)
 describes each revision's validation and rebuilding procedure.
 
-Registration recognises exact frozen unversioned `hs_0001` through `hs_0004`
-schemas and the provisional archival schema, assigning the matching revision. It rechecks schema and integrity
+Registration recognises exact frozen unversioned `hs_0001` through `hs_0006`
+schemas and assigns the matching revision. It rechecks schema and integrity
 under the write lock before stamping. Unknown schemas remain rejected; an
 old schema must not be stamped at the current head to bypass an upgrade.
 
@@ -386,15 +388,21 @@ schemas, incompatible historical data and automatic downgrades require a
 separate reviewed plan. See the [README procedure](../README.md#versioned-flask-database-migrations)
 and [persistence decision](decisions/sqlalchemy-orm.md). Successful isolated
 tests do not establish that the demonstration database has been migrated.
-André's emergency migration remains unmerged and reserves `hs_0005`. The local
-`hs_local_centre_archive` revision is provisionally based on `hs_0004`; there is
-one local Alembic head. Before publication or merge, reconcile this unpublished
-revision with the actual final chain and repeat preservation/startup verification.
-Do not import unfinished emergency functionality or publish competing heads.
-The archival upgrade validates frozen predecessor definitions and appends one
-checked nullable column transactionally, without rebuilding parent tables or
-disabling foreign keys. Registration recognises its exact local schema as well
-as the released schemas. No existing demonstration database has been upgraded.
+`hs_0005` (US10c) follows `hs_0004` in the same way. It validates the frozen
+`hs_0004` schema, then rebuilds support requests to add `description_revision`
+(1 for every existing request, with a named check); bookings, duplicate reviews
+and AI suggestions are rebuilt with it because they reference support requests.
+Audit logs and cooling centres are not rebuilt. It creates `emergency_flags`
+with its indexes and immutability triggers and raises an open flag for each
+open or in-progress, undeleted request whose description matches the word
+patterns frozen in the migration (group names only, no audit entries). The
+same record, storage-type, sequence and rollback checks apply.
+
+`hs_0006` validates the full frozen `hs_0005` schema, including the emergency
+flag table, its indexes and immutable-history triggers. It appends a checked
+nullable `deleted_at` column to cooling centres in the same transaction as the
+revision update. Existing centres have a NULL archival timestamp. All seven
+business tables keep their records and relationships without a table rebuild.
 
 ## Integrity verification
 
@@ -446,7 +454,7 @@ change to released migration definitions is required.
 
 Bandit scans all application, maintenance and migration modules, excluding test
 code. No rule is disabled and `nosec` annotations cannot bypass the checker.
-`quality/bandit-baseline.json` records each of the 24 reviewed findings with its
+`quality/bandit-baseline.json` records each reviewed finding with its
 path, line, rule, severity/confidence, code hash and reason. Whole-file hashes
 also protect the surrounding safeguards, normalising only checkout newlines.
 New, moved, duplicated or stale findings, changed sources, tool-version drift
@@ -454,7 +462,7 @@ and incomplete scans fail verification.
 
 | Reviewed findings | Safeguard and boundary |
 | --- | --- |
-| 18 medium `B608` findings in the legacy migration utility and frozen `hs_0003`/`hs_0004` | Fixed table lists and exact historical-schema validation under the write transaction constrain interpolated identifiers. Business values are copied or bound, not interpolated. Released definitions remain unchanged. |
+| Medium `B608` findings in the legacy migration utility and frozen `hs_0003` through `hs_0005` | Fixed table lists and exact historical-schema validation under the write transaction constrain interpolated identifiers. Business values are copied or bound, not interpolated. Released definitions remain unchanged. |
 | Low `B105` in `scripts/us09_evaluation_probe.py` | Explicitly fictional signing key in a temporary `TESTING` application. It is not a deployment credential. |
 | Low `B404` and `B603` in that probe | Fixed Git command and allowlisted revision, with no shell. |
 | Low `B607` in that probe | Developer-only Git lookup assumes a trusted local PATH; it is not reachable through an API request. |
@@ -492,26 +500,21 @@ in the [README](../README.md#automated-quality-checks).
 
 ## Current implementation scope
 
-The Flask API supports health, requests, centres, bookings, duplicate reviews, reporting and staff-reviewed AI suggestions. The integrity, structured-hours and booking-index changes preserve API contracts and Django workflows. Approving an AI suggestion still does not create a booking; staff use the separate booking API and its current availability checks.
+The Flask API supports health, requests, centres, bookings, duplicate reviews, reporting, emergency flags and staff-reviewed AI suggestions. The integrity, structured-hours and booking-index changes preserve API contracts and Django workflows. Approving an AI suggestion still does not create a booking; staff use the separate booking API and its current availability checks.
 
 The merged copied-text refusal work from
 [PR #37](https://github.com/MateuszPro/heatshield-com6402/pull/37) remains in force.
-The unfinished US10c work in
-[PR #38](https://github.com/MateuszPro/heatshield-com6402/pull/38) remains a separate
-integration dependency. Passing current tests does not establish compatibility
-with that unmerged implementation. Preserve AI refusal/error precedence and
-complete-state rollback when combining overlapping route, service, Django and
-test changes.
+The Emergency Flags API from [PR #38](https://github.com/MateuszPro/heatshield-com6402/pull/38)
+tracks description revisions separately from `updated_at`. The request service
+checks emergency wording on creation, description changes and reopening. An open
+flag blocks request closure, deletion and AI approval, including approvals that
+would leave the request values unchanged. Flag checks use the existing write
+transaction. Closing a flag records the staff decision and its audit event
+atomically and preserves the request version. Private notes are excluded from
+ordinary request responses, audit snapshots and AI input.
 
-The agreed emergency contract requires description revisions distinct from
-`updated_at`, detection on creation/description change/reopening, lifecycle and
-deletion restrictions for open flags, and an explicit AI approval gate even when
-request values would be unchanged. These belong in the existing caller-owned
-transaction. Closing an emergency flag changes the flag and its audit without
-changing the request version. Emergency listing/order rules and the public
-`description_revision`/`emergency` additions must be integrated with OpenAPI and
-Django together; private review notes must not enter ordinary request responses,
-audits or AI input. These requirements are separate from AI `safety_flags` and
-are not implemented by the shared request mutation service.
+Emergency history and staff decisions are available through the protected Flask
+endpoints. The dedicated Django emergency interface is tracked separately in
+[PR #41](https://github.com/MateuszPro/heatshield-com6402/pull/41).
 
 The SQLite design is appropriate for the assessed local prototype. It is not a claim of high-throughput production scalability. Swagger remains read-only unless the separate interactive opt-in, explicit DEBUG and direct loopback access requirements are satisfied; interactive calls use the existing protected API.

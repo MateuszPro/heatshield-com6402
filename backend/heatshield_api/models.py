@@ -1,7 +1,7 @@
 """Defines the SQLAlchemy models used by the Flask API.
 
-The six models represent support requests, cooling centres,
-bookings, audit records, duplicate reviews and saved AI suggestions.
+The models represent support requests, cooling centres, bookings, audit records,
+duplicate reviews, saved AI suggestions and emergency flags.
 Relationships connect related records through foreign keys.
 Database constraints help prevent invalid or inconsistent data.
 Django staff accounts are stored in a separate database.
@@ -32,7 +32,11 @@ from sqlalchemy.orm import (
     validates,
 )
 
-from .sqlite_integrity import AUDIT_HISTORY_TRIGGERS, DUPLICATE_REVIEW_HISTORY_TRIGGERS
+from .sqlite_integrity import (
+    AUDIT_HISTORY_TRIGGERS,
+    DUPLICATE_REVIEW_HISTORY_TRIGGERS,
+    EMERGENCY_FLAG_TRIGGERS,
+)
 
 
 class SQLiteBoolean(Boolean):
@@ -123,6 +127,10 @@ class SupportRequest(Base):
             "priority IN ('low', 'medium', 'high', 'urgent')",
             name="ck_support_requests_priority",
         ),
+        CheckConstraint(
+            "typeof(description_revision) = 'integer' AND description_revision >= 1",
+            name="ck_support_requests_description_revision",
+        ),
         {"sqlite_autoincrement": True},
     )
 
@@ -140,6 +148,11 @@ class SupportRequest(Base):
     updated_at: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     deleted_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Increased by one whenever the description changes (US10c), so an emergency
+    # flag and the staff decision on it record which text they cover.
+    description_revision: Mapped[int] = mapped_column(
+        Integer, default=1, server_default=text("1")
+    )
 
     bookings: Mapped[list[Booking]] = relationship(
         back_populates="request", passive_deletes="all"
@@ -408,11 +421,69 @@ class AiSuggestion(Base):
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class EmergencyFlag(Base):
+    """A possible emergency found in a request's description (US10c).
+
+    Raised automatically from fixed word patterns, never by the AI. It stays open
+    until staff close it as escalated (simulated) or dismissed, with a note.
+    Closed flags are final and no flag is ever deleted (see sqlite_integrity.py).
+    """
+
+    __tablename__ = "emergency_flags"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('open', 'escalated', 'dismissed')",
+            name="ck_emergency_flags_status",
+        ),
+        CheckConstraint(
+            "(status = 'open' AND closed_by IS NULL AND closed_at IS NULL "
+            "AND closed_for_revision IS NULL AND note IS NULL) "
+            "OR (status IN ('escalated', 'dismissed') "
+            "AND closed_by IS NOT NULL AND length(trim(closed_by)) > 0 "
+            "AND closed_at IS NOT NULL AND length(trim(closed_at)) > 0 "
+            "AND typeof(closed_for_revision) = 'integer' AND closed_for_revision >= 1 "
+            "AND typeof(note) = 'text' AND length(trim(note)) > 0 AND length(note) <= 500)",
+            name="ck_emergency_flags_closing_fields",
+        ),
+        CheckConstraint(
+            "json_valid(groups) AND json_type(groups) = 'array' AND json_array_length(groups) > 0",
+            name="ck_emergency_flags_groups",
+        ),
+        CheckConstraint(
+            "typeof(raised_for_revision) = 'integer' AND raised_for_revision >= 1",
+            name="ck_emergency_flags_raised_for_revision",
+        ),
+        CheckConstraint(
+            "length(trim(raised_at)) > 0", name="ck_emergency_flags_raised_at"
+        ),
+        Index(
+            "idx_emergency_flags_one_open_per_request",
+            "request_id",
+            unique=True,
+            sqlite_where=text("status = 'open'"),
+        ),
+        Index("idx_emergency_flags_request", "request_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("support_requests.id"))
+    # A JSON list of group names, never the request text.
+    groups: Mapped[str] = mapped_column(Text)
+    raised_for_revision: Mapped[int] = mapped_column(Integer)
+    raised_at: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="open", server_default="open")
+    closed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    closed_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    closed_for_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 # SQLite triggers are the small schema feature ordinary ORM constraints cannot
 # express. Their SQL has one definition in sqlite_integrity.py.
 for history_table, statements in (
     (AuditLog.__table__, AUDIT_HISTORY_TRIGGERS),
     (DuplicateReview.__table__, DUPLICATE_REVIEW_HISTORY_TRIGGERS),
+    (EmergencyFlag.__table__, EMERGENCY_FLAG_TRIGGERS),
 ):
     for statement in statements:
         event.listen(

@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from backend.heatshield_api import create_app
-from db_helpers import get_db
+from db_helpers import as_stored, get_db
 from backend import timestamps
 from backend.heatshield_api.services import request_service
 
@@ -292,7 +292,7 @@ def test_get_and_patch_support_19_digit_request_ids(
     for field in original.keys() - {"priority", "updated_at"}:
         assert updated[field] == original[field]
     assert "deleted_at" not in updated
-    assert saved_requests() == [{**updated, "deleted_at": None}]
+    assert saved_requests() == [as_stored(updated)]
     assert client.get(path).get_json() == updated
     with app.app_context():
         events = get_db().execute(
@@ -319,7 +319,7 @@ def test_invalid_request_path_ids_preserve_errors_and_data(
     assert update.status_code == 404
     assert update.get_json()["error"]["code"] == "request_not_found"
     assert "deleted_at" not in created
-    assert saved_requests() == [{**created, "deleted_at": None}]
+    assert saved_requests() == [as_stored(created)]
     with app.app_context():
         assert get_db().execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0] == 0
 

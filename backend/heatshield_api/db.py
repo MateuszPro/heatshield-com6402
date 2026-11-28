@@ -27,7 +27,9 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from backend.sqlite_connections import configure_sqlite_writer
 
 from .models import Base
-from .sqlite_integrity import AUDIT_HISTORY_TRIGGERS, DUPLICATE_REVIEW_HISTORY_TRIGGERS
+from .sqlite_integrity import (
+    AUDIT_HISTORY_TRIGGERS, DUPLICATE_REVIEW_HISTORY_TRIGGERS, EMERGENCY_FLAG_TRIGGERS,
+)
 
 
 def unicode_casefold(value):
@@ -92,7 +94,8 @@ def validate_current_schema(connection, objects):
         expected['table', table.name] = str(CreateTable(table).compile(dialect=connection.dialect))
         for index in table.indexes:
             expected['index', index.name] = str(CreateIndex(index).compile(dialect=connection.dialect))
-    for statement in AUDIT_HISTORY_TRIGGERS + DUPLICATE_REVIEW_HISTORY_TRIGGERS:
+    for statement in (AUDIT_HISTORY_TRIGGERS + DUPLICATE_REVIEW_HISTORY_TRIGGERS
+                      + EMERGENCY_FLAG_TRIGGERS):
         # Each shared statement begins CREATE TRIGGER followed by its fixed name.
         expected['trigger', statement.split()[2]] = statement
 

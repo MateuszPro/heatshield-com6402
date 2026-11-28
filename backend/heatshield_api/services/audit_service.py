@@ -80,6 +80,11 @@ AUDIT_ACTIONS = {
         "ai_suggestion",
         {"status", "category", "priority", "centre_id"},
     ),
+    # US10c: the staff note is never audited, only the outcome.
+    "emergency_flag.closed": (
+        "emergency_flag",
+        {"status", "request_id"},
+    ),
 }
 
 
@@ -96,6 +101,11 @@ ALLOWED_STATUSES = {
         "pending",
         "approved",
         "rejected",
+    },
+    "emergency_flag": {
+        "open",
+        "escalated",
+        "dismissed",
     },
 }
 
@@ -378,6 +388,14 @@ def _validate_action_result(action, before, after):
     elif action == "suggestion.edited":
         if before.get("status") != "pending" or after.get("status") != "pending":
             raise ValueError("An edited suggestion must remain pending.")
+    # Closing an emergency flag must move it from open to an outcome.
+    elif action == "emergency_flag.closed":
+        if (
+            before != {"status": "open"}
+            or after.get("status") not in {"escalated", "dismissed"}
+            or "request_id" not in after
+        ):
+            raise ValueError("Invalid emergency flag closure audit.")
 
 
 def record_audit_event(

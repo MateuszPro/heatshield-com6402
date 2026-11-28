@@ -18,6 +18,9 @@ def support_request_response(row):
         'created_at': row.created_at,
         'updated_at': row.updated_at,
         'description': row.description,
+        # US10c: part of the agreed contract; the emergency field is added by
+        # emergency_service.request_responses.
+        'description_revision': row.description_revision,
     }
 
 

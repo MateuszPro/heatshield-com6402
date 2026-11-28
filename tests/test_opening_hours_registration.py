@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from backend.heatshield_api import create_app
 from scripts.stamp_current_schema import adopt
@@ -98,7 +99,21 @@ def unversioned_structured_database(tmp_path):
 def test_structured_historical_schema_is_registered_as_hs0004_not_hs0003(
     unversioned_structured_database,
 ):
-    db_path = unversioned_structured_database
+    assert_registration_preserves_structured_hours(
+        unversioned_structured_database, "hs_0004"
+    )
+
+
+def test_structured_orm_schema_is_registered_at_the_current_revision_not_hs0003(
+    app, db_path
+):
+    head = ScriptDirectory.from_config(
+        Config(str(ROOT / "alembic.ini"))
+    ).get_current_head()
+    assert_registration_preserves_structured_hours(db_path, head)
+
+
+def assert_registration_preserves_structured_hours(db_path, revision):
     with closing(sqlite3.connect(db_path)) as connection, connection:
         connection.execute(
             "INSERT INTO cooling_centres "
@@ -111,7 +126,7 @@ def test_structured_historical_schema_is_registered_as_hs0004_not_hs0003(
     with closing(sqlite3.connect(db_path)) as connection:
         assert connection.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchall() == [("hs_0004",)]
+        ).fetchall() == [(revision,)]
 
 
 def test_partially_structured_schema_cannot_be_registered_as_hs0004(

@@ -1,12 +1,11 @@
 """Add an archival marker without rebuilding or rewriting historical records.
 
-Revision ID: hs_local_centre_archive
-Revises: hs_0004
+Revision ID: hs_0006
+Revises: hs_0005
 
-This local-only identifier deliberately does not allocate André's hs_0005.
-Reconcile the predecessor and frozen schema after US10c is integrated, before
-publishing this migration. Alembic owns the BEGIN IMMEDIATE transaction, including
-its revision update. Existing tables, indexes, triggers and sequence stay intact.
+The hs_0005 schema includes emergency flag history and description revisions.
+Alembic owns the BEGIN IMMEDIATE transaction, including its revision update.
+Existing tables, indexes, triggers and sequence stay intact.
 """
 
 import re
@@ -16,11 +15,11 @@ from contextlib import closing
 from alembic import op
 from db_migrations.versions.hs_0004_opening_hours_and_booking_indexes import (
     COOLING_CENTRES_DDL as PREVIOUS_CENTRES_DDL,
-    CURRENT_DDL as PREVIOUS_DDL,
 )
+from db_migrations.versions.hs_0005_emergency_flags import CURRENT_DDL as PREVIOUS_DDL
 
-revision = "hs_local_centre_archive"
-down_revision = "hs_0004"
+revision = "hs_0006"
+down_revision = "hs_0005"
 branch_labels = None
 depends_on = None
 
@@ -37,6 +36,12 @@ ARCHIVAL_COLUMN = (
     + ARCHIVAL_CHECK
     + ")"
 )
+# hs_0005 inherited the centre table unchanged from hs_0004.
+if (
+    PREVIOUS_DDL.count(PREVIOUS_CENTRES_DDL) != 1
+    or PREVIOUS_CENTRES_DDL.count("    closes_at_minutes INTEGER,") != 1
+):
+    raise RuntimeError(f"{revision}: unexpected frozen cooling_centres definition.")
 COOLING_CENTRES_DDL = PREVIOUS_CENTRES_DDL.replace(
     "    closes_at_minutes INTEGER,",
     "    closes_at_minutes INTEGER,\n    " + ARCHIVAL_COLUMN + ",",

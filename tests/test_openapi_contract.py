@@ -174,7 +174,22 @@ def test_real_success_responses_match_every_documented_operation(
     assert source["description"] == "Fictional resident needs a quiet seat."
     candidate = call("/api/requests", "post", json={**valid_payload, "area": "Fictional Ward"}, status=201)
     identifiers = {"request_id": source["id"]}
+    # US10c: emergency wording raises an open flag, so the list and detail
+    # responses below also validate a non-null `emergency` object.
+    urgent = call("/api/requests", "post", json={
+        **valid_payload, "resident_name": "Fictional Flag Resident", "phone_number": "07700 900456",
+        "description": "Fictional neighbour collapsed in the heat.",
+    }, status=201)
+    assert urgent["emergency"]["status"] == "open"
     call("/api/requests")
+    call("/api/requests/{request_id}", identifiers={"request_id": urgent["id"]})
+    flags = call("/api/requests/{request_id}/emergency-flags", identifiers={"request_id": urgent["id"]})
+    assert flags["count"] == 1 and flags["results"][0]["note"] is None
+    closed = call("/api/emergency-flags/{flag_id}/close", "post",
+                  identifiers={"flag_id": urgent["emergency"]["id"]},
+                  json={"outcome": "dismissed", "note": "Fictional contract check.",
+                        "expected_request_updated_at": urgent["updated_at"]})
+    assert closed["status"] == "dismissed"
     call("/api/requests/{request_id}", identifiers=identifiers)
     source = call("/api/requests/{request_id}", "patch", identifiers=identifiers, json={"priority": "high"})
     # No saved output exists for this text, so the real response is "not assessed"
@@ -299,6 +314,13 @@ def test_observed_error_bodies_match_documented_statuses(
         "expected_candidate_updated_at": candidate["updated_at"],
     })
     assert_response(specification, review_path, "post", stale, 409)
+    # US10c: an open emergency flag blocks deletion with a documented 409.
+    flagged = authorised_client.post(path, json={
+        **valid_payload, "description": "Fictional resident is unconscious.",
+    }).get_json()
+    blocked = authorised_client.delete(f"/api/requests/{flagged['id']}")
+    assert blocked.get_json()["error"]["code"] == "emergency_review_required"
+    assert_response(specification, detail, "delete", blocked, 409)
     app.config["API_JWT_SECRET"] = None
     unavailable = app.test_client().get(path, headers=auth_headers)
     assert_response(specification, path, "get", unavailable, 503)

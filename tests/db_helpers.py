@@ -39,3 +39,13 @@ def close_inspection_db(_error=None):
     connection = g.pop('inspection_db', None)
     if connection is not None:
         connection.close()
+
+
+def as_stored(request_response):
+    """The database row behind a request response, for comparing the two.
+
+    The response's `emergency` field (US10c) is read from emergency_flags, not
+    stored on the request, and the row keeps its internal deletion marker.
+    """
+    row = {field: value for field, value in request_response.items() if field != "emergency"}
+    return {**row, "deleted_at": None}

@@ -361,8 +361,7 @@ def test_integrity_upgrade_matches_fresh_orm_and_alembic_schemas(
 
     # Retain the frozen integrity-schema comparison at exactly hs_0003.
     assert business_schema(historical_database) == business_schema(fresh_alembic)
-    # Today's ORM includes the later combined hours/index migration. Compare it
-    # only after reaching head, without changing the historical test fixtures.
+    # Current ORM equivalence requires every subsequent migration.
     for path in (historical_database, fresh_alembic):
         config = migration_config(path)
         command.upgrade(config, CURRENT_REVISION)

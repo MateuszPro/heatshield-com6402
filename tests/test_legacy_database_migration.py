@@ -561,14 +561,11 @@ def test_application_uses_migrated_records_and_new_fields(legacy_path):
     # because startup requires the AI table and the complete current schema.
     config = Config(str(ROOT / "alembic.ini"))
     config.attributes["database_path"] = str(legacy_path)
-    command.upgrade(config, "hs_0003")
-    assert query(legacy_path, "SELECT version_num FROM alembic_version") == [
-        ("hs_0003",)
-    ]
-    command.upgrade(config, "hs_0004")
-    assert query(legacy_path, "SELECT version_num FROM alembic_version") == [
-        ("hs_0004",)
-    ]
+    for revision in ("hs_0003", "hs_0004", "hs_0005"):
+        command.upgrade(config, revision)
+        assert query(legacy_path, "SELECT version_num FROM alembic_version") == [
+            (revision,)
+        ]
     # Preserve historical revision checks before current application startup.
     command.upgrade(config, "head")
     app = create_app(

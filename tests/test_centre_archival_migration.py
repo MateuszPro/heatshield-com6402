@@ -1,8 +1,4 @@
-"""Centre archival constraints and provisional migration on fictional databases.
-
-The historical fixtures are pinned to hs_0004. Missing fields/revisions are an
-unimplemented feature, not evidence that historical validation was defective.
-"""
+"""Verify archival constraints and the hs_0005 to hs_0006 upgrade on fictional data."""
 
 from contextlib import closing
 import sqlite3
@@ -25,8 +21,8 @@ from opening_hours_migration_helpers import (
 from scripts.stamp_current_schema import adopt
 
 
-REVISION = "hs_local_centre_archive"
-PREDECESSOR = "hs_0004"
+REVISION = "hs_0006"
+PREDECESSOR = "hs_0005"
 TIMESTAMP = "2026-11-28T10:11:12.123Z"
 
 
@@ -34,6 +30,38 @@ TIMESTAMP = "2026-11-28T10:11:12.123Z"
 def historical(tmp_path):
     path = create_historical_database(tmp_path / "fictional_archival.sqlite3")
     command.upgrade(migration_config(path), PREDECESSOR)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("UPDATE support_requests SET description_revision=3 WHERE id=3")
+        db.executemany(
+            "INSERT INTO emergency_flags (request_id,groups,raised_for_revision,raised_at,"
+            "status,closed_by,closed_at,closed_for_revision,note) VALUES (?,?,?,?,?,?,?,?,?)",
+            [
+                (
+                    3,
+                    '["breathing"]',
+                    1,
+                    TIMESTAMP,
+                    "dismissed",
+                    "fictional-staff",
+                    TIMESTAMP,
+                    1,
+                    "Fictional staff dismissal.",
+                ),
+                (
+                    3,
+                    '["heatstroke"]',
+                    2,
+                    TIMESTAMP,
+                    "escalated",
+                    "fictional-reviewer",
+                    TIMESTAMP,
+                    2,
+                    "Fictional simulated escalation.",
+                ),
+                (3, '["confusion"]', 3, TIMESTAMP, "open", None, None, None, None),
+            ],
+        )
     return path
 
 
@@ -185,19 +213,20 @@ def test_archived_centre_cannot_be_inserted_open_or_reopened_by_raw_sql(app, db_
     assert snapshot(db_path) == before
 
 
-def test_provisional_archival_revision_is_single_successor_not_us10c(tmp_path):
+def test_archival_revision_follows_emergency_flags(tmp_path):
     scripts = ScriptDirectory.from_config(migration_config(tmp_path / "unused.sqlite3"))
-    assert scripts.get_heads() == [REVISION]
+    assert scripts.get_revision(PREDECESSOR).down_revision == "hs_0004"
     selected = scripts.get_revision(REVISION)
     assert selected.down_revision == PREDECESSOR
-    assert selected.revision != "hs_0005"
+    assert scripts.get_heads() == [REVISION]
+    assert selected.revision == "hs_0006"
 
 
-def test_populated_upgrade_preserves_all_six_entities_types_relationships_and_objects(
+def test_populated_upgrade_preserves_all_seven_entities_types_relationships_and_objects(
     historical,
 ):
     before = snapshot(historical)
-    assert all(before["data"][table] for table in TABLES)
+    assert all(before["data"][table] for table in (*TABLES, "emergency_flags"))
     assert query(
         historical, "SELECT status,needs_reassignment FROM bookings ORDER BY id"
     ) == [("active", 0), ("cancelled", 0), ("active", 1)]
@@ -277,6 +306,8 @@ def test_archival_migration_failure_rolls_back_schema_data_and_revision(
         "CREATE VIEW unrelated_view AS SELECT id FROM cooling_centres",
         "DROP INDEX idx_bookings_request",
         "DROP TRIGGER audit_logs_no_delete",
+        "DROP TRIGGER emergency_flags_closed_are_final",
+        "DROP INDEX idx_emergency_flags_one_open_per_request",
     ],
 )
 def test_archival_upgrade_rejects_unknown_or_incomplete_schema_without_changes(
@@ -334,7 +365,7 @@ def test_archival_upgrade_rejects_corrupt_historical_records(historical):
     assert historical.read_bytes() == before_bytes
 
 
-def test_historical_hs0004_registration_and_upgrade_preserve_records(historical):
+def test_historical_hs0005_registration_and_upgrade_preserve_records(historical):
     with closing(sqlite3.connect(historical)) as connection, connection:
         connection.execute("DROP TABLE alembic_version")
     before = snapshot(historical)
@@ -348,9 +379,7 @@ def test_historical_hs0004_registration_and_upgrade_preserve_records(historical)
     assert_preserved(registered, snapshot(historical))
 
 
-def test_current_archival_schema_registration_matches_provisional_revision(
-    app, db_path
-):
+def test_current_archival_schema_registration_matches_hs0006(app, db_path):
     before = snapshot(db_path)
     adopt(db_path)
     assert query(db_path, "SELECT version_num FROM alembic_version") == [(REVISION,)]
@@ -380,7 +409,7 @@ def test_archival_migrated_schema_matches_fresh_orm_and_passes_startup(
     assert historical.read_bytes() == before_bytes
 
 
-def test_startup_rejects_hs0004_without_silent_migration(historical):
+def test_startup_rejects_hs0005_without_silent_migration(historical):
     before, before_bytes = snapshot(historical), historical.read_bytes()
     with pytest.raises(
         RuntimeError, match="incompatible or incomplete.*cooling_centres"

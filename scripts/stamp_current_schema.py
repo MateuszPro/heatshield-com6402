@@ -1,8 +1,7 @@
 """Register an existing HeatShield SQLAlchemy database with Alembic.
 
 Checks SQLite integrity, foreign keys and the full schema before registering
-it. Recognised frozen schemas include hs_0001 through hs_0004 and the local
-centre archival revision pending team migration sequencing.
+it. Recognised frozen schemas are registered at hs_0001 through hs_0006.
 It does not rebuild tables or delete business records. Unknown or incompatible
 databases are rejected without being stamped. Current ORM metadata alone is not
 evidence that a released migration represents that schema.
@@ -31,7 +30,11 @@ from db_migrations.versions.hs_0004_opening_hours_and_booking_indexes import (
     CURRENT_DDL as HOURS_INDEX_DDL,
     revision as HOURS_INDEX_REVISION,
 )
-from db_migrations.versions.hs_local_centre_archive import (
+from db_migrations.versions.hs_0005_emergency_flags import (
+    CURRENT_DDL as EMERGENCY_FLAGS_DDL,
+    revision as EMERGENCY_FLAGS_REVISION,
+)
+from db_migrations.versions.hs_0006_centre_archival import (
     CURRENT_DDL as ARCHIVAL_DDL,
     revision as ARCHIVAL_REVISION,
 )
@@ -48,6 +51,7 @@ def historical_revision(raw):
         (AI_REVISION, BASELINE_DDL + AI_SUGGESTIONS_DDL),
         (INTEGRITY_REVISION, INTEGRITY_DDL),
         (HOURS_INDEX_REVISION, HOURS_INDEX_DDL),
+        (EMERGENCY_FLAGS_REVISION, EMERGENCY_FLAGS_DDL),
         (ARCHIVAL_REVISION, ARCHIVAL_DDL),
     )
     for revision, definitions in recognised:

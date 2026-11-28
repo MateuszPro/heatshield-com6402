@@ -9,6 +9,11 @@ dashboard. Django's `config.api` service uses Python's standard-library
 `http://127.0.0.1:5000`). The shared URL validation requires HTTPS for remote
 servers, bypasses proxies for loopback HTTP and rejects redirects.
 
+The centre workspace uses booking permissions for availability and closure, and
+`centres:write` for management. Emergency history and staff decisions use the
+separate Flask request permissions. The dedicated Django emergency interface
+is tracked in [PR #41](https://github.com/MateuszPro/heatshield-com6402/pull/41).
+
 ## Staff login
 
 The login page uses a desktop split-screen layout: a deep teal branded panel

@@ -7,15 +7,16 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | Component | Responsibility |
 | --- | --- |
 | Django (`frontend/`) | Staff login, support-request dashboard, request creation, list and search, request details and status updates, centre lifecycle management, availability and booking form |
-| Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre lifecycle and booking reassignment, audit records, duplicate reviews and reporting |
+| Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre lifecycle and booking reassignment, emergency flags and staff decisions, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
-| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 28 implemented API operations |
+| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 30 implemented API operations |
 | GitHub Actions | Python 3.12 linting, security, dependency, backend/Django and coverage checks |
 
 Django supports request management, booking creation, centre creation/editing,
-closure, reopening, archival and manual booking reassignment. Booking cancellation, request deletion, duplicate review and report
-export are available through Flask APIs without corresponding Django controls.
+closure, reopening, archival and manual booking reassignment. Booking cancellation,
+request deletion, duplicate review, report export and emergency flag review
+are available through the Flask API.
 The default AI adapter uses saved test fixtures, with no live AI service. Staff can read,
 edit, approve or reject saved suggestions; approval updates request category and
 priority but never creates a booking. Django AI review screens are implemented
@@ -118,7 +119,7 @@ the centre workspace. Centre management grants no booking-write or request
 permissions; closing a centre still requires Booking Editor membership. No
 existing staff or superuser gains these claims automatically.
 
-Flask stores requests, cooling centres, bookings, audit entries, duplicate-review decisions and AI suggestions in its own SQLite database, configured as `app.instance_path/heatshield.sqlite3` by default. `backend/heatshield_api/models.py` defines the business schema; `db.py` creates a genuinely empty database from SQLAlchemy metadata and validates a populated schema at application startup. Schema incompatibilities cause a startup error without modifying existing records. An existing database must not be deleted or replaced without a separate data-preservation decision. Django migrations apply only to the Django database.
+Flask stores requests, cooling centres, bookings, audit entries, duplicate-review decisions, AI suggestions and emergency flags in its own SQLite database, configured as `app.instance_path/heatshield.sqlite3` by default. `backend/heatshield_api/models.py` defines the business schema; `db.py` creates a genuinely empty database from SQLAlchemy metadata and validates a populated schema at application startup. Schema incompatibilities cause a startup error without modifying existing records. An existing database must not be deleted or replaced without a separate data-preservation decision. Django migrations apply only to the Django database.
 
 Supported Flask, Alembic and legacy-maintenance writer connections enable and
 verify `PRAGMA recursive_triggers = ON` before starting transactions. This makes
@@ -386,7 +387,7 @@ exact hours reconstruction, indexes/triggers/sequences, malformed UTF-8 and NUL
 rejection, durable journals, WAL, rollback and fresh ORM equivalence. Historical
 revision assertions remain pinned before the general upgrade-to-head check.
 
-The current local regression baseline is **2,024 backend tests**, including 44
+The recorded backend quality baseline is **2,024 backend tests**, including 44
 quality-gate tests, and **145 Django tests**. The full backend suite uses strict
 warning enforcement. Coverage measures line and branch execution independently;
 see the [quality policy](docs/architecture.md#automated-quality-assurance) for
@@ -439,16 +440,13 @@ columns to a populated database does not require deleting its records.
 | `hs_0002` | AI suggestions table and indexes |
 | `hs_0003` | Named capacity, request status and request priority checks |
 | `hs_0004` | Structured opening hours and the three approved booking indexes |
-| `hs_local_centre_archive` | Unpublished provisional centre archival column/check; currently follows `hs_0004` |
+| `hs_0005` | US10c emergency flags and support-request `description_revision` |
+| `hs_0006` | Checked nullable archival timestamp on cooling centres |
 
-Released `hs_0001` through `hs_0004` remain unchanged. This feature branch has
-one local head, `hs_local_centre_archive`, after `hs_0004`. André's unmerged
-emergency work reserves `hs_0005`; it is not imported here. The provisional
-archival migration must be reconciled with the actual final predecessor and
-reverified before publication or merge. Do not publish competing heads or apply
-this provisional revision to an existing demonstration database. The commands
-below are for isolated rehearsals on this branch until sequencing is agreed.
-Upgrading a populated database always remains an explicit operator action.
+The current head is `hs_0006`, directly following `hs_0005`. Upgrading an existing
+database remains an explicit operator action. `hs_0005` raises open emergency
+flags for current requests whose descriptions match its frozen word patterns.
+`hs_0006` preserves those flags and staff decisions.
 
 **Back up an existing Flask database first.** Stop both development servers
 and any other writers. Select the actual Flask business database, not Django's
@@ -538,7 +536,8 @@ and foreign keys before writing only a revision marker:
 | Six-table schema with AI suggestions, before the integrity checks | `hs_0002` |
 | Six-table schema with capacity/request checks and stored opening-hours text | `hs_0003` |
 | Structured opening hours and all three booking indexes | `hs_0004` |
-| Checked centre archival column on this local feature schema | `hs_local_centre_archive` (provisional) |
+| Emergency flags and `description_revision` (US10c) | `hs_0005` |
+| Emergency flags, description revision and checked centre archival column | `hs_0006` |
 
 Each definition is frozen independently of current ORM metadata. Table count
 alone is not sufficient. Registration rechecks the schema and
@@ -550,7 +549,7 @@ make its records compatible with the stricter checks; the upgrade validates
 them separately.
 
 **Apply outstanding revisions.** This also applies to databases already
-registered at `hs_0001`, `hs_0002` or `hs_0003`; do not register them again. With a verified
+registered at `hs_0001` through `hs_0005`; do not register them again. With a verified
 backup and writers still stopped, run:
 
 ```powershell
@@ -588,6 +587,16 @@ active and cancelled bookings, reassignment flags, existing indexes and triggers
 and the unchanged request sequence. The stored opening-hours column is replaced
 and the three approved indexes are added; no other schema change is intended.
 
+`hs_0005` (US10c) validates the complete frozen `hs_0004` schema, then rebuilds
+support requests to add `description_revision` (1 for every existing request).
+Bookings, duplicate reviews and AI suggestions are rebuilt with it because they
+reference support requests; audit logs and cooling centres stay in place. It adds
+the `emergency_flags` table, its indexes and triggers, and raises an open flag for
+each open or in-progress, undeleted request whose description matches the word
+patterns frozen in the migration (group names only; no audit entries; request
+values and `updated_at` unchanged). The same record, storage-type, sequence and
+`user_version` checks apply.
+
 Alembic owns one `BEGIN IMMEDIATE` transaction through validation, rebuilding,
 verification and the revision update. A failure rolls back schema, records and
 revision changes together. The migration
@@ -597,7 +606,7 @@ Resolve incompatible historical data only through a separately reviewed plan.
 Flask's startup check requires the current schema, so complete the upgrade
 before the verification below.
 
-The provisional archival migration validates the exact frozen `hs_0004` schema,
+The archival migration (`hs_0006`) validates the complete frozen `hs_0005` schema,
 then uses transactional `ALTER TABLE ... ADD COLUMN` to append nullable
 `deleted_at`. Existing values remain null; no centre or child table is rebuilt.
 The named `ck_cooling_centres_archival` constraint permits a timestamp only when
@@ -639,7 +648,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Verification failed; do not restart the applic
 
 After a successful upgrade and verification, the selected database should be
 at the single current Alembic head. Compare the retained records with the rehearsal/backup and check
-the request, booking, review and audit workflows before retiring the backup.
+the request, booking, emergency-flag, centre archival, review and audit workflows before retiring the backup.
 Restart Flask with its database configuration pointing to this same file.
 These instructions and the isolated test results do not mean that the existing
 demonstration database has been migrated.
@@ -662,9 +671,18 @@ another new file explicitly. Application startup can also create a genuinely
 empty database; use the validated registration command above to adopt that
 schema into Alembic.
 
-**A Flask database already registered at `hs_0001`, `hs_0002` or `hs_0003`:** use the
+**A Flask database already registered at `hs_0001` through `hs_0005`:** use the
 backup, `upgrade head` and verification procedure above. Do not run a registration
 command or reset the database to resolve a startup mismatch.
+
+**Earlier local archival prototypes.** A database with the provisional archival
+revision, or with the archival column but no emergency flag table, falls outside
+the released sequence. For disposable manual testing, keep the old file and
+create a new database at a fresh path using the command above. If the data is
+needed, stop writers, preserve a verified SQLite backup and rehearse a separately
+reviewed conversion on a copy, checking records, flag backfill, relationships,
+schema and integrity before considering any replacement. Stamping the current
+head would skip the emergency schema and backfill.
 
 **Future schema change:** update `models.py`, then create and inspect a versioned
 migration (including any required data backfill and preservation of constraints):
