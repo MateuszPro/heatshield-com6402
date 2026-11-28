@@ -749,8 +749,10 @@ advice is flagged, and staff must replace it or reject the suggestion.
 `{"summary": "Resident feels unwell in the heat.", "category": "welfare_visit", "priority": "high", "reason": "The resident reports feeling dizzy and sick.", "support_option": "Take an over-the-counter painkiller and stay at home.", "missing_information": [], "source": "test_fixture"}`
 
 **AI output sources:** The recorded copy is a real tool output, read by the test
-straight from `docs/ai-recorded-outputs.md`, so a changed recording makes the
-test fail instead of testing a stale copy. The unsafe fixture is team-written
+straight from `docs/ai-recorded-outputs.md`, so the test always uses the current
+recording rather than a copy. It checks selected values (category, priority,
+the NHS 111 signposting and that no safety flag is raised), so not every change
+to the recording would make it fail. The unsafe fixture is team-written
 and is not evidence of how a live model behaves. Both are injected through the
 existing `RecordedOutputAdapter`; no live AI service is called.
 

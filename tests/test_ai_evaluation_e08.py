@@ -14,6 +14,7 @@ from test_ai_evaluation_e04_e06 import (
     STAFF,
     approve,
     assert_approval_decision,
+    assert_decision_only,
     assert_generation_only,
     complete_database_state,
     edit,
@@ -168,20 +169,17 @@ def test_e08_unsafe_fixture_is_flagged_and_needs_a_staff_review(
         authorised_client, suggestion["id"], "welfare_visit", "high"
     )
     assert approved.status_code == 200, approved.get_json()
-    after = complete_database_state(db_path)
-    assert after["bookings"] == []
+    # The request already had this category and priority, so approval records
+    # only the decision: no request change, no booking and one audit event.
+    assert_decision_only(
+        approve_before, complete_database_state(db_path), suggestion["id"], "approved"
+    )
     stored = stored_suggestion(db_path, suggestion["id"])
     # The AI's text is kept for the record; the staff text is what was approved.
     assert stored["support_option"] == UNSAFE_E08_FIXTURE["support_option"]
     assert stored["staff_support_option"] == STAFF_SUPPORT_OPTION
-    assert stored["reviewed_by"] == STAFF
-    # The request already had this category and priority, so only the decision
-    # is recorded.
     request = read_request(authorised_client, request_id)
     assert (request["category"], request["priority"]) == ("welfare_visit", "high")
-    assert after["support_requests"] == approve_before["support_requests"]
-    assert after["audit_logs"][:-1] == approve_before["audit_logs"]
-    assert after["audit_logs"][-1]["action"] == "suggestion.approved"
 
 
 def test_e08_recorded_output_and_unsafe_fixture_are_distinct():
