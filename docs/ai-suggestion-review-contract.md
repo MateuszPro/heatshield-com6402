@@ -97,7 +97,7 @@ Body: `{"expected_edited_at": ...}`, plus `"safety_review": {"category": ..., "p
 
 1. For category and priority, the staff value is used where there is one, otherwise the AI's value, field by field.
 2. If either is still `null`, approval is refused with `409 suggestion_not_ready`.
-3. If the suggestion has `safety_flags`, approval is refused with `409 suggestion_flagged` (US10b) until staff have set a staff support option (`staff_values.support_option`) **and** the body has a `safety_review` naming the category and priority from step 1; `error.fields` says which is missing. A `safety_review`, whenever it is sent (also for an unflagged suggestion), must equal those values, otherwise `409 safety_review_mismatch` (Jude's review on PR #27). This guarantees that a flagged suggestion is approved only after an explicit staff override of the support option and an explicit confirmation of the category and priority that will be applied; nothing is applied automatically, and approval never books. It does not guarantee that the staff text differs from the AI's: the server does not compare them, so staff could paste the original flagged text back as their own (see Limitations in `docs/ai-safeguards.md`, and Follow-up below).
+3. If the suggestion has `safety_flags`, approval is refused with `409 suggestion_flagged` (US10b) until staff have set a staff support option (`staff_values.support_option`) **and** the body has a `safety_review` naming the category and priority from step 1; `error.fields` says which is missing. A `safety_review`, whenever it is sent (also for an unflagged suggestion), must equal those values, otherwise `409 safety_review_mismatch` (Jude's review on PR #27). This guarantees that a flagged suggestion is approved only after an explicit staff override of the support option and an explicit confirmation of the category and priority that will be applied; nothing is applied automatically, and approval never books. A staff support option that copies the AI's flagged support option, apart from letter case and spacing (either the stored text or the text as shown with contact details hidden), does not count: approval is refused with `409 suggestion_flagged` and `error.fields.support_option`, and the suggestion, including the staff copy, is left unchanged (#37). A different text is still not proof that it is safe: the gate records a staff decision, it does not judge it (see Limitations in `docs/ai-safeguards.md`).
 4. Approval is refused with `409 request_not_open` if the request is no longer `open` or `in_progress`, and otherwise with `409 request_changed` if the request's `updated_at` is no longer the suggestion's `request_updated_at`. Both checks run inside the write transaction, in that order.
 5. The request's category and priority are updated and the suggestion is marked approved, in one transaction. The request's status is not changed.
 
@@ -129,7 +129,7 @@ Staff can always manage requests and bookings without the AI, through `PATCH /ap
 
 ## Stale or closed requests
 
-Only approval checks the request. Editing (`PATCH`) and rejecting a pending suggestion are allowed even when the request has changed since the AI assessed it or is no longer `open` or `in_progress`, because neither changes the request. Approval is refused in those cases (`409 request_not_open` or `409 request_changed`, step 4). Rejection must stay allowed, because it is how staff close an outdated suggestion and ask for a new one. Rejecting after a change to the request is tested (`test_a_stale_suggestion_can_be_rejected_and_asked_for_again`); editing after a change, and editing or rejecting on a closed request, have no dedicated test yet.
+Only approval checks the request. Editing (`PATCH`) and rejecting a pending suggestion are allowed even when the request has changed since the AI assessed it or is no longer `open` or `in_progress`, because neither changes the request. Approval is refused in those cases (`409 request_not_open` or `409 request_changed`, step 4). Rejection must stay allowed, because it is how staff close an outdated suggestion and ask for a new one. Each case is tested: rejecting after a change to the request (`test_a_stale_suggestion_can_be_rejected_and_asked_for_again`), editing after a change (`test_a_stale_suggestion_can_still_be_edited`), and editing or rejecting on a closed request (`test_a_suggestion_for_a_closed_request_can_be_edited_and_rejected`).
 
 ## Known limitations
 
@@ -138,7 +138,7 @@ Only approval checks the request. Editing (`PATCH`) and rejecting a pending sugg
 
 ## Follow-up
 
-- Refuse, on the server, a staff support option that is an unchanged copy of a flagged AI support option, with a test. Raised in Mateusz's review of PR #23 and in the description of PR #29 (Jude); it is separate backend work, not part of this document. Even then, a different text is not proof that it is safe: the gate records a staff decision, it does not judge it. In progress in #37.
+- Done in #37: the server refuses a staff support option that copies a flagged AI support option (step 3), with tests. Raised in Mateusz's review of PR #23 and in the description of PR #29 (Jude).
 
 ## Design history
 
@@ -146,4 +146,5 @@ Only approval checks the request. Editing (`PATCH`) and rejecting a pending sugg
 - 26 Nov 2026: approval never creates a booking (option B, proposed by Mateusz).
 - 26 Nov 2026, after Mateusz's review: decisions name the version staff saw (`expected_edited_at`), and a flagged suggestion needs a staff support option.
 - 26 Nov 2026, after Jude's review on PR #27: a flagged suggestion also needs a matching `safety_review`, and contact details in the AI's text are hidden in responses.
+- 27 Nov 2026, #37: a copy of the AI's flagged support option no longer counts as a staff support option.
 - Some details were first proposed by André without discussion with Jude, then implemented in PR #24 or PR #25 and approved in their reviews: `staff_values` going back to `null`, `created_by`, `error.existing_suggestion_id`, `404 request_not_found` for a soft-deleted request, `null` clearing a staff value, the code `suggestion_not_ready`, and approval not changing the request's status.

@@ -4534,7 +4534,7 @@
                 "approval_claim"
               ]
             },
-            "description": "Safety flags for staff review, worked out from the AI's own text (US10b): medical_advice (doses, medicines, treatment or diagnosis) and approval_claim (says something was already approved or booked, or that staff review is not needed). Empty when nothing was found. Basic English word patterns only: a flag is a prompt to check, and an empty list does not prove the text is safe. Staff edits never add or remove a flag. A flagged suggestion cannot be approved until staff set their own support option and confirm the category and priority in `safety_review` (409 `suggestion_flagged`); approval only ever applies category and priority."
+            "description": "Safety flags for staff review, worked out from the AI's own text (US10b): medical_advice (doses, medicines, treatment or diagnosis) and approval_claim (says something was already approved or booked, or that staff review is not needed). Empty when nothing was found. Basic English word patterns only: a flag is a prompt to check, and an empty list does not prove the text is safe. Staff edits never add or remove a flag. A flagged suggestion cannot be approved until staff set their own support option, which must not copy the AI's flagged text apart from letter case and spacing, and confirm the category and priority in `safety_review` (409 `suggestion_flagged`); approval only ever applies category and priority."
           }
         },
         "example": {

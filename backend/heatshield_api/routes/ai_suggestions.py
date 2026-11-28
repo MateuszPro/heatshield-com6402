@@ -413,6 +413,24 @@ def effective(row, field):
     return staff_value if staff_value is not None else getattr(row, field)
 
 
+def same_text(first, second):
+    """Equal apart from letter case and spacing."""
+    return " ".join(first.split()).casefold() == " ".join(second.split()).casefold()
+
+
+def copies_ai_support_option(row):
+    """Whether the staff support option repeats the AI's, as stored or as shown.
+
+    Older suggestions can hold contact details that are hidden when shown, so a
+    copy of the shown text is refused as well as a copy of the stored text.
+    """
+    staff_text = row.staff_support_option
+    return any(
+        same_text(staff_text, ai_text)
+        for ai_text in (row.support_option, redact_personal_data(row.support_option))
+    )
+
+
 def assessed_values(row):
     """Category and priority as staff would approve them now, for the audit log."""
     values = {"status": row.status}
@@ -518,13 +536,19 @@ def approve_ai_suggestion(suggestion_id):
                 status=409,
                 code="suggestion_not_ready",
             )
-        # A flagged suggestion is never approved unchanged (US10b): staff must
-        # replace the AI's support option with their own and confirm the category
-        # and priority that approval will apply.
+        # A flagged suggestion needs a staff safety review (US10b): staff write their
+        # own support option, which must not be a copy of the AI's flagged text, and
+        # confirm the category and priority that approval will apply. A different
+        # text is not proof of safety; the gate records a staff decision.
         if flags_for(row):
             missing = {}
             if row.staff_support_option is None:
                 missing["support_option"] = "Replace the AI's support option with your own."
+            elif copies_ai_support_option(row):
+                missing["support_option"] = (
+                    "Write your own support option; a copy of the AI's flagged text "
+                    "is not accepted."
+                )
             if review is None:
                 missing[SAFETY_REVIEW_FIELD] = (
                     "Confirm the category and priority that approval will apply."

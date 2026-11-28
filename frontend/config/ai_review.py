@@ -172,7 +172,11 @@ def _error_message(error):
         fields = error.fields or {}
         needs = []
         if "support_option" in fields:
-            needs.append("a staff support option")
+            # The API sends this field when the option is missing and when it
+            # copies the AI's flagged text (US10b), so the message covers both.
+            needs.append(
+                "a staff support option of your own (a copy of the AI's text is not accepted)"
+            )
         if "safety_review" in fields:
             needs.append("an explicit category and priority confirmation")
         return (
