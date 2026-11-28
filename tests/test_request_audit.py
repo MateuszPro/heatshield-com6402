@@ -15,7 +15,7 @@ from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import IntegrityError
 
 from auth_helpers import staff_headers
-from db_helpers import database_state, get_db
+from db_helpers import as_stored, database_state, get_db
 from backend.heatshield_api.db import get_engine, get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
@@ -99,7 +99,7 @@ def test_request_update_records_only_actual_approved_changes(
     assert response.status_code == 200
     saved = database_state(db_path)
     assert "deleted_at" not in response.get_json()
-    assert saved["support_requests"] == [{**response.get_json(), "deleted_at": None}]
+    assert saved["support_requests"] == [as_stored(response.get_json())]
     assert response.get_json()["updated_at"] > saved_request["updated_at"]
     assert response.get_json()["created_at"] == saved_request["created_at"]
     assert event_states(saved["audit_logs"]) == expected
@@ -294,7 +294,7 @@ def test_concurrent_request_audits_use_locked_current_values(
     assert len(connection_ids) == 2
     state = database_state(db_path)
     assert "deleted_at" not in second_request
-    assert state["support_requests"] == [{**second_request, "deleted_at": None}]
+    assert state["support_requests"] == [as_stored(second_request)]
     assert second_request["updated_at"] > first_request["updated_at"] > saved_request["updated_at"]
     assert event_states(state["audit_logs"]) == [
         ("request.status_changed", {"status": "open"}, {"status": "in_progress"}),

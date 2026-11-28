@@ -21,26 +21,114 @@ jobs:
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,testserver
       HEATSHIELD_FLASK_API_URL: http://127.0.0.1:5000
       PYTHONDONTWRITEBYTECODE: "1"
+      PYTHON_DOTENV_DISABLED: "1"
     defaults:
       run:
         shell: bash
         working-directory: .
     steps:
       - name: Check out the tested revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Set up Node.js for Swagger transport verification
+        id: node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.17.0"
+          package-manager-cache: false
+      - name: Prepare isolated environment and diagnostic storage
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import venv
+
+          temporary = Path(os.environ['RUNNER_TEMP'])
+          output = temporary / 'heatshield-quality'
+          output.mkdir()
+          environment = temporary / 'heatshield-quality-venv'
+          venv.create(environment, with_pip=True)
+          with open(os.environ['GITHUB_PATH'], 'a', encoding='utf-8') as stream:
+              stream.write(str(environment / 'bin') + '\n')
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
+              stream.write(f'QUALITY_OUTPUT_DIR={output}\n')
+              stream.write(f'DJANGO_DATABASE_PATH={output / "fictional-django.sqlite3"}\n')
+          PY
       - name: Install pinned dependencies
-        run: python -m pip install -r requirements.txt
+        id: install
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements-bootstrap.txt
+          python -m pip install --disable-pip-version-check -r requirements-dev.txt
       - name: Check dependency consistency
         run: python -m pip check
-      - name: Run backend tests
-        run: python -m pytest tests -q
-      - name: Discover and run Django tests
-        run: python frontend/manage.py test frontend -v 1
+      - name: Lint Python
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m ruff check --no-cache .
+      - name: Verify Swagger request policy and installed transport
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node --test tests/swagger_request_policy.test.cjs
+      - name: Check incremental formatting
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python scripts/check_format.py
+      - name: Check reviewed security findings
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python scripts/check_security.py --output "$QUALITY_OUTPUT_DIR/security.json"
+      - name: Audit installed application and development dependencies
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m pip_audit --strict --progress-spinner off --format json --output "$QUALITY_OUTPUT_DIR/dependency-audit.json"
+      - name: Run backend tests with branch coverage and strict warnings
+        id: backend
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/heatshield-quality/backend.coverage
+        run: python -m coverage run --rcfile=quality/coverage-backend.ini -m pytest tests -q -W error -p no:cacheprovider --basetemp "$QUALITY_OUTPUT_DIR/pytest"
+      - name: Report backend, migration and maintenance coverage
+        if: ${{ !cancelled() && steps.backend.outcome != 'skipped' }}
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/heatshield-quality/backend.coverage
+        run: |
+          python -m coverage json --rcfile=quality/coverage-backend.ini -o "$QUALITY_OUTPUT_DIR/backend-coverage.json"
+          python -m coverage xml --rcfile=quality/coverage-backend.ini -o "$QUALITY_OUTPUT_DIR/backend-coverage.xml"
+          python -m coverage report --rcfile=quality/coverage-backend.ini > "$QUALITY_OUTPUT_DIR/backend-coverage.txt"
+          cat "$QUALITY_OUTPUT_DIR/backend-coverage.txt"
+          python scripts/check_coverage.py backend "$QUALITY_OUTPUT_DIR/backend-coverage.json"
+      - name: Discover and run Django tests with branch coverage
+        id: django
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/heatshield-quality/django.coverage
+        run: python -m coverage run --rcfile=quality/coverage-django.ini frontend/manage.py test frontend -v 1
+      - name: Report Django coverage
+        if: ${{ !cancelled() && steps.django.outcome != 'skipped' }}
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/heatshield-quality/django.coverage
+        run: |
+          python -m coverage json --rcfile=quality/coverage-django.ini -o "$QUALITY_OUTPUT_DIR/django-coverage.json"
+          python -m coverage xml --rcfile=quality/coverage-django.ini -o "$QUALITY_OUTPUT_DIR/django-coverage.xml"
+          python -m coverage report --rcfile=quality/coverage-django.ini > "$QUALITY_OUTPUT_DIR/django-coverage.txt"
+          cat "$QUALITY_OUTPUT_DIR/django-coverage.txt"
+          python scripts/check_coverage.py django "$QUALITY_OUTPUT_DIR/django-coverage.json"
       - name: Check Django configuration
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python frontend/manage.py check
+      - name: Retain quality diagnostics, including on failure
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-diagnostics
+          retention-days: 7
+          if-no-files-found: warn
+          # Explicit files only: never databases, raw test output, .env or caches.
+          path: |
+            ${{ runner.temp }}/heatshield-quality/security.json
+            ${{ runner.temp }}/heatshield-quality/dependency-audit.json
+            ${{ runner.temp }}/heatshield-quality/*-coverage.json
+            ${{ runner.temp }}/heatshield-quality/*-coverage.xml
+            ${{ runner.temp }}/heatshield-quality/*-coverage.txt

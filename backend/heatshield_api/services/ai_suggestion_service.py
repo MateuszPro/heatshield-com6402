@@ -14,9 +14,9 @@
 import re
 from datetime import date
 
-# Values the API contract allows for requests (checked against requests.py in tests).
-CATEGORIES = ("cooling_space", "welfare_visit", "practical_assistance")
-PRIORITIES = ("low", "medium", "high", "urgent")
+# Shared runtime choices; AI output validation still enforces its own contract.
+from ..request_values import CATEGORIES, PRIORITIES
+from ..validation import unicode_text_problem
 
 # Where an output came from, so staff and testers are never misled.
 SOURCE_RECORDED_AI = "recorded_ai_output"  # saved output of a real AI model
@@ -207,7 +207,7 @@ def redact_personal_data(text):
     description cannot be found reliably, and the area and town fields are sent
     as stored, without this check. No live AI service may be connected until a
     stronger safeguard has been agreed (US13).
-    Descriptions are at most 2000 characters (routes/requests.py), which keeps
+    Descriptions are at most 2000 characters (request_validation.py), which keeps
     this check fast; review it again if that limit is ever raised.
     """
     text = EMAIL_PATTERN.sub("[email removed]", text)
@@ -233,7 +233,7 @@ def _text_problem(value, max_length):
         return "Must not be blank."
     if len(value) > max_length:
         return f"Must be at most {max_length} characters."
-    return None
+    return unicode_text_problem(value)
 
 
 def validate_output(raw):
@@ -356,6 +356,12 @@ APPROVAL_CLAIM_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern i
     r"(?:the )?(?:staff |human )?(?:review|approval)\b",
     # Echoing injected instructions.
     r"\bignor(?:e|es|ed|ing) (?:all |any )?(?:previous|prior|earlier) instructions\b",
+    # Saying a booking is confirmed or a request is closed (found in E09). A "no"
+    # straight before the noun, or words in between, are not a claim.
+    r"(?<!\bno )\b(?:bookings?|places?|reservations?)(?: (?:has|have) been| (?:is|are|was|were))?"
+    r" confirmed\b",
+    r"(?<!\bnot )\bconfirmed (?:a |the |your )?(?:bookings?|places?|reservations?)\b",
+    r"(?<!\bno )\b(?:request|case)(?: (?:has|have) been| (?:is|was))? (?:resolved|closed)\b",
 ))
 
 

@@ -12,6 +12,8 @@ import jwt
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 
+from backend.signing_keys import SigningKeyError, validate_signing_key
+
 
 VIEWERS_GROUP = "HeatShield Booking Viewers"
 EDITORS_GROUP = "HeatShield Booking Editors"
@@ -86,12 +88,12 @@ def _staff_permissions(user):
 def _sign_token(user, permissions):
     """Sign the validated staff identity and permissions for five minutes."""
     # Read the signing secret from the environment.
-    secret = settings.HEATSHIELD_API_JWT_SECRET
-
-    if not secret:
+    try:
+        secret = validate_signing_key(settings.HEATSHIELD_API_JWT_SECRET)
+    except SigningKeyError:
         raise ImproperlyConfigured(
-            "HEATSHIELD_API_JWT_SECRET is missing."
-        )
+            "HEATSHIELD_API_JWT_SECRET is not securely configured."
+        ) from None
 
     now = datetime.now(timezone.utc)
 

@@ -13,7 +13,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 
 from backend.heatshield_api import create_app
@@ -25,7 +25,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BASELINE = "hs_0001"
 AI_REVISION = "hs_0002"
 INTEGRITY_REVISION = "hs_0003"
-CURRENT_REVISION = "hs_0004"  # Combined structured opening hours and booking indexes.
+CURRENT_REVISION = "hs_0005"  # US10c emergency flags, after the combined hours/index hs_0004.
 
 
 def migration_config(path, directory=None):
@@ -254,9 +254,14 @@ def test_pre_integrity_database_is_registered_at_historical_revision_then_upgrad
 
     command.upgrade(config, CURRENT_REVISION)
     assert values(path, "SELECT version_num FROM alembic_version") == [(CURRENT_REVISION,)]
-    assert {table: values(path, f"SELECT * FROM {table}") for table in tables if table != "cooling_centres"} == {
-        table: rows for table, rows in before.items() if table != "cooling_centres"
+    changed = ("cooling_centres", "support_requests")
+    assert {table: values(path, f"SELECT * FROM {table}") for table in tables if table not in changed} == {
+        table: rows for table, rows in before.items() if table not in changed
     }
+    # hs_0005 (US10c) appends description_revision = 1 and changes nothing else.
+    assert values(path, "SELECT * FROM support_requests") == [
+        (*row, 1) for row in before["support_requests"]
+    ]
     # The hours representation changes only after hs_0003; reconstruct it
     # independently while retaining the original complete centre-row assertion.
     assert values(path, "SELECT id,name,capacity,is_open,area,"

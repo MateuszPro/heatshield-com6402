@@ -9,7 +9,7 @@ import pytest
 
 from auth_helpers import staff_headers
 from backend.heatshield_api.db import get_session
-from backend.heatshield_api.routes import requests as requests_routes
+from backend.heatshield_api import request_validation as requests_routes
 from backend.heatshield_api.services import ai_suggestion_service as service
 from db_helpers import database_state
 

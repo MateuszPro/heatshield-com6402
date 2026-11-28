@@ -12,7 +12,7 @@ from .ai_review_api import (
     fetch_suggestion, fetch_suggestions, generate_suggestion,
 )
 from .api import APIError, APIUnavailable, fetch_request
-from .api_tokens import EDITORS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP
+from .api_tokens import EDITORS_GROUP, REQUEST_EDITORS_GROUP
 from .forms import (
     CATEGORIES, PRIORITIES, SuggestionApprovalForm, SuggestionEditForm,
     SuggestionRejectionForm,

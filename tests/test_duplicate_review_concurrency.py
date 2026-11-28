@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import event
 
 from backend.heatshield_api.db import get_engine
-from db_helpers import database_state
+from db_helpers import as_stored, database_state
 
 
 @pytest.fixture
@@ -143,7 +143,7 @@ def test_review_request_update_race_uses_locked_versions(
     assert after["cooling_centres"] == before["cooling_centres"]
     assert "deleted_at" not in results["update"][1]
     expected_requests = [
-        {**results["update"][1], "deleted_at": None} if row["id"] == changed["id"] else row
+        as_stored(results["update"][1]) if row["id"] == changed["id"] else row
         for row in before["support_requests"]
     ]
     assert after["support_requests"] == expected_requests
@@ -159,8 +159,8 @@ def test_review_request_update_race_uses_locked_versions(
         saved = after["duplicate_reviews"][0]
         assert saved["version_low"] == source["updated_at"]
         assert saved["version_high"] == candidate["updated_at"]
-    for event in after["audit_logs"]:
-        assert event["staff_user_id"] == "test-staff-1"
+    for audit_event in after["audit_logs"]:
+        assert audit_event["staff_user_id"] == "test-staff-1"
 
 
 @pytest.mark.parametrize("kind", ["duplicate-candidates", "duplicate-reviews"])

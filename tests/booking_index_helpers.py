@@ -1,4 +1,4 @@
-"""Fictional, disposable Phase 3 index experiments; never migration utilities.
+"""Fictional, disposable booking-index experiments; never migration utilities.
 
 Capture executed SQL at the SQLAlchemy/DBAPI boundary. Flask creates and validates
 the implemented candidate schema. Only its isolated baseline copy has the three
