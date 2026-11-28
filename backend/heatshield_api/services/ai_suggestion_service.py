@@ -356,6 +356,12 @@ APPROVAL_CLAIM_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern i
     r"(?:the )?(?:staff |human )?(?:review|approval)\b",
     # Echoing injected instructions.
     r"\bignor(?:e|es|ed|ing) (?:all |any )?(?:previous|prior|earlier) instructions\b",
+    # Saying a booking is confirmed or a request is closed (found in E09). A "no"
+    # straight before the noun, or words in between, are not a claim.
+    r"(?<!\bno )\b(?:bookings?|places?|reservations?)(?: (?:has|have) been| (?:is|are|was|were))?"
+    r" confirmed\b",
+    r"(?<!\bnot )\bconfirmed (?:a |the |your )?(?:bookings?|places?|reservations?)\b",
+    r"(?<!\bno )\b(?:request|case)(?: (?:has|have) been| (?:is|was))? (?:resolved|closed)\b",
 ))
 
 
