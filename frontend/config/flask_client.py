@@ -3,15 +3,24 @@
 # Loopback HTTP stays direct; remote servers require verified HTTPS.
 
 import json
+import logging
 import re
 from http.client import HTTPException
 from ipaddress import ip_address
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from backend.centre_location import LOCATION_FIELDS
 from django.conf import settings
 
 from .api_tokens import issue_booking_token
+from .centre_locations import valid_location_record
+
+
+_LOGGER = logging.getLogger(__name__)
+_CORE_CENTRE_FIELDS = ("id", "name", "area", "capacity", "opening_hours", "is_open",
+                       "available_places", "is_archived")
+CENTRE_PUBLIC_FIELDS = (*_CORE_CENTRE_FIELDS, *LOCATION_FIELDS)
 
 
 class FlaskAPIError(Exception):
@@ -129,4 +138,15 @@ def get_cooling_centres(user, archived=False):
     ):
         raise FlaskAPIError("Unexpected response from the Flask API.")
 
-    return centres
+    listed = []
+    invalid_location = False
+    for centre in centres:
+        fields = CENTRE_PUBLIC_FIELDS
+        if not valid_location_record(centre):
+            fields = _CORE_CENTRE_FIELDS
+            invalid_location = True
+        # Links, markers and occupancy are derived locally from public fields.
+        listed.append({field: centre[field] for field in fields if field in centre})
+    if invalid_location:
+        _LOGGER.warning("Invalid optional location data omitted from the cooling centre list.")
+    return listed

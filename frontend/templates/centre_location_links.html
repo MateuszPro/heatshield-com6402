@@ -1,0 +1,9 @@
+{% if centre.address %}<p class="mb-1">{{ centre.address }}</p>{% endif %}
+{% if centre.postcode %}<p class="mb-1">{{ centre.postcode }}</p>{% endif %}
+{% if centre.directions_url %}
+    <p class="form-text">{{ centre.accuracy }}</p>
+    <div class="d-flex gap-2 flex-wrap mb-3">
+        <a class="btn btn-outline-primary btn-sm" href="{{ centre.search_url }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">View on Google Maps</a>
+        <a class="btn btn-outline-primary btn-sm" href="{{ centre.directions_url }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"{% if centre.map_index != None %} id="directions-{{ centre.map_index }}"{% endif %}>Get directions<span class="visually-hidden"> to {{ centre.name }}</span></a>
+    </div>
+{% else %}<p class="form-text">Location not available</p>{% endif %}

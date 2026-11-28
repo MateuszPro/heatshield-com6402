@@ -6,6 +6,7 @@ from ..auth import require_permission
 from ..centre_validation import clean_archive_filter
 from ..errors import ApplicationError
 from ..services.centre_service import CentreService
+from ..services.geocoding import GeocodingService
 from .responses import error_response
 from .validation import is_valid_id, parse_path_id
 
@@ -50,6 +51,15 @@ def list_centres():
 @require_permission("bookings:read")
 def get_centre(centre_id):
     return jsonify(CentreService().get_centre(_centre_id(centre_id))), 200
+
+
+@centres_bp.post("/api/centres/location/lookup")
+@require_permission("centres:write")
+def lookup_location():
+    """Propose a postcode centroid without persisting a centre or audit event."""
+    response = jsonify(GeocodingService().lookup(request.get_json(silent=True)))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @centres_bp.post("/api/centres")
