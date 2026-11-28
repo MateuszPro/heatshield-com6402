@@ -90,6 +90,35 @@ list without saving. A request viewer should not see the buttons and cannot
 open or submit the creation page. Run automated checks with
 `python frontend/manage.py test config` and `python -m pytest tests -q`.
 
+### Current support location
+
+Enter the town/city and area where the resident currently needs support. The
+postcode is optional. When staff supply a postcode, Flask sends the canonical
+postcode alone to Postcodes.io for an approximate position. A blank postcode
+allows creation without a lookup. An unrecognised postcode and a temporary
+provider failure have separate messages. Either can leave a valid postcode saved
+without coordinates.
+
+Request viewers can open the support location panel on the detail page. On an
+open or in-progress request, editors can review and save the town/city, area and
+postcode together. Staff enter the local names themselves. Saving an unchanged
+postcode with an available position reuses its coordinates. Retry is available
+when the postcode has no position. Confirmed removal clears the recorded
+postcode and coordinates and retains the town/city and area.
+
+The panel distinguishes saved values from unsaved input and shows validation
+errors beneath the affected field. After a stale edit, review the current state
+before submitting again. An unchanged save leaves the request version alone.
+Resolved and cancelled requests have read-only locations. If a write times out,
+check the saved record before trying again. The client never repeats a write
+automatically.
+
+Location writes and request creation with a postcode use a 20-second transport
+timeout to cover the bounded three-second lookup, SQLite lock waits and local
+transport overhead. Other operations keep their existing timeout. Postcodes
+and approximate positions are private. The panel has no resident map, and staff
+should keep location details out of AI-visible free text.
+
 ## Cooling centre lifecycle management
 
 The existing `/centres/` workspace includes **Current centres** and **Archived
@@ -288,7 +317,7 @@ python -m alembic -c alembic.ini current
 python frontend/manage.py migrate
 ```
 
-For this feature revision, Alembic should report `hs_0007 (head)`. Create
+With the current schema, Alembic should report `hs_0008 (head)`. Create
 a fictional **local staff account** on first setup and choose its password
 at the prompt. On subsequent runs, reuse that account.
 

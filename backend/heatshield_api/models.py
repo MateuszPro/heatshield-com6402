@@ -33,6 +33,7 @@ from sqlalchemy.orm import (
     validates,
 )
 
+from .representations import support_request_response
 from .sqlite_integrity import (
     AUDIT_HISTORY_TRIGGERS,
     DUPLICATE_REVIEW_HISTORY_TRIGGERS,
@@ -99,6 +100,26 @@ def format_opening_hours(opens, closes):
     return f"{opens // 60:02d}:{opens % 60:02d}-{closes // 60:02d}:{closes % 60:02d}"
 
 
+# The same canonical UK postcode and numeric ranges apply to both entities.
+_POSTCODE_CHECK = (
+    "postcode IS NULL OR (typeof(postcode) = 'text' AND instr(postcode, char(0)) = 0 "
+    "AND length(postcode) BETWEEN 6 AND 8 AND (postcode = 'GIR 0AA' OR ("
+    "substr(postcode, -4) GLOB ' [0-9][ABD-HJLNP-UW-Z][ABD-HJLNP-UW-Z]' AND ("
+    "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][0-9]' OR "
+    "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][0-9][0-9A-HJKPSTUW]' OR "
+    "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][A-HK-Y][0-9]' OR "
+    "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][A-HK-Y][0-9][0-9ABEHMNPRV-Y]'))))"
+)
+_LATITUDE_CHECK = (
+    "latitude IS NULL OR (typeof(latitude) IN ('integer', 'real') AND latitude "
+    "BETWEEN -90 AND 90)"
+)
+_LONGITUDE_CHECK = (
+    "longitude IS NULL OR (typeof(longitude) IN ('integer', 'real') AND "
+    "longitude BETWEEN -180 AND 180)"
+)
+
+
 class Base(DeclarativeBase):
     """Shared metadata for the business entities."""
 
@@ -155,6 +176,21 @@ class SupportRequest(Base):
         Integer, default=1, server_default=text("1")
     )
 
+    postcode: Mapped[str | None] = mapped_column(
+        Text, CheckConstraint(_POSTCODE_CHECK, name="ck_support_requests_postcode")
+    )
+    latitude: Mapped[float | None] = mapped_column(
+        REAL, CheckConstraint(_LATITUDE_CHECK, name="ck_support_requests_latitude")
+    )
+    longitude: Mapped[float | None] = mapped_column(
+        REAL,
+        CheckConstraint(
+            f"({_LONGITUDE_CHECK}) AND ((latitude IS NULL AND longitude IS NULL) OR "
+            "(postcode IS NOT NULL AND latitude IS NOT NULL AND longitude IS NOT NULL))",
+            name="ck_support_requests_longitude_and_pair",
+        ),
+    )
+
     bookings: Mapped[list[Booking]] = relationship(
         back_populates="request", passive_deletes="all"
     )
@@ -174,10 +210,8 @@ class SupportRequest(Base):
         return optional_text(value, key, 2000)
 
     def as_dict(self):
-        """Keep the internal deletion marker out of ordinary request responses."""
-        values = super().as_dict()
-        values.pop("deleted_at")
-        return values
+        """Keep legacy callers on the same explicit, location-free representation."""
+        return support_request_response(self)
 
 
 class CoolingCentre(Base):
@@ -245,14 +279,7 @@ class CoolingCentre(Base):
     postcode: Mapped[str | None] = mapped_column(
         Text,
         CheckConstraint(
-            # Match canonical_postcode()'s six outward shapes and two inward letter positions.
-            "postcode IS NULL OR (typeof(postcode) = 'text' AND instr(postcode, char(0)) = 0 "
-            "AND length(postcode) BETWEEN 6 AND 8 AND (postcode = 'GIR 0AA' OR ("
-            "substr(postcode, -4) GLOB ' [0-9][ABD-HJLNP-UW-Z][ABD-HJLNP-UW-Z]' AND ("
-            "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][0-9]' OR "
-            "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][0-9][0-9A-HJKPSTUW]' OR "
-            "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][A-HK-Y][0-9]' OR "
-            "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][A-HK-Y][0-9][0-9ABEHMNPRV-Y]'))))",
+            _POSTCODE_CHECK,
             name="ck_cooling_centres_postcode",
         ),
         nullable=True,
@@ -260,8 +287,7 @@ class CoolingCentre(Base):
     latitude: Mapped[float | None] = mapped_column(
         REAL,
         CheckConstraint(
-            "latitude IS NULL OR (typeof(latitude) IN ('integer', 'real') AND latitude "
-            "BETWEEN -90 AND 90)",
+            _LATITUDE_CHECK,
             name="ck_cooling_centres_latitude",
         ),
         nullable=True,
@@ -269,8 +295,7 @@ class CoolingCentre(Base):
     longitude: Mapped[float | None] = mapped_column(
         REAL,
         CheckConstraint(
-            "longitude IS NULL OR (typeof(longitude) IN ('integer', 'real') AND "
-            "longitude BETWEEN -180 AND 180)",
+            _LONGITUDE_CHECK,
             name="ck_cooling_centres_longitude",
         ),
         nullable=True,

@@ -24,6 +24,23 @@ def support_request_response(row):
     }
 
 
+def request_location_response(row):
+    """Render the authorised detail panel without exposing resident coordinates."""
+    if row.postcode is None:
+        status = "missing"
+    elif row.latitude is None:
+        status = "postcode_only"
+    else:
+        status = "approximate"
+    return {
+        "town_city": row.town_city,
+        "area": row.area,
+        "postcode": row.postcode,
+        "position_status": status,
+        "request_updated_at": row.updated_at,
+    }
+
+
 def booking_response(row):
     return {
         'id': row.id,

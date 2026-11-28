@@ -36,6 +36,7 @@ urlpatterns = [
     path("requests/", request_list, name="request-list"),
     path("requests/new/", request_create, name="request-create"),
     path("requests/<int:request_id>/", request_detail, name="request-detail"),
+    path("requests/<int:request_id>/location/", request_detail, {"location_action": True}, name="request-location-action"),
     path("requests/<int:request_id>/ai/", suggestion_action, name="suggestion-action"),
     path("centres/", cooling_centres, name="centres"),
     path("centres/map/", centre_map, name="centre-map"),

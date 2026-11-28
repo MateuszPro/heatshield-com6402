@@ -235,7 +235,7 @@
           "Requests"
         ],
         "summary": "Create a support request",
-        "description": "Requires `requests:write`. Creates an open request. Strings are trimmed before validation; default priority is medium. Creation is not audited by the current implementation. Optional description is private validated text; absent values are null. Internal deleted_at is server-managed, defaults to null and cannot be supplied or returned. US10c: the description is checked for emergency wording in the same transaction; a match stores an open flag, shown in `emergency`.",
+        "description": "Requires `requests:write`. Creates an open request. Strings are trimmed before validation; default priority is medium. Creation is not audited by the current implementation. Optional description is private validated text; absent values are null. Internal deleted_at is server-managed, defaults to null and cannot be supplied or returned. US10c: the description is checked for emergency wording in the same transaction; a match stores an open flag, shown in `emergency`. A supplied support postcode is normalised and automatically sent to Postcodes.io for an approximate position. The provider receives only the canonical postcode. Missing postcodes skip lookup. An unsuccessful lookup still allows a valid postcode to be saved. Ordinary request responses retain the staff-entered town/city and area and omit the postcode and numerical coordinates.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -274,6 +274,12 @@
               },
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "X-HeatShield-Location-Lookup": {
+                "$ref": "#/components/headers/RequestLocationLookup"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
@@ -473,7 +479,7 @@
           "Requests"
         ],
         "summary": "Update allowed support-request fields",
-        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable. Optional description can be updated or cleared; auditing records only its field name. Deleted requests return 404 and cannot be updated. Internal deleted_at cannot be supplied. US10c: a changed description increases `description_revision` and is checked again, and so is reopening a resolved or cancelled request; a match stores an open flag if none is open.",
+        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable. Optional description can be updated or cleared; auditing records only its field name. Deleted requests return 404 and cannot be updated. Internal deleted_at cannot be supplied. US10c: a changed description increases `description_revision` and is checked again, and so is reopening a resolved or cancelled request; a match stores an open flag if none is open. Genuine changes to town_city or area on an already resolved or cancelled request return 409 request_closed.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -559,7 +565,7 @@
             }
           },
           "409": {
-            "description": "An active booking prevents the requested category/status change. US10c: changing the status to resolved or cancelled is also refused while the request has an open emergency flag, or when the same update adds emergency wording to the description.",
+            "description": "An active booking prevents the requested category/status change. US10c: changing the status to resolved or cancelled is also refused while the request has an open emergency flag, or when the same update adds emergency wording to the description. An already closed request's support locality is read-only (request_closed).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2966,7 +2972,7 @@
           "AI suggestions"
         ],
         "summary": "Create and save an AI suggestion for staff review",
-        "description": "Requires `requests:write`. Reads the stored description, category, area and town of one support request, asks the AI adapter for a suggestion and saves it as `pending` for staff review (US08b). The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. Saving a suggestion never changes the request, its bookings or the audit history. Only one suggestion per request can be pending; staff review it before asking for another. Every suggestion is labelled `recorded_ai_output` (a saved output of a real AI model) or `test_fixture` (text written by the team for testing). This version uses saved outputs and does not call a live AI service. Priority is for organising support, not a medical assessment. Only `open` or `in_progress` requests are sent to the AI. A deleted request is treated as missing. The request is checked again under the write lock before saving: if it was deleted, returns 404; if it changed in any way while the AI was working (including its status), nothing is saved and 409 `request_changed` is returned, so staff ask again on the current version. The assessed version is saved as `request_updated_at`. If the AI fails or returns an invalid response, nothing is saved and staff continue manually. Output that contains contact details (an email address or a phone-number-like run of digits) is discarded with 502, so it is never saved or shown. Medical or treatment advice and claims of approval or booking are flagged in `safety_flags` for staff review (US10b).",
+        "description": "Requires `requests:write`. Reads the stored description, category and staff-entered area and town/city of one support request, asks the AI adapter for a suggestion and saves it as `pending` for staff review (US08b). The adapter input excludes the structured postcode and coordinates. The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. Saving a suggestion never changes the request, its bookings or the audit history. Only one suggestion per request can be pending; staff review it before asking for another. Every suggestion is labelled `recorded_ai_output` (a saved output of a real AI model) or `test_fixture` (text written by the team for testing). This version uses saved outputs and does not call a live AI service. Priority is for organising support, not a medical assessment. Only `open` or `in_progress` requests are sent to the AI. A deleted request is treated as missing. The request is checked again under the write lock before saving: if it was deleted, returns 404; if it changed in any way while the AI was working (including its status), nothing is saved and 409 `request_changed` is returned, so staff ask again on the current version. The assessed version is saved as `request_updated_at`. If the AI fails or returns an invalid response, nothing is saved and staff continue manually. Output that contains contact details (an email address or a phone-number-like run of digits) is discarded with 502, so it is never saved or shown. Medical or treatment advice and claims of approval or booking are flagged in `safety_flags` for staff review (US10b).",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -4754,43 +4760,240 @@
             }
           },
           "503": {
-            "description": "Staff authentication is not configured, or SQLite reports verified SQLITE_BUSY contention (including extended BUSY codes). Database contention is classified by DBAPI numeric result code after rollback; SQLITE_LOCKED and unrelated failures are not automatically classified as temporary. No automatic retry is performed. Also returned when the postcode service is unavailable, times out or rate limits a lookup.",
+            "$ref": "#/components/responses/PostcodeServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/requests/{request_id}/location": {
+      "get": {
+        "operationId": "getRequestLocation",
+        "tags": [
+          "Requests"
+        ],
+        "summary": "Read the current support location",
+        "description": "Returns the staff-entered support town/city and area, the canonical postcode, position status and request version. Available to request readers, including for resolved and cancelled requests. All location responses, including errors, use Cache-Control: no-store.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "200": {
+            "description": "Current support location.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLocation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request ID.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
-                },
-                "examples": {
-                  "auth_unavailable": {
-                    "value": {
-                      "error": {
-                        "code": "auth_unavailable",
-                        "message": "Authentication is not configured."
-                      }
-                    }
-                  },
-                  "database_unavailable": {
-                    "value": {
-                      "error": {
-                        "code": "database_unavailable",
-                        "message": "Database temporarily unavailable. Please try again."
-                      }
-                    }
-                  },
-                  "geocoding_unavailable": {
-                    "value": {
-                      "error": {
-                        "code": "geocoding_unavailable",
-                        "message": "Postcode lookup is temporarily unavailable."
-                      }
-                    }
-                  }
                 }
               }
-            },
+            }
+          },
+          "404": {
+            "description": "Request not found.",
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateRequestLocation",
+        "tags": [
+          "Requests"
+        ],
+        "summary": "Manage the current support location",
+        "description": "Compares the whole-request version under the write lock. Submit one action using the reviewed version. A genuine edit saves all changed fields and an audit entry atomically. The returned request_updated_at stays unchanged for an effective no-op. After a failed retry, a fresh read checks for deletion, a changed version or closure before returning the provider error. The failed retry makes no writes. A stale or failed write does not change the request or its audit history. All location responses, including errors, use Cache-Control: no-store.",
+        "x-required-permissions": [
+          "requests:write"
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "503": {
+            "$ref": "#/components/responses/PostcodeServiceUnavailable"
+          },
+          "200": {
+            "description": "Confirmed location state.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-HeatShield-Location-Lookup": {
+                "$ref": "#/components/headers/RequestLocationLookup"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLocation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action, body, version, locality, postcode or request ID. An explicit retry requires a saved postcode. Use remove to clear an existing postcode.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request not found, or postcode_not_found for a retry.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "request_changed or request_closed. Reload the request before deciding again.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "geocoding_invalid_response during retry.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRequestLocation"
               }
             }
           }
@@ -4823,7 +5026,7 @@
       "RequestVersion": {
         "type": "string",
         "minLength": 1,
-        "description": "Opaque exact updated_at value of a support request. Copy it unchanged from the current response when recording a duplicate-review decision.",
+        "description": "Opaque exact updated_at value of a support request. Copy the reviewed value unchanged when an operation requires an expected request version.",
         "example": "2026-11-22T10:00:00.123Z",
         "pattern": "\\S"
       },
@@ -5008,9 +5211,15 @@
           },
           "description": {
             "$ref": "#/components/schemas/DescriptionInput"
+          },
+          "postcode": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Full UK unit postcode for the resident's current support location. ASCII input is normalised to uppercase with one space before the inward code. Optional blank or null means missing.",
+            "nullable": true
           }
         },
-        "description": "Only listed fields are accepted. Priority defaults to medium. ID, status and timestamps are server-controlled on creation. Description defaults to null."
+        "description": "Only listed fields are accepted. Priority defaults to medium. ID, status and timestamps are server-controlled on creation. Description defaults to null. Blank or omitted postcodes skip lookup. Flask automatically looks up a supplied postcode and saves the postcode alone if lookup fails. Clients cannot submit coordinates."
       },
       "UpdateRequest": {
         "type": "object",
@@ -6712,6 +6921,103 @@
           "lookup_receipt"
         ],
         "description": "Proposal only. Lookup makes no database or audit change. A postcode centroid may be distant from the building entrance."
+      },
+      "RequestLocation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "town_city",
+          "area",
+          "postcode",
+          "position_status",
+          "request_updated_at"
+        ],
+        "properties": {
+          "town_city": {
+            "type": "string",
+            "description": "Staff-entered support town or city."
+          },
+          "area": {
+            "type": "string",
+            "description": "Staff-entered support area."
+          },
+          "postcode": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 8,
+            "description": "Canonical current support postcode, or null."
+          },
+          "position_status": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "postcode_only",
+              "approximate"
+            ]
+          },
+          "request_updated_at": {
+            "$ref": "#/components/schemas/RequestVersion"
+          }
+        },
+        "description": "Current support locality and postcode with the whole-request version. The position status describes postcode-derived coordinates, which stay in Flask."
+      },
+      "UpdateRequestLocation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "set"
+                ]
+              },
+              "expected_request_updated_at": {
+                "$ref": "#/components/schemas/RequestVersion"
+              },
+              "postcode": {
+                "type": "string",
+                "maxLength": 32,
+                "description": "Optional full UK unit postcode. Flask normalises the supplied postcode and looks up a new or unresolved postcode. Omission preserves the saved postcode. Blank or null is valid only if no postcode is saved.",
+                "nullable": true
+              },
+              "town_city": {
+                "$ref": "#/components/schemas/TrimmedText"
+              },
+              "area": {
+                "$ref": "#/components/schemas/TrimmedText"
+              }
+            },
+            "required": [
+              "action",
+              "expected_request_updated_at",
+              "town_city",
+              "area"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "retry_lookup",
+                  "remove"
+                ]
+              },
+              "expected_request_updated_at": {
+                "$ref": "#/components/schemas/RequestVersion"
+              }
+            },
+            "required": [
+              "action",
+              "expected_request_updated_at"
+            ]
+          }
+        ],
+        "description": "Only open and in-progress requests are editable. Set submits the reviewed town/city and area together with an optional postcode. Provider administrative names never replace staff-entered locality. Changing the postcode invalidates both old coordinates unless lookup supplies a new pair. An existing valid pair skips lookup. Retry looks up an unresolved saved postcode and is a no-op if the pair is already available. Remove clears the postcode and both coordinates while retaining the town/city and area."
       }
     },
     "responses": {
@@ -6839,6 +7145,47 @@
             "$ref": "#/components/headers/RequestId"
           }
         }
+      },
+      "PostcodeServiceUnavailable": {
+        "description": "Staff authentication is not configured, or SQLite reports verified SQLITE_BUSY contention (including extended BUSY codes). Database contention is classified by DBAPI numeric result code after rollback; SQLITE_LOCKED and unrelated failures are not automatically classified as temporary. No automatic retry is performed. Also returned when the postcode service is unavailable, times out or rate limits a lookup.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "auth_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "auth_unavailable",
+                    "message": "Authentication is not configured."
+                  }
+                }
+              },
+              "database_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "database_unavailable",
+                    "message": "Database temporarily unavailable. Please try again."
+                  }
+                }
+              },
+              "geocoding_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "geocoding_unavailable",
+                    "message": "Postcode lookup is temporarily unavailable."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        }
       }
     },
     "headers": {
@@ -6851,6 +7198,27 @@
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
         },
         "example": "12345678-1234-4123-8123-123456789abc"
+      },
+      "RequestLocationLookup": {
+        "description": "Present after a confirmed create or set that automatically looked up a postcode. A lookup warning still acknowledges a successful save. When no lookup was needed, this header is absent.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "resolved",
+            "not_found",
+            "unavailable",
+            "invalid_response"
+          ]
+        }
+      },
+      "NoStore": {
+        "required": true,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "no-store"
+          ]
+        }
       }
     }
   }

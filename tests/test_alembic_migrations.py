@@ -322,9 +322,9 @@ def test_pre_integrity_database_is_registered_at_historical_revision_then_upgrad
         for table in tables
         if table not in changed
     } == {table: rows for table, rows in before.items() if table not in changed}
-    # hs_0005 (US10c) appends description_revision = 1 and changes nothing else.
+    # hs_0005 adds description_revision; hs_0008 appends three unknown location values.
     assert values(path, "SELECT * FROM support_requests") == [
-        (*row, 1) for row in before["support_requests"]
+        (*row, 1, None, None, None) for row in before["support_requests"]
     ]
     # The hours representation changes only after hs_0003; reconstruct it
     # independently while retaining the original complete centre-row assertion.

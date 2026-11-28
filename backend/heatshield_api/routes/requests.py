@@ -18,9 +18,11 @@ def service_error(error):
 
 @requests_bp.after_request
 def prevent_cached_request_detail(response):
-    # Detail previously belonged to the duplicate-review blueprint. Retain its
-    # no-store policy for successes, validation errors and authentication failures.
-    if request.endpoint == 'requests.get_request':
+    # This policy covers errors as well as successful protected responses.
+    if request.endpoint in (
+        'requests.get_request', 'requests.create_request',
+        'requests.get_location', 'requests.update_location',
+    ):
         response.headers['Cache-Control'] = 'no-store'
     return response
 
@@ -31,11 +33,36 @@ def create_request():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return error_response('Request body must be a JSON object.')
-    saved = RequestService().create_request(data)
+    saved, outcome = RequestService().create_request_with_location(data)
     response = jsonify(saved)
     response.status_code = 201
     response.headers['Location'] = f"/api/requests/{saved['id']}"
+    return _location_outcome(response, outcome)
+
+
+def _location_outcome(response, outcome):
+    if outcome is not None:
+        response.headers['X-HeatShield-Location-Lookup'] = outcome
     return response
+
+
+@requests_bp.get('/api/requests/<request_id>/location')
+@require_permission('requests:read')
+def get_location(request_id):
+    parsed = parse_path_id(request_id)
+    if parsed is None:
+        return error_response('Request ID must be a positive integer in the supported range.')
+    return jsonify(RequestService().get_location(parsed))
+
+
+@requests_bp.patch('/api/requests/<request_id>/location')
+@require_permission('requests:write')
+def update_location(request_id):
+    parsed = parse_path_id(request_id)
+    if parsed is None:
+        return error_response('Request ID must be a positive integer in the supported range.')
+    saved, outcome = RequestService().update_location(parsed, request.get_json(silent=True))
+    return _location_outcome(jsonify(saved), outcome)
 
 
 @requests_bp.get('/api/requests/<request_id>')
