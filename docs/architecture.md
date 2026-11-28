@@ -15,17 +15,17 @@ flowchart TD
 
 ## Application layers
 
-**Presentation — Django.** `frontend/config/views.py`, forms and templates provide staff login, support-request list/search/detail/status updates, centre availability, booking creation, centre closure and manual reassignment. `ai_review.py` provides generation, editing, approval and rejection when `HEATSHIELD_AI_REVIEW_ENABLED` is explicitly enabled. The API clients communicate with Flask server-side; Django does not access the business database directly.
+**Presentation — Django.** `frontend/config/views.py`, forms and templates provide staff login, support-request list/search/detail/status updates, centre lifecycle management, availability, booking creation, centre closure and manual reassignment. `ai_review.py` provides generation, editing, approval and rejection when `HEATSHIELD_AI_REVIEW_ENABLED` is explicitly enabled. The API clients communicate with Flask server-side; Django does not access the business database directly.
 
 **Transport and authorisation — Flask.** `backend/heatshield_api/__init__.py` creates the application and registers separate route Blueprints. `auth.py` verifies the JWT issuer, audience, signature, expiry, subject and required permission. Routes parse HTTP bodies, IDs and query parameters, enforce permissions and render responses, status codes and headers. Expected application errors use a small shared response helper; database and unexpected failures propagate to transaction rollback. Request detail now belongs to the request blueprint and retains its existing `Cache-Control: no-store` policy.
 
-**Domain operations — services.** `request_service.py` owns request creation, retrieval, filtering/search, updates and soft deletion, including business validation, booking restrictions, versions and transactional audit recording. `request_validation.py` holds request value/filter rules, using shared runtime choices from `request_values.py`. `booking_service.py` validates request eligibility, centre state, available places, booking uniqueness, cancellation and manual reassignment. `centre_service.py` calculates availability and closes centres. `duplicate_service.py` evaluates possible duplicate requests and persists staff decisions. `report_service.py` produces consistent aggregate counts. `audit_service.py` and `request_audit_service.py` record authorised changes without sensitive resident values; their approved-event policies remain independent so wider runtime choices cannot silently widen durable audit content.
+**Domain operations — services.** `request_service.py` owns request creation, retrieval, filtering/search, updates and soft deletion, including business validation, booking restrictions, versions and transactional audit recording. `request_validation.py` holds request value/filter rules, using shared runtime choices from `request_values.py`. `booking_service.py` validates request eligibility, centre state, available places, booking uniqueness, cancellation and manual reassignment. `centre_service.py` owns creation, partial updates, closure, reopening and archival, with availability derived from active bookings. `centre_validation.py` validates centre fields and archive filters without HTTP dependencies. `duplicate_service.py` evaluates possible duplicate requests and persists staff decisions. `report_service.py` produces consistent aggregate counts. `audit_service.py` and `request_audit_service.py` record authorised changes without sensitive resident values; their approved-event policies remain independent so wider runtime choices cannot silently widen durable audit content.
 
-**Public representations.** `representations.py` explicitly names the public fields for requests, bookings, centres and duplicate reviews. API responses no longer discover fields from ORM columns or depend on exclusion lists. Internal `deleted_at` and opening-minute columns remain private; `opening_hours`, availability and history-only `is_current` retain their existing representations. The model `as_dict()` methods remain available for internal compatibility but are not used at these API boundaries. AI responses retain their separate explicit mapping and historical-text redaction.
+**Public representations.** `representations.py` explicitly names the public fields for requests, bookings, centres and duplicate reviews. API responses no longer discover fields from ORM columns or depend on exclusion lists. Internal `deleted_at` and opening-minute columns remain private; `opening_hours`, availability and history-only `is_current` retain their existing representations; centre `is_archived` is deliberately derived from its private deletion timestamp. The model `as_dict()` methods remain available for internal compatibility but are not used at these API boundaries. AI responses retain their separate explicit mapping and historical-text redaction.
 
 **Shared infrastructure.** Framework-independent modules under `backend/` provide ordinary UTC timestamps, monotonically increasing versions, signing-key validation and SQLite writer configuration. They import without initialising Flask or SQLAlchemy. Supported writer callers retain transaction ownership, SQL functions and maintenance durability settings. Pure ID validation lives below routes; route compatibility imports preserve existing consumers. Dependency direction is routes → services → persistence and neutral utilities; services do not import routes.
 
-**Persistence — SQLAlchemy.** `models.py` defines `SupportRequest`, `CoolingCentre`, `Booking`, `AuditLog`, `DuplicateReview` and `AiSuggestion` with their relationships and database constraints. `db.py` provides one engine per Flask application, application-context sessions, startup schema checks and transactional helpers. `sqlite_integrity.py` defines triggers that prevent modification or deletion of audit and duplicate-review records. Alembic manages explicit schema upgrades separately from application startup.
+**Persistence — SQLAlchemy.** `models.py` defines `SupportRequest`, `CoolingCentre`, `Booking`, `AuditLog`, `DuplicateReview`, `AiSuggestion` and `EmergencyFlag` with their relationships and database constraints. `db.py` provides one engine per Flask application, application-context sessions, startup schema checks and transactional helpers. `sqlite_integrity.py` defines triggers that protect audit records, duplicate-review decisions and closed emergency flags. Alembic manages explicit schema upgrades separately from application startup.
 
 ## Authentication and data access
 
@@ -106,6 +106,41 @@ privileged browser extensions or inspection tools, and in-memory storage cannot
 protect tokens from privileged local software or a compromised browser.
 The [API guide](api.md#api-documentation-and-validation)
 provides isolated-database demonstration commands and evidence precautions.
+
+## Centre lifecycle and historical access
+
+`centres:write` is independent of request and booking claims and comes only from
+explicit `HeatShield Centre Managers` membership. The Django workspace also
+requires explicit booking-read membership. Closing a centre retains its existing
+`bookings:write` requirement. Staff identity always comes from the verified JWT.
+Django uses its existing authenticated HTTP clients, forms and CSRF protections;
+it never accesses Flask's database directly.
+
+Centre mutations acquire the same `BEGIN IMMEDIATE` write transaction as booking
+creation, cancellation and reassignment. Capacity updates count all active
+bookings, including reassignment flags, and exclude cancellations. Reopening
+validates capacity and changes only operational state; it does not clear flags,
+move bookings or update their timestamps. PATCH preserves omitted values and
+uses last-write-wins for the same supplied metadata field. No optimistic version
+system or automatic retry of uncertain writes is introduced.
+
+Archival requires a closed centre without active bookings. A nullable canonical
+UTC millisecond `deleted_at` remains private; `is_archived` is the public derived
+flag. A named database check requires archived centres to remain closed and
+rejects invalid stored timestamps. Archived centres are immutable through normal
+management, except idempotent repeated DELETE. Their booking destinations are
+refused with the existing `centre_closed` contract and availability is zero.
+Ordinary lists exclude them; `archived=true` and historical detail reads retain
+authorised access. Reports count booking rows independently of centre visibility,
+and seeding neither restores nor duplicates an archived seed record.
+
+The four centre audit actions share their business transaction. Approved capacity,
+opening-hours, operational-state and deletion values may be stored; name/area
+edits record only their field names. A metadata-only update explicitly supports
+`before=None` with an after-state of `changed_fields`, preserving meaningful
+history without copying arbitrary text. The support-request audit allowlist is
+unchanged. Rejections and no-ops never record a success event. Existing immutable
+history triggers and recursive-trigger protections remain in force.
 
 ## Reliability and private diagnostics
 
@@ -297,7 +332,7 @@ internal minute columns are not exposed to Flask API or Django consumers.
 
 ## Normalisation assessment
 
-The assessment follows the attributes and dependencies required by the current
+The opening-hours assessment at `hs_0004` follows the attributes and dependencies required by the current
 application. Every entity has a single-column primary key, so there are no
 partial dependencies on a composite primary key. Historical observations and
 document payloads are distinguished from duplicated current business facts.
@@ -324,15 +359,16 @@ requires decomposition for the current workflows.
 
 The frozen revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI
 suggestions), `hs_0003` (capacity/status/priority constraints), `hs_0004`
-(structured opening hours and booking indexes), then `hs_0005` (US10c emergency
-flags). Released definitions are not rewritten when current models change. Each
+(structured opening hours and booking indexes), `hs_0005` (US10c emergency flags) and `hs_0006`
+(centre archival). Released definitions are not rewritten when current models change. Each
 upgrade validates its exact predecessor schema and historical records before
-rebuilding dependent tables. Incompatible values are rejected rather than rounded,
+applying schema changes. Incompatible values are rejected rather than rounded,
 truncated or repaired.
 
 The Alembic environment owns one `BEGIN IMMEDIATE` transaction through the
-revision update, keeping foreign keys enabled. Temporary snapshots verify all
-six entities, storage types, IDs, relationships, timestamps, indexes, triggers,
+revision update, keeping foreign keys enabled. The table rebuilds at `hs_0003`
+and `hs_0004` use temporary snapshots to verify the six business entities then
+present, including storage types, IDs, relationships, timestamps, indexes, triggers,
 audit/review/AI history and autoincrement metadata. Parent/child rebuild order
 preserves foreign keys. Historical hours must be NULL or complete canonical
 ASCII bytes and reconstruct exactly after conversion; embedded NULs and malformed
@@ -340,7 +376,7 @@ UTF-8 are rejected. A failure rolls back schema, data and revision together.
 The [persistence decision](decisions/sqlalchemy-orm.md#versioned-schema-changes)
 describes each revision's validation and rebuilding procedure.
 
-Registration recognises exact frozen unversioned `hs_0001` through `hs_0005`
+Registration recognises exact frozen unversioned `hs_0001` through `hs_0006`
 schemas and assigns the matching revision. It rechecks schema and integrity
 under the write lock before stamping. Unknown schemas remain rejected; an
 old schema must not be stamped at the current head to bypass an upgrade.
@@ -361,6 +397,12 @@ with its indexes and immutability triggers and raises an open flag for each
 open or in-progress, undeleted request whose description matches the word
 patterns frozen in the migration (group names only, no audit entries). The
 same record, storage-type, sequence and rollback checks apply.
+
+`hs_0006` validates the full frozen `hs_0005` schema, including the emergency
+flag table, its indexes and immutable-history triggers. It appends a checked
+nullable `deleted_at` column to cooling centres in the same transaction as the
+revision update. Existing centres have a NULL archival timestamp. All seven
+business tables keep their records and relationships without a table rebuild.
 
 ## Integrity verification
 
@@ -412,7 +454,7 @@ change to released migration definitions is required.
 
 Bandit scans all application, maintenance and migration modules, excluding test
 code. No rule is disabled and `nosec` annotations cannot bypass the checker.
-`quality/bandit-baseline.json` records each of the 24 reviewed findings with its
+`quality/bandit-baseline.json` records each reviewed finding with its
 path, line, rule, severity/confidence, code hash and reason. Whole-file hashes
 also protect the surrounding safeguards, normalising only checkout newlines.
 New, moved, duplicated or stale findings, changed sources, tool-version drift
@@ -420,7 +462,7 @@ and incomplete scans fail verification.
 
 | Reviewed findings | Safeguard and boundary |
 | --- | --- |
-| 18 medium `B608` findings in the legacy migration utility and frozen `hs_0003`/`hs_0004` | Fixed table lists and exact historical-schema validation under the write transaction constrain interpolated identifiers. Business values are copied or bound, not interpolated. Released definitions remain unchanged. |
+| Medium `B608` findings in the legacy migration utility and frozen `hs_0003` through `hs_0005` | Fixed table lists and exact historical-schema validation under the write transaction constrain interpolated identifiers. Business values are copied or bound, not interpolated. Released definitions remain unchanged. |
 | Low `B105` in `scripts/us09_evaluation_probe.py` | Explicitly fictional signing key in a temporary `TESTING` application. It is not a deployment credential. |
 | Low `B404` and `B603` in that probe | Fixed Git command and allowlisted revision, with no shell. |
 | Low `B607` in that probe | Developer-only Git lookup assumes a trusted local PATH; it is not reachable through an API request. |
@@ -458,26 +500,21 @@ in the [README](../README.md#automated-quality-checks).
 
 ## Current implementation scope
 
-The Flask API supports health, requests, centres, bookings, duplicate reviews, reporting and staff-reviewed AI suggestions. The integrity, structured-hours and booking-index changes preserve API contracts and Django workflows. Approving an AI suggestion still does not create a booking; staff use the separate booking API and its current availability checks.
+The Flask API supports health, requests, centres, bookings, duplicate reviews, reporting, emergency flags and staff-reviewed AI suggestions. The integrity, structured-hours and booking-index changes preserve API contracts and Django workflows. Approving an AI suggestion still does not create a booking; staff use the separate booking API and its current availability checks.
 
 The merged copied-text refusal work from
 [PR #37](https://github.com/MateuszPro/heatshield-com6402/pull/37) remains in force.
-The unfinished US10c work in
-[PR #38](https://github.com/MateuszPro/heatshield-com6402/pull/38) remains a separate
-integration dependency. Passing current tests does not establish compatibility
-with that unmerged implementation. Preserve AI refusal/error precedence and
-complete-state rollback when combining overlapping route, service, Django and
-test changes.
+The Emergency Flags API from [PR #38](https://github.com/MateuszPro/heatshield-com6402/pull/38)
+tracks description revisions separately from `updated_at`. The request service
+checks emergency wording on creation, description changes and reopening. An open
+flag blocks request closure, deletion and AI approval, including approvals that
+would leave the request values unchanged. Flag checks use the existing write
+transaction. Closing a flag records the staff decision and its audit event
+atomically and preserves the request version. Private notes are excluded from
+ordinary request responses, audit snapshots and AI input.
 
-The agreed emergency contract requires description revisions distinct from
-`updated_at`, detection on creation/description change/reopening, lifecycle and
-deletion restrictions for open flags, and an explicit AI approval gate even when
-request values would be unchanged. These belong in the existing caller-owned
-transaction. Closing an emergency flag changes the flag and its audit without
-changing the request version. Emergency listing/order rules and the public
-`description_revision`/`emergency` additions must be integrated with OpenAPI and
-Django together; private review notes must not enter ordinary request responses,
-audits or AI input. These requirements are separate from AI `safety_flags` and
-are not implemented by the shared request mutation service.
+Emergency history and staff decisions are available through the protected Flask
+endpoints. The dedicated Django emergency interface is tracked separately in
+[PR #41](https://github.com/MateuszPro/heatshield-com6402/pull/41).
 
 The SQLite design is appropriate for the assessed local prototype. It is not a claim of high-throughput production scalability. Swagger remains read-only unless the separate interactive opt-in, explicit DEBUG and direct loopback access requirements are satisfied; interactive calls use the existing protected API.

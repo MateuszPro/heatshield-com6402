@@ -77,11 +77,13 @@ def _centres_endpoint(base_url):
     return _api_endpoint(base_url, "/api/centres")
 
 
-def get_cooling_centres(user):
+def get_cooling_centres(user, archived=False):
     """Retrieve cooling centres using the Django staff identity."""
 
     try:
         endpoint, direct_http = _centres_endpoint(settings.HEATSHIELD_FLASK_API_URL)
+        if archived:
+            endpoint += "?archived=true"
         api_request = Request(endpoint)
         handlers = [_NoRedirects()]
         if direct_http:
@@ -111,6 +113,10 @@ def get_cooling_centres(user):
         or type(centre.get("capacity")) is not int
         or type(centre.get("available_places")) is not int
         or type(centre.get("is_open")) is not bool
+        or ("is_archived" in centre and type(centre["is_archived"]) is not bool)
+        or (archived and centre.get("is_archived") is not True)
+        or (not archived and centre.get("is_archived") is True)
+        or (centre.get("is_archived") and centre["is_open"])
         or centre["capacity"] < 0
         or centre["available_places"] < 0
         or centre["available_places"] > centre["capacity"]

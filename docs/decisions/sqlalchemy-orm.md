@@ -8,26 +8,27 @@ The Flask business database uses SQLAlchemy 2.x ORM models with SQLite. These fi
 | --- | --- |
 | `backend/heatshield_api/models.py` | Typed table mappings, constraints, relationships, indexes and safe serialisation |
 | `backend/heatshield_api/db.py` | Engine creation, application-context sessions, transactions, schema initialisation and verification |
-| `backend/heatshield_api/sqlite_integrity.py` | Immutable audit and duplicate-review history triggers |
+| `backend/heatshield_api/sqlite_integrity.py` | Audit, duplicate-review and emergency flag history triggers |
 | `backend/heatshield_api/services/` | Business operations, integrity checks and audit events |
 
-The business schema contains `support_requests`, `cooling_centres`, `bookings`, `audit_logs`, `duplicate_reviews` and `ai_suggestions`. The Django authentication database is separate and uses Django ORM and Django migrations.
+The business schema contains `support_requests`, `cooling_centres`, `bookings`, `audit_logs`, `duplicate_reviews`, `ai_suggestions` and `emergency_flags`. The Django authentication database is separate and uses Django ORM and Django migrations.
 
 ## Schema initialisation
 
 `create_app()` configures the Flask database path and initialises an application-owned SQLAlchemy engine. SQLite connections enable foreign keys, verify that recursive triggers are enabled, and register the Unicode case-fold function. A transaction with `BEGIN IMMEDIATE` serialises schema inspection and initialisation.
 
-A database without SQLite schema objects is created using `Base.metadata.create_all()`, including its indexes and four immutable-history triggers. For a database that contains schema objects, startup compares SQLite DDL with the compiled SQLAlchemy model definitions and trigger SQL. Any missing, incompatible or additional schema object produces an explicit startup error, leaving the existing database unchanged.
+A database without SQLite schema objects is created using `Base.metadata.create_all()`, including its indexes and history triggers. For a database that contains schema objects, startup compares SQLite DDL with the compiled SQLAlchemy model definitions and trigger SQL. Any missing, incompatible or additional schema object produces an explicit startup error, leaving the existing database unchanged.
 
 `create_all()` creates a complete empty schema; it does not modify the columns or relationships of an existing database. Altering the schema requires a separately reviewed data-preservation and migration procedure. Never delete a populated database to resolve a schema-validation error.
 
 ## Entity and integrity rules
 
-- **SupportRequest:** resident name, phone, town/city, area, category, status, priority, optional `description`, timestamps and internal nullable `deleted_at`. The description is limited to 2,000 characters and protected against invalid Unicode and NUL values. Deletion hides the request from normal API access while retaining its business history.
-- **CoolingCentre:** name, capacity, open/closed state and optional area and opening hours. Opening hours are informational; operational eligibility is determined by `is_open` and the current number of active bookings.
+- **SupportRequest:** resident name, phone, town/city, area, category, status, priority, optional `description`, its `description_revision`, timestamps and internal nullable `deleted_at`. The description is limited to 2,000 characters and protected against invalid Unicode and NUL values. Deletion hides the request from normal API access while retaining its business history.
+- **CoolingCentre:** name, capacity, open/closed state and optional area and opening hours. Opening hours are informational; operational eligibility is determined by `is_open` and the current number of active bookings. Archival stores `deleted_at` on a closed centre while preserving historical bookings.
 - **Booking:** request and centre foreign keys, active/cancelled status, reassignment flag and timestamps. The partial unique index `idx_bookings_one_active_per_request` prevents more than one active booking for a request.
 - **AuditLog:** action, entity identity, verified staff identifier, timestamp and restricted before/after JSON; the table is append-only.
 - **DuplicateReview:** canonical request ID pair, the exact update versions of both requests, a staff acceptance/rejection decision and timestamp. The pair/version combination is unique; records are immutable.
+- **EmergencyFlag:** each row records detected indicator groups, the request and its description revision. Staff close an open flag with an escalation or dismissal. Closed flag history and notes are retained.
 - **AiSuggestion:** the original recommendation, its request version, optional staff edits and the staff decision. Approval never creates a booking; staff use the booking API separately.
 
 No database relationship cascades delete booking or review history. Audit actors are stored as verified JWT subjects, not foreign keys to Django's separate database.
@@ -204,24 +205,29 @@ The Flask database has an Alembic revision history in `db_migrations/versions/`.
 indexes and immutable-history triggers. `hs_0002` adds saved AI suggestions.
 `hs_0003` follows `hs_0002` and adds the capacity/status/priority constraints.
 All released definitions remain unchanged. `hs_0004` follows `hs_0003` and
-combines structured opening hours with the three booking indexes. The current
+combines structured opening hours with the three booking indexes.
 `hs_0005` follows `hs_0004` and adds US10c emergency flags and `description_revision`.
+`hs_0006` validates the complete frozen `hs_0005` schema and adds the checked,
+nullable centre archival timestamp with a single `ALTER TABLE`. Historical centres
+have a NULL timestamp. Emergency history, request revisions, bookings, indexes,
+triggers and sequence values remain in place. Schema validation, integrity checks
+and the revision update share the same write transaction.
 Alembic upgrades run before Flask is started, and future schema changes have
 separate reviewed revisions. `render_as_batch=True` supports SQLite migration
 operations that need a table-copy procedure.
 
 An existing SQLAlchemy database without migration metadata can be registered
 only after a full schema/integrity check using `scripts.stamp_current_schema`.
-It recognises the exact frozen `hs_0001`, `hs_0002`, `hs_0003`, `hs_0004` and `hs_0005`
+It recognises the exact frozen `hs_0001` through `hs_0006`
 schemas and registers each at its own revision. These definitions are independent
-of current ORM metadata; a recognised current schema is registered at `hs_0005`.
+of current ORM metadata; a recognised current schema is registered at `hs_0006`.
 Registration adds only migration metadata; it does not convert hours or add
 indexes or constraints. It first checks a consistent read-only snapshot,
 then rechecks the schema, integrity and foreign keys under the same
 `BEGIN IMMEDIATE` transaction that writes the revision marker. A schema changed
 between inspection and registration is refused.
 
-A new database can be created with `alembic -x db=/path/to/new.sqlite3 upgrade hs_0005`.
+A new database can be created with `alembic -x db=/path/to/new.sqlite3 upgrade head`.
 Use an explicit path to avoid targeting the demonstration database. The application
 still validates the resulting schema at startup. Never use an unverified
 `stamp` or delete a populated database to resolve a mismatch.

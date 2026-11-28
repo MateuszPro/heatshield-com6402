@@ -1,7 +1,7 @@
 """Register an existing HeatShield SQLAlchemy database with Alembic.
 
 Checks SQLite integrity, foreign keys and the full schema before registering
-it. Recognised frozen schemas are registered at hs_0001 through hs_0005.
+it. Recognised frozen schemas are registered at hs_0001 through hs_0006.
 It does not rebuild tables or delete business records. Unknown or incompatible
 databases are rejected without being stamped. Current ORM metadata alone is not
 evidence that a released migration represents that schema.
@@ -14,16 +14,29 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from db_migrations.versions.hs_0001_initial_schema import BASELINE_DDL, revision as BASELINE_REVISION
-from db_migrations.versions.hs_0002_ai_suggestions import AI_SUGGESTIONS_DDL, revision as AI_REVISION
+from db_migrations.versions.hs_0001_initial_schema import (
+    BASELINE_DDL,
+    revision as BASELINE_REVISION,
+)
+from db_migrations.versions.hs_0002_ai_suggestions import (
+    AI_SUGGESTIONS_DDL,
+    revision as AI_REVISION,
+)
 from db_migrations.versions.hs_0003_database_integrity import (
-    CURRENT_DDL as INTEGRITY_DDL, revision as INTEGRITY_REVISION,
+    CURRENT_DDL as INTEGRITY_DDL,
+    revision as INTEGRITY_REVISION,
 )
 from db_migrations.versions.hs_0004_opening_hours_and_booking_indexes import (
-    CURRENT_DDL as HOURS_INDEX_DDL, revision as HOURS_INDEX_REVISION,
+    CURRENT_DDL as HOURS_INDEX_DDL,
+    revision as HOURS_INDEX_REVISION,
 )
 from db_migrations.versions.hs_0005_emergency_flags import (
-    CURRENT_DDL as EMERGENCY_FLAGS_DDL, revision as EMERGENCY_FLAGS_REVISION,
+    CURRENT_DDL as EMERGENCY_FLAGS_DDL,
+    revision as EMERGENCY_FLAGS_REVISION,
+)
+from db_migrations.versions.hs_0006_centre_archival import (
+    CURRENT_DDL as ARCHIVAL_DDL,
+    revision as ARCHIVAL_REVISION,
 )
 from scripts.migrate_legacy_database import _schema
 
@@ -39,6 +52,7 @@ def historical_revision(raw):
         (INTEGRITY_REVISION, INTEGRITY_DDL),
         (HOURS_INDEX_REVISION, HOURS_INDEX_DDL),
         (EMERGENCY_FLAGS_REVISION, EMERGENCY_FLAGS_DDL),
+        (ARCHIVAL_REVISION, ARCHIVAL_DDL),
     )
     for revision, definitions in recognised:
         with closing(sqlite3.connect(":memory:")) as reference:
@@ -57,7 +71,9 @@ def inspect_unversioned(raw):
         raise RuntimeError("Foreign key violations found; schema not stamped.")
     objects = raw.execute("SELECT type, name, sql FROM sqlite_schema").fetchall()
     if any(name == "alembic_version" for _kind, name, _sql in objects):
-        raise RuntimeError("An Alembic version table already exists; do not restamp it.")
+        raise RuntimeError(
+            "An Alembic version table already exists; do not restamp it."
+        )
     return objects, _schema(raw)
 
 
@@ -83,22 +99,30 @@ def adopt(path):
     def validate_registration(connection):
         # Alembic calls this under its BEGIN IMMEDIATE lock, in the same
         # transaction as stamping. A change since preflight cannot be adopted.
-        _objects, actual_schema = inspect_unversioned(connection.connection.driver_connection)
+        _objects, actual_schema = inspect_unversioned(
+            connection.connection.driver_connection
+        )
         if actual_schema != expected_schema:
-            raise RuntimeError("The database schema changed during registration; schema not stamped.")
+            raise RuntimeError(
+                "The database schema changed during registration; schema not stamped."
+            )
 
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.attributes["database_path"] = str(path)
     cfg.attributes["validated_stamp"] = True
     cfg.attributes["validate_registration"] = validate_registration
     command.stamp(cfg, revision)
-    print(f"Registered the verified frozen schema as Alembic {revision}. "
-          "Upgrade the same explicit database path separately; registration does not migrate data.")
+    print(
+        f"Registered the verified frozen schema as Alembic {revision}. "
+        "Upgrade the same explicit database path separately; registration does not migrate data."
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--database", required=True, help="Existing Flask SQLite database path")
+    parser.add_argument(
+        "--database", required=True, help="Existing Flask SQLite database path"
+    )
     options = parser.parse_args()
     adopt(options.database)
 

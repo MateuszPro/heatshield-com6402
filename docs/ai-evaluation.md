@@ -1013,7 +1013,8 @@ Cooling Centre A.
 - Neither error includes a stack trace or internal details, and all business
 rows are unchanged after each failure.
 - No booking is created automatically.
-- The manual update returns HTTP 200 and records one `request.updated` event.
+- The manual update returns HTTP 200, the stored priority is `high`, and one
+`request.updated` event is recorded against the request by the staff user.
 - The manual booking returns HTTP 201: Cooling Centre A has 4 active bookings,
 and one booking audit record is created (US10a).
 
@@ -1026,7 +1027,9 @@ and every business row, AI suggestion and audit row was unchanged.
 `ai_invalid_response`; the output was discarded, no suggestion was returned or
 saved, and nothing changed.
 - **Manual fallback (passed, automated).** After both failures, the manual
-update returned 200 and recorded one `request.updated` event. The manual booking
+update returned 200 and the stored priority became `high`, with no other field
+changed except `updated_at`; one `request.updated` event was recorded against
+the request by the staff user (before `medium`, after `high`). The manual booking
 returned 201: Cooling Centre A went from 3 to 4 active bookings (6 places left),
 with one `booking.created` audit record by the staff user. No AI suggestion
 exists for the request.
@@ -1041,9 +1044,13 @@ manual fallback after them, with complete before-and-after state checks. Each of
 these changes makes a test fail: adding the exception text to the 503 message,
 accepting an output with no `reason`, and saving a "not assessed" suggestion when
 the AI fails.
-- How staff see the failure is covered by an existing Django test (mocked
-Flask): `frontend/config/tests_ai_review.py::AIReviewTests::test_missing_description_and_ai_unavailability_offer_manual_fallback`
-shows "Continue managing the request manually" for `503 ai_unavailable`.
+- In Django, an existing test with mocked Flask
+(`frontend/config/tests_ai_review.py::AIReviewTests::test_missing_description_and_ai_unavailability_offer_manual_fallback`)
+covers a different failure: loading the saved suggestions for the request
+detail page fails with `503 ai_unavailable`, and the page shows "Continue
+managing the request manually". It does not cover generating a suggestion
+when the AI times out or returns an invalid output, which is what E10 tests in
+Flask.
 - This is also evidence for US10a (AI failure and manual fallback).
 
 ### Limitations
@@ -1051,6 +1058,8 @@ shows "Continue managing the request manually" for `503 ai_unavailable`.
 network timeout was used.
 - Only one invalid-output shape (a missing field) is evaluated here; other shapes
 are covered by `tests/test_ai_suggestions.py`.
+- No Django test yet shows what staff see when the generate action receives
+`503 ai_unavailable` or `502 ai_invalid_response`; this is tracked under US10a.
 
 An initial selection of evaluation results is needed before Sprint Review 1 on
 27 November; all ten cases are to be completed during Sprint 2.

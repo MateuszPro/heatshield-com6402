@@ -10,7 +10,7 @@ from django.contrib.auth.views import LoginView, LogoutView
 from django.urls import path
 
 from .ai_review import suggestion_action
-from .views import cooling_centres, home, request_create, request_detail, request_list
+from .views import cooling_centres, home, request_create, request_detail, request_list, centre_form, centre_action
 
 
 urlpatterns = [
@@ -38,4 +38,8 @@ urlpatterns = [
     path("requests/<int:request_id>/", request_detail, name="request-detail"),
     path("requests/<int:request_id>/ai/", suggestion_action, name="suggestion-action"),
     path("centres/", cooling_centres, name="centres"),
+    path("centres/new/", centre_form, name="centre-create"),
+    path("centres/<int:centre_id>/edit/", centre_form, name="centre-edit"),
+    path("centres/<int:centre_id>/reopen/", centre_action, {"operation": "reopen"}, name="centre-reopen"),
+    path("centres/<int:centre_id>/archive/", centre_action, {"operation": "archive"}, name="centre-archive"),
 ]

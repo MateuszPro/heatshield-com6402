@@ -13,6 +13,7 @@ import pytest
 from openapi_schema_validator import OAS30Validator, oas30_format_checker
 from openapi_spec_validator import OpenAPIV30SpecValidator
 
+from auth_helpers import staff_headers
 from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
@@ -249,6 +250,25 @@ def test_real_success_responses_match_every_documented_operation(
         identifiers={"booking_id": booking["id"]}, json={"status": "cancelled"},
     )
     call("/api/requests/{request_id}", "delete", identifiers=identifiers, status=204)
+    # Exercise the new centre operations with their independently granted permission.
+    centre_manager = staff_headers(app, "fictional-contract-manager", ["centres:write"])
+    managed = call("/api/centres", "post", status=201, headers=centre_manager,
+                   json={"name": "Fictional Managed Centre", "capacity": 2,
+                         "area": None, "opening_hours": "22:00-06:00"})
+    managed_ids = {"centre_id": managed["id"]}
+    assert managed["is_archived"] is False
+    call("/api/centres/{centre_id}", "patch", identifiers=managed_ids,
+         headers=centre_manager, json={"capacity": 3})
+    call("/api/centres/{centre_id}/close", "post", identifiers=managed_ids)
+    reopened = call("/api/centres/{centre_id}/reopen", "post", identifiers=managed_ids,
+                    headers=centre_manager, json={})
+    assert reopened["is_open"] is True and reopened["available_places"] == 3
+    call("/api/centres/{centre_id}/close", "post", identifiers=managed_ids)
+    call("/api/centres/{centre_id}", "delete", identifiers=managed_ids,
+         headers=centre_manager, status=204)
+    archived = call("/api/centres", query_string={"archived": "true"})
+    assert [row["id"] for row in archived] == [managed["id"]]
+    assert archived[0]["is_archived"] is True
     expected = {
         (path, method) for path, item in specification["paths"].items()
         for method in item if method in METHODS

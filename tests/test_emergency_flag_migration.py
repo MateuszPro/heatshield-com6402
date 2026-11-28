@@ -178,11 +178,12 @@ def test_upgraded_schema_matches_fresh_orm_and_fresh_alembic_and_passes_startup(
     tmp_path,
 ):
     upgrade(previous_database)
+    command.upgrade(migration_config(previous_database), "head")
     fresh_orm = tmp_path / "fictional_fresh_orm.sqlite3"
     app = create_app({"TESTING": True, "DATABASE": str(fresh_orm)})
     app.extensions["heatshield_engine"].dispose()
     fresh_alembic = tmp_path / "fictional_fresh_alembic.sqlite3"
-    upgrade(fresh_alembic)
+    command.upgrade(migration_config(fresh_alembic), "head")
 
     def business_schema(path):
         return {
@@ -201,6 +202,7 @@ def test_upgraded_schema_matches_fresh_orm_and_fresh_alembic_and_passes_startup(
 
 def test_the_migrated_database_works_with_the_api(previous_database):
     upgrade(previous_database)
+    command.upgrade(migration_config(previous_database), "head")
     from auth_helpers import staff_headers
 
     app = create_app(
@@ -293,7 +295,11 @@ def test_a_late_failure_rolls_back_schema_records_flags_and_revision(
     assert previous_database.read_bytes() == original_bytes
 
 
-def test_an_unversioned_current_schema_is_registered_at_hs0005(app, db_path):
+def test_an_unversioned_hs0005_schema_is_registered_at_hs0005(previous_database):
+    db_path = previous_database
+    upgrade(db_path)
+    with closing(sqlite3.connect(db_path)) as db, db:
+        db.execute("DROP TABLE alembic_version")
     adopt(db_path)
     assert query(db_path, "SELECT version_num FROM alembic_version") == [(REVISION,)]
 
