@@ -509,6 +509,38 @@ def test_a_stale_suggestion_can_be_rejected_and_asked_for_again(
     assert again.status_code == 201
 
 
+def test_a_stale_suggestion_can_still_be_edited(authorised_client, suggestion, request_id, db_path):
+    # Only approval checks the request; an edit never changes it.
+    authorised_client.patch(f"/api/requests/{request_id}", json={"description": "New details."})
+    before = read_request(authorised_client, request_id)
+
+    response = edit(authorised_client, suggestion["id"], {"priority": "high"})
+
+    assert response.status_code == 200
+    assert response.get_json()["staff_values"]["priority"] == "high"
+    assert read_request(authorised_client, request_id) == before
+    assert stored_suggestion(db_path, suggestion["id"])["status"] == "pending"
+
+
+@pytest.mark.parametrize("status", ["resolved", "cancelled"])
+def test_a_suggestion_for_a_closed_request_can_be_edited_and_rejected(
+    authorised_client, suggestion, request_id, db_path, status
+):
+    # Staff can still correct or close an outdated suggestion after the request
+    # is closed; neither action changes the request.
+    authorised_client.patch(f"/api/requests/{request_id}", json={"status": status})
+    before = read_request(authorised_client, request_id)
+
+    edited = edit(authorised_client, suggestion["id"], {"category": "practical_assistance"})
+    rejected = reject(authorised_client, suggestion["id"], {"reason": "Request closed."})
+
+    assert edited.status_code == 200
+    assert rejected.status_code == 200
+    assert rejected.get_json()["status"] == "rejected"
+    assert read_request(authorised_client, request_id) == before
+    assert stored_suggestion(db_path, suggestion["id"])["status"] == "rejected"
+
+
 # --- Booking after approval (US08b items 6, 7 and 9; evaluation case E03) ----
 
 

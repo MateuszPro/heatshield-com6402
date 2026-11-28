@@ -12,16 +12,20 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import URL
 
 from backend.heatshield_api import create_app
-from backend.heatshield_api.db import get_engine
+from backend.heatshield_api.db import get_engine, normalise_schema_sql
+from backend.heatshield_api.models import Base
 from scripts.stamp_current_schema import adopt
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BASELINE = "hs_0001"
 AI_REVISION = "hs_0002"
-HEAD = "hs_0003"  # Phase 1: capacity and request-choice storage constraints.
+INTEGRITY_REVISION = "hs_0003"
+CURRENT_REVISION = "hs_0004"  # Combined structured opening hours and booking indexes.
 
 
 def migration_config(path, directory=None):
@@ -37,19 +41,55 @@ def values(path, query):
         return connection.execute(query).fetchall()
 
 
-def test_alembic_initialises_empty_business_database(tmp_path):
+def single_head(config):
+    heads = ScriptDirectory.from_config(config).get_heads()
+    assert len(heads) == 1, f"Expected exactly one Alembic head, found {heads}"
+    return heads[0]
+
+
+def business_schema(path):
+    """Compare every stored schema object except Alembic's own metadata."""
+    return {
+        (kind, name): (table, normalise_schema_sql(sql) if sql else None)
+        for kind, name, table, sql in values(
+            path, "SELECT type,name,tbl_name,sql FROM sqlite_schema "
+            "WHERE tbl_name != 'alembic_version'",
+        )
+    }
+
+
+def test_alembic_upgrade_head_matches_current_orm_and_passes_startup_validation(tmp_path):
+    """Follow the real head; historical migration tests retain pinned targets."""
     path = tmp_path / "fresh.sqlite3"
-    command.upgrade(migration_config(path), "head")
-    assert values(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
+    config = migration_config(path)
+    head = single_head(config)
+    command.upgrade(config, "head")
+    assert values(path, "SELECT version_num FROM alembic_version") == [(head,)]
+
+    orm_path = tmp_path / "fresh_orm.sqlite3"
+    engine = create_engine(URL.create("sqlite+pysqlite", database=str(orm_path)))
+    try:
+        with engine.begin() as connection:
+            Base.metadata.create_all(connection)
+    finally:
+        engine.dispose()
+    assert business_schema(path) == business_schema(orm_path)
+
+    before_startup = path.read_bytes()
     app = create_app({"TESTING": True, "DATABASE": str(path)})
-    with app.app_context():
-        with get_engine().connect() as connection:
-            assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
-    app.extensions["heatshield_engine"].dispose()
+    try:
+        with app.app_context():
+            with get_engine().connect() as connection:
+                assert connection.exec_driver_sql("PRAGMA integrity_check").all() == [("ok",)]
+                assert connection.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    finally:
+        app.extensions["heatshield_engine"].dispose()
+    assert path.read_bytes() == before_startup, "Startup must validate without repairing the schema"
 
 
 def test_current_orm_database_is_stamped_without_data_changes(tmp_path):
     path = tmp_path / "current.sqlite3"
+    head = single_head(migration_config(path))
     app = create_app({"TESTING": True, "DATABASE": str(path)})
     app.extensions["heatshield_engine"].dispose()
     with sqlite3.connect(path) as connection:
@@ -59,7 +99,7 @@ def test_current_orm_database_is_stamped_without_data_changes(tmp_path):
     adopt(path)
     # A database created from the current models already has every table, so it
     # is registered at the latest revision, not at the baseline.
-    assert values(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
+    assert values(path, "SELECT version_num FROM alembic_version") == [(head,)]
     assert values(path, "SELECT name,capacity FROM cooling_centres") == before
     app = create_app({"TESTING": True, "DATABASE": str(path)})
     app.extensions["heatshield_engine"].dispose()
@@ -79,7 +119,7 @@ def test_unversioned_populated_database_requires_verified_stamp(tmp_path):
     app = create_app({"TESTING": True, "DATABASE": str(path)})
     app.extensions["heatshield_engine"].dispose()
     with pytest.raises(RuntimeError, match="unversioned"):
-        command.upgrade(migration_config(path), "head")
+        command.upgrade(migration_config(path), CURRENT_REVISION)
     assert values(path, "SELECT name FROM sqlite_schema WHERE name='alembic_version'") == []
 
 
@@ -90,7 +130,7 @@ def test_future_nullable_column_upgrade_preserves_existing_data(tmp_path):
     shutil.copytree(PROJECT_ROOT / "db_migrations", migration_dir)
     (migration_dir / "versions" / "hs_0099_example.py").write_text(
         'from alembic import op\nimport sqlalchemy as sa\n'
-        f'revision="hs_0099"\ndown_revision="{HEAD}"\n'
+        f'revision="hs_0099"\ndown_revision="{CURRENT_REVISION}"\n'
         'branch_labels=None\ndepends_on=None\n'
         'def upgrade():\n'
         '    with op.batch_alter_table("cooling_centres") as batch:\n'
@@ -104,7 +144,7 @@ def test_future_nullable_column_upgrade_preserves_existing_data(tmp_path):
     with sqlite3.connect(path) as connection:
         connection.execute("INSERT INTO cooling_centres (name,capacity) VALUES ('Fictional Centre', 7)")
         connection.commit()
-    command.upgrade(config, "head")
+    command.upgrade(config, "hs_0099")
     assert values(path, "SELECT name,capacity,example_notes FROM cooling_centres") == [
         ("Fictional Centre", 7, None)
     ]
@@ -126,9 +166,9 @@ def test_ai_suggestions_migration_keeps_existing_data_and_matches_the_models(tmp
     assert values(path, "SELECT name,capacity FROM cooling_centres") == [("Fictional Centre", 7)]
     assert values(path, "SELECT count(*) FROM ai_suggestions") == [(0,)]
     # Historical US08b remains reproducible; only the subsequent upgrade must
-    # match today's models and their stricter request/capacity constraints.
-    command.upgrade(config, "head")
-    assert values(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
+    # match today's models, including the combined hours/index migration.
+    command.upgrade(config, CURRENT_REVISION)
+    assert values(path, "SELECT version_num FROM alembic_version") == [(CURRENT_REVISION,)]
     assert values(path, "SELECT name,capacity FROM cooling_centres") == [("Fictional Centre", 7)]
     app = create_app({"TESTING": True, "DATABASE": str(path)})
     app.extensions["heatshield_engine"].dispose()
@@ -152,8 +192,8 @@ def test_pre_us08b_database_is_registered_at_baseline_then_upgraded(tmp_path):
 
     assert values(path, "SELECT version_num FROM alembic_version") == [(BASELINE,)]
     assert values(path, "SELECT name FROM sqlite_schema WHERE name='ai_suggestions'") == []
-    command.upgrade(migration_config(path), "head")
-    assert values(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
+    command.upgrade(migration_config(path), CURRENT_REVISION)
+    assert values(path, "SELECT version_num FROM alembic_version") == [(CURRENT_REVISION,)]
     assert values(path, "SELECT name,capacity FROM cooling_centres") == [("Fictional Centre", 7)]
     app = create_app({"TESTING": True, "DATABASE": str(path)})
     app.extensions["heatshield_engine"].dispose()
@@ -207,10 +247,22 @@ def test_pre_integrity_database_is_registered_at_historical_revision_then_upgrad
         "WHERE tbl_name != 'alembic_version' ORDER BY type,name",
     ) == old_schema
 
-    command.upgrade(config, "head")
-
-    assert values(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
+    # Keep the original full-record preservation check at its historical target.
+    command.upgrade(config, INTEGRITY_REVISION)
+    assert values(path, "SELECT version_num FROM alembic_version") == [(INTEGRITY_REVISION,)]
     assert {table: values(path, f"SELECT * FROM {table}") for table in tables} == before
+
+    command.upgrade(config, CURRENT_REVISION)
+    assert values(path, "SELECT version_num FROM alembic_version") == [(CURRENT_REVISION,)]
+    assert {table: values(path, f"SELECT * FROM {table}") for table in tables if table != "cooling_centres"} == {
+        table: rows for table, rows in before.items() if table != "cooling_centres"
+    }
+    # The hours representation changes only after hs_0003; reconstruct it
+    # independently while retaining the original complete centre-row assertion.
+    assert values(path, "SELECT id,name,capacity,is_open,area,"
+                  "CASE WHEN opens_at_minutes IS NULL THEN NULL ELSE "
+                  "printf('%02d:%02d-%02d:%02d',opens_at_minutes/60,opens_at_minutes%60,"
+                  "closes_at_minutes/60,closes_at_minutes%60) END FROM cooling_centres") == before["cooling_centres"]
     app = create_app({"TESTING": True, "DATABASE": str(path)})
     app.extensions["heatshield_engine"].dispose()
 

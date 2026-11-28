@@ -1,11 +1,10 @@
 """Register an existing HeatShield SQLAlchemy database with Alembic.
 
 Checks SQLite integrity, foreign keys and the full schema before registering
-it. A database matching current metadata is registered at the latest revision.
-Recognised historical schemas are registered at hs_0001 or hs_0002, as appropriate;
-run `alembic upgrade head` afterwards to apply outstanding migrations.
+it. Recognised frozen schemas are registered at hs_0001 through hs_0004.
 It does not rebuild tables or delete business records. Unknown or incompatible
-databases are rejected without being stamped.
+databases are rejected without being stamped. Current ORM metadata alone is not
+evidence that a released migration represents that schema.
 """
 
 import argparse
@@ -15,31 +14,34 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine
-from sqlalchemy.engine import URL
-from sqlalchemy.pool import NullPool
-
-from backend.heatshield_api.db import validate_current_schema
 from db_migrations.versions.hs_0001_initial_schema import BASELINE_DDL, revision as BASELINE_REVISION
 from db_migrations.versions.hs_0002_ai_suggestions import AI_SUGGESTIONS_DDL, revision as AI_REVISION
+from db_migrations.versions.hs_0003_database_integrity import (
+    CURRENT_DDL as INTEGRITY_DDL, revision as INTEGRITY_REVISION,
+)
+from db_migrations.versions.hs_0004_opening_hours_and_booking_indexes import (
+    CURRENT_DDL as HOURS_INDEX_DDL, revision as HOURS_INDEX_REVISION,
+)
 from scripts.migrate_legacy_database import _schema
 
-HEAD_REVISION = "head"
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def historical_revision(raw):
     """Recognise complete frozen schemas, including their indexes and triggers."""
     actual = _schema(raw)
-    with closing(sqlite3.connect(":memory:")) as reference:
-        for statement in BASELINE_DDL:
-            reference.execute(statement)
-        if actual == _schema(reference):
-            return BASELINE_REVISION
-        for statement in AI_SUGGESTIONS_DDL:
-            reference.execute(statement)
-        if actual == _schema(reference):
-            return AI_REVISION
+    recognised = (
+        (BASELINE_REVISION, BASELINE_DDL),
+        (AI_REVISION, BASELINE_DDL + AI_SUGGESTIONS_DDL),
+        (INTEGRITY_REVISION, INTEGRITY_DDL),
+        (HOURS_INDEX_REVISION, HOURS_INDEX_DDL),
+    )
+    for revision, definitions in recognised:
+        with closing(sqlite3.connect(":memory:")) as reference:
+            for statement in definitions:
+                reference.execute(statement)
+            if actual == _schema(reference):
+                return revision
     return None
 
 
@@ -64,17 +66,15 @@ def adopt(path):
     # database objects or alter data if the user selects the wrong file.
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as raw:
         raw.execute("BEGIN")  # Classify one consistent read-only snapshot.
-        objects, expected_schema = inspect_unversioned(raw)
+        _objects, expected_schema = inspect_unversioned(raw)
         revision = historical_revision(raw)
 
     if revision is None:
-        engine = create_engine(URL.create("sqlite+pysqlite", database=str(path)), poolclass=NullPool)
-        try:
-            with engine.connect() as conn:
-                validate_current_schema(conn, objects)
-        finally:
-            engine.dispose()
-        revision = HEAD_REVISION
+        raise RuntimeError(
+            "The database schema is incompatible or incomplete for registration: "
+            "no recognised frozen Alembic revision matches it. Schema not stamped. "
+            "Current ORM metadata may require an outstanding migration."
+        )
 
     def validate_registration(connection):
         # Alembic calls this under its BEGIN IMMEDIATE lock, in the same
@@ -88,11 +88,8 @@ def adopt(path):
     cfg.attributes["validated_stamp"] = True
     cfg.attributes["validate_registration"] = validate_registration
     command.stamp(cfg, revision)
-    if revision != HEAD_REVISION:
-        print(f"Registered the verified historical schema as Alembic {revision}. "
-              "Now run: python -m alembic -c alembic.ini upgrade head")
-    else:
-        print("Registered the verified HeatShield schema at the latest Alembic revision.")
+    print(f"Registered the verified frozen schema as Alembic {revision}. "
+          "Upgrade the same explicit database path separately; registration does not migrate data.")
 
 
 def main():

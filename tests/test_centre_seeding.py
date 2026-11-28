@@ -16,12 +16,12 @@ def test_seeding_does_not_create_duplicates(app):
 
         assert count == 3
         metadata = [tuple(row) for row in connection.execute(
-            "SELECT area, opening_hours FROM cooling_centres ORDER BY id"
+            "SELECT area, opens_at_minutes, closes_at_minutes FROM cooling_centres ORDER BY id"
         )]
         assert metadata == [
-            ("Bolton", "09:00-18:00"),
-            ("Farnworth", "08:00-20:00"),
-            ("Horwich", "10:00-17:00"),
+            ("Bolton", 540, 1080),
+            ("Farnworth", 480, 1200),
+            ("Horwich", 600, 1020),
         ]
 
 
@@ -30,9 +30,10 @@ def test_seed_preserves_existing_centre_metadata(app):
     with app.app_context():
         connection = get_db()
         connection.execute(
-            "INSERT INTO cooling_centres (name, capacity, is_open, area, opening_hours) "
-            "VALUES (?, ?, ?, ?, ?)",
-            ("Cooling Centre A", 4, 0, "Existing District", None),
+            "INSERT INTO cooling_centres "
+            "(name, capacity, is_open, area, opens_at_minutes, closes_at_minutes) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ("Cooling Centre A", 4, 0, "Existing District", None, None),
         )
         connection.commit()
         before = dict(connection.execute(

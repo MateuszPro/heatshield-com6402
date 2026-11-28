@@ -143,7 +143,7 @@ def test_rebuilt_schema_matches_fresh_alembic_schema(legacy_path, tmp_path):
     assert [row for row in after['schema'] if row[2] != 'ai_suggestions'] == before['schema']
     # The integrity revision changes only two table definitions, retaining data.
     before_integrity = after
-    command.upgrade(config, 'head')
+    command.upgrade(config, 'hs_0003')
     after_integrity = snapshot(legacy_path)
     assert {name: rows for name, rows in after_integrity['data'].items() if name != 'alembic_version'} == {
         name: rows for name, rows in before_integrity['data'].items() if name != 'alembic_version'
@@ -153,7 +153,7 @@ def test_rebuilt_schema_matches_fresh_alembic_schema(legacy_path, tmp_path):
         row for row in before_integrity['schema'] if row[:2] not in changed
     ]
     config.attributes['database_path'] = str(fresh)
-    command.upgrade(config, 'head')
+    command.upgrade(config, 'hs_0003')
     assert business_schema(legacy_path) == business_schema(fresh)
 
 
@@ -400,11 +400,13 @@ def test_competing_migrations_serialize_and_only_one_changes_data(legacy_path):
 def test_application_uses_migrated_records_and_new_fields(legacy_path):
     migration.migrate(legacy_path)
     # Documented path: the migrated baseline is upgraded before Flask starts,
-    # because startup requires the AI table and current integrity constraints.
+    # because startup requires the AI table and the complete current schema.
     config = Config(str(ROOT / 'alembic.ini'))
     config.attributes['database_path'] = str(legacy_path)
-    command.upgrade(config, 'head')
+    command.upgrade(config, 'hs_0003')
     assert query(legacy_path, 'SELECT version_num FROM alembic_version') == [('hs_0003',)]
+    command.upgrade(config, 'hs_0004')
+    assert query(legacy_path, 'SELECT version_num FROM alembic_version') == [('hs_0004',)]
     app = create_app({
         'TESTING': True, 'DATABASE': str(legacy_path),
         'API_JWT_SECRET': 'fictional-migration-test-secret-not-for-production',
