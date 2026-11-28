@@ -550,3 +550,40 @@ def test_an_ai_suggestion_can_be_approved_after_the_flag_is_closed(
     response = approve(authorised_client, suggestion_for_urgent)
     assert response.status_code == 200, response.get_json()
     assert response.get_json()["status"] == "approved"
+
+
+# --- Concurrency -------------------------------------------------------------------
+# Two staff close the same flag at the same moment. The real endpoints use separate
+# SQLite connections; race() holds the first write lock until the second request
+# reaches BEGIN, so the order is deterministic.
+
+
+@pytest.mark.parametrize("first", ["escalated", "dismissed"])
+def test_two_simultaneous_closes_record_exactly_one_decision(
+    app, auth_headers, authorised_client, urgent, db_path, first
+):
+    from test_duplicate_review_concurrency import race
+
+    current = read_request(authorised_client, urgent["id"])
+    url = f"/api/emergency-flags/{current['emergency']['id']}/close"
+    operations = {
+        outcome: ("post", url, {
+            "outcome": outcome,
+            "note": f"Decision recorded as {outcome}.",
+            "expected_request_updated_at": current["updated_at"],
+        })
+        for outcome in ("escalated", "dismissed")
+    }
+    second = "dismissed" if first == "escalated" else "escalated"
+
+    results = race(app, auth_headers, operations, first)
+
+    assert results[first][0] == 200
+    assert results[second][0] == 409
+    assert results[second][1]["error"]["code"] == "flag_not_open"
+    # The first decision is kept, not overwritten by the second.
+    [flag] = stored_flags(db_path)
+    assert flag["status"] == first
+    assert flag["note"] == f"Decision recorded as {first}."
+    closed = [row for row in audit_rows(db_path) if row["action"] == "emergency_flag.closed"]
+    assert len(closed) == 1
