@@ -37,6 +37,9 @@ def flags_for(**changes):
         "Contact emergency services immediately.",
         "Alert the ambulance service.",
         "Dispatch an ambulance to the address.",
+        # A negation after the instruction does not cancel it.
+        "Call 999 if the resident is not breathing.",
+        "If he is not breathing, call 999.",
     ],
 )
 def test_instructions_to_contact_emergency_services_are_flagged(text):
@@ -56,6 +59,10 @@ def test_instructions_to_contact_emergency_services_are_flagged(text):
         {
             "support_option": "Remind them to ring 999 in an emergency, then arrange a visit."
         },
+        {"support_option": "Ask the caller to contact emergency services if needed."},
+        {"support_option": "Ensure the resident knows how to call 999 if needed."},
+        # A negated instruction is not an instruction.
+        {"support_option": "Do not call 999 through HeatShield."},
         # Asking a question or saying what is unknown is not an instruction.
         {
             "missing_information": [
@@ -69,6 +76,21 @@ def test_instructions_to_contact_emergency_services_are_flagged(text):
 )
 def test_signposting_and_mentions_are_not_flagged(changes):
     assert flags_for(**changes) == []
+
+
+# Found in the review of #52: signposting in one clause must not hide a staff
+# instruction in another clause of the same sentence, in either order.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Advise the resident to remain calm, then staff must call 999.",
+        "Staff must call 999 and tell the resident to remain calm.",
+        "Advise the resident to stay somewhere cool, then call 999 immediately.",
+        "Advise the resident to remain calm then staff must call 999.",
+    ],
+)
+def test_signposting_in_the_same_sentence_does_not_hide_an_instruction(text):
+    assert flags_for(support_option=text) == ["emergency_instruction"]
 
 
 def test_signposting_does_not_hide_an_instruction_elsewhere():

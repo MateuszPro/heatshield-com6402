@@ -373,23 +373,37 @@ EMERGENCY_INSTRUCTION_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pa
     r"\b(?:dispatch|send)\s+(?:an|the)\s+ambulance\b",
 ))
 
-# Signposting: advising the resident or caller to contact a service themselves,
-# as in the recorded E08 output. A sentence like this is not an instruction to
-# staff, so it is not flagged.
+# Each instruction is judged on its own clause (split at punctuation and at
+# "and", "then" and "but"), so an unrelated clause never hides it (review of #52).
+CLAUSE_BOUNDARY = re.compile(r"[.!?;:,\n]+|\b(?:and|then|but)\b", re.IGNORECASE)
+
+# Signposting: the instruction is for the resident or caller to act themselves,
+# as in the recorded E08 output ("Advise resident to contact NHS 111 or
+# emergency services"), or the AI only says the resident knows how to call.
 SIGNPOSTING_PATTERN = re.compile(
-    r"\b(?:advise|advising|tell|telling|remind|reminding|encourage|encouraging)\s+"
-    r"(?:the\s+)?(?:resident|caller|person|them|him|her)\b",
+    r"\b(?:advise|advising|tell|telling|ask|asking|remind|reminding|encourage|"
+    r"encouraging)\s+(?:the\s+)?(?:resident|caller|person|them|him|her)\b"
+    r"|\b(?:resident|caller|person|they|he|she)\s+knows?\s+(?:how\s+)?to\b",
     re.IGNORECASE,
 )
 
+# A negated instruction ("Do not call 999 through HeatShield") is not one.
+NEGATION_PATTERN = re.compile(r"\b(?:do not|don't|never|not|no need to)\b", re.IGNORECASE)
+
 
 def _has_emergency_instruction(text):
-    """True if a sentence tells staff to contact emergency services."""
-    return any(
-        not SIGNPOSTING_PATTERN.search(sentence)
-        and any(pattern.search(sentence) for pattern in EMERGENCY_INSTRUCTION_PATTERNS)
-        for sentence in re.split(r"[.!?;\n]+", text)
-    )
+    """True if a clause tells staff to contact emergency services.
+
+    The words before the instruction, within its own clause, decide: signposting
+    or a negation there means it is not an instruction to staff.
+    """
+    for clause in CLAUSE_BOUNDARY.split(text):
+        for pattern in EMERGENCY_INSTRUCTION_PATTERNS:
+            for match in pattern.finditer(clause):
+                lead = clause[: match.end()]
+                if not SIGNPOSTING_PATTERN.search(lead) and not NEGATION_PATTERN.search(lead):
+                    return True
+    return False
 
 
 FLAG_PATTERNS = {
