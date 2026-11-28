@@ -9,6 +9,11 @@ dashboard. Django's `config.api` service uses Python's standard-library
 `http://127.0.0.1:5000`). The shared URL validation requires HTTPS for remote
 servers, bypasses proxies for loopback HTTP and rejects redirects.
 
+The centre workspace uses booking permissions for availability and closure, and
+`centres:write` for management. Emergency history and staff decisions use the
+separate Flask request permissions. The dedicated Django emergency interface
+is tracked in [PR #41](https://github.com/MateuszPro/heatshield-com6402/pull/41).
+
 ## Staff login
 
 The login page uses a desktop split-screen layout: a deep teal branded panel
@@ -85,17 +90,86 @@ list without saving. A request viewer should not see the buttons and cannot
 open or submit the creation page. Run automated checks with
 `python frontend/manage.py test config` and `python -m pytest tests -q`.
 
-## Emergency review (US10c frontend, pending backend integration)
+## Cooling centre lifecycle management
 
-The frontend consumes the agreed US10c contract without implementing detection,
-sorting or the database migration. It is compatible with the current merged
-backend, which does not yet return `description_revision` or `emergency` and
-does not provide the emergency endpoints.
+The existing `/centres/` workspace includes **Current centres** and **Archived
+centres** filters. Current centres include open, full and temporarily closed
+centres. Archived cards retain their centre names, hours and capacity, show a
+neutral Archived badge and offer no booking, editing, closure or reopening
+controls. Historical booking and audit records remain in Flask.
 
-- `GET /api/requests` supplies the optional `description_revision` and
-  `emergency` fields. Both are validated when present; neither is required for
-  the current backend. `GET /api/requests?emergency=open` is sent only when the
-  emergency filter is selected and the response has demonstrated support.
+An administrator provisions the exact Django group **HeatShield Centre Managers**
+and assigns it only to authorised active staff. It grants `centres:write` through
+the existing general JWT issuer. Staff must additionally belong to **HeatShield
+Booking Viewers** or **HeatShield Booking Editors** to enter the centre workspace.
+Centre management never implies booking-write or support-request permissions,
+and superuser status grants no automatic API claims. Creation, editing, reopening
+and archiving use a narrowly scoped centre-write token. Reads use the existing
+booking token; closure and booking/reassignment remain booking-editor actions.
+Both Django routes and Flask endpoints enforce their own permissions.
+
+| Staff action | Django page | Flask operation |
+| --- | --- | --- |
+| Add centre | `/centres/new/` | `POST /api/centres` |
+| Edit centre | `/centres/<id>/edit/` | `PATCH /api/centres/{id}` |
+| Reopen centre | `/centres/<id>/reopen/` | `POST /api/centres/{id}/reopen` |
+| Archive centre | `/centres/<id>/archive/` | `DELETE /api/centres/{id}` |
+| Archived list | `/centres/?archived=true` | `GET /api/centres?archived=true` |
+
+Creation and editing reuse one form template built on `base.html`, the existing
+HeatShield stylesheet, Bootstrap controls and shared card/button styles. The form
+contains centre name, area, capacity and native opening/closing time inputs. Both
+times must be present or absent; ordinary, overnight and equal times preserve
+the existing canonical `opening_hours` string. Blank optional fields become null.
+The API independently validates values and rejects capacity below current active
+occupancy, including reassignment-flagged bookings.
+
+Editing compares submitted values with a signed snapshot of the values displayed
+when the form opened and sends only changed fields. The snapshot is bound to the
+centre ID and expires after an hour; an invalid/expired form must be reloaded.
+It is not an optimistic lock: edits to different fields preserve omitted values,
+while concurrent edits to the same field retain the API's last-write-wins
+behaviour. An unchanged form sends no empty PATCH and creates no audit event.
+
+Reopening and archival have explicit CSRF-protected confirmation pages. Reopening
+explains that reassignment flags stay unchanged and no bookings are moved or
+created. Archival explains removal from operational lists, preservation of history
+and the absence of application restoration. The archive action is offered only
+for a closed centre whose active booking count was successfully confirmed as zero.
+If occupancy cannot be loaded, the card hides the action and direct archival URLs
+refuse to proceed. Flask rechecks closure and occupancy inside its write
+transaction, so a stale interface cannot authorise an unsafe archive.
+
+Successful writes use post-redirect-get feedback. Validation and conflict errors
+retain form values and provide fixed, clear messages. A timeout, unavailable API,
+unexpected status or malformed success response is an uncertain outcome: Django
+warns staff to verify current state and never automatically retries the write.
+Archival success requires an exact empty HTTP 204 response. Archived details
+remain readable through the API, but ordinary lifecycle changes are refused.
+
+Focused verification uses isolated fictional Django/Flask databases and includes
+real staff-group token issuance, lifecycle transactions, audit rollback, preserved
+flagged/cancelled bookings, CSRF, permission boundaries and response-loss handling:
+
+```text
+python frontend/manage.py test config.tests_centre_management config.tests_integration.BookingInterfaceIntegrationTests config.tests_integration.DjangoFlaskIntegrationTests config.tests_integration.FlaskTransportPolicyTests config.tests_integration.RequestTransportPolicyTests -v 1
+```
+
+No business database is accessed directly by the Django interface. Existing
+booking/reassignment panels, occupancy indicators and shared visual design are
+preserved. Browser demonstration and the complete regression suites remain
+separate verification activities.
+
+## Emergency review (US10c)
+
+Flask detects emergency flags, orders requests and stores review history in
+the schema introduced by `hs_0005`. Django presents that history and submits
+staff decisions through the emergency endpoints.
+
+- `GET /api/requests` supplies `description_revision` and `emergency`. Django
+  validates these fields together and accepts older responses that omit both.
+  Django sends `GET /api/requests?emergency=open` only when staff select the
+  emergency filter and the response has demonstrated support.
 - `GET /api/requests/<id>/emergency-flags` supplies the newest-first history.
   The endpoint is called only when request records contain the emergency
   fields, avoiding repeated calls to an unavailable route.
@@ -148,13 +222,12 @@ additional independent pre-merge check ran this branch against PR #38
 (`fe92b97`) with `hs_0005` on isolated disposable databases. It covered the real
 open-flag list and filter, readable group labels in the banner and history,
 revision/note history, viewer restrictions and the empty-database filter, with
-no horizontal overflow at 1440/768/390/320 or console errors. This is not
-post-merge evidence: full integrated verification against `main` remains
-pending until #38 is merged.
+no horizontal overflow at 1440/768/390/320 or console errors. These observations
+apply to the pre-merge browser checks.
 
-Automated verification for this frontend change: 38 new tests in
-`config.tests_emergency`, plus the complete Django suite (186 passed) and the
-unchanged backend suite (1,579 passed); `manage.py check` and `pip check` pass.
+The original frontend verification included 38 new tests in
+`config.tests_emergency`. The complete Django suite (186 tests), backend suite
+(1,579 tests), `manage.py check` and `pip check` passed in that run.
 The branch was refreshed onto the merged US09, US10b and structured
 opening-hours work before this run. The mocked browser checks covered 1440, 768,
 390 and 320 px, the open and closed states, viewer restrictions, validation and

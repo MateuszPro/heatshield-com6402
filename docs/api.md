@@ -15,8 +15,12 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | GET | `/api/requests/{id}/duplicate-candidates` | List possible duplicates | `requests:read` |
 | GET | `/api/requests/{id}/duplicate-reviews` | Read duplicate-review history | `requests:read` |
 | POST | `/api/requests/{id}/duplicate-reviews` | Record a staff duplicate decision | `requests:write` |
-| GET | `/api/centres` | List centres and availability | `bookings:read` |
-| GET | `/api/centres/{id}` | Read centre availability | `bookings:read` |
+| GET | `/api/centres` | List current centres, or archived history with `archived=true` | `bookings:read` |
+| POST | `/api/centres` | Create an open centre | `centres:write` |
+| GET | `/api/centres/{id}` | Read current or archived centre details | `bookings:read` |
+| PATCH | `/api/centres/{id}` | Partially update centre metadata and capacity | `centres:write` |
+| POST | `/api/centres/{id}/reopen` | Reopen a closed, unarchived centre | `centres:write` |
+| DELETE | `/api/centres/{id}` | Archive an eligible closed centre | `centres:write` |
 | POST | `/api/centres/{id}/close` | Close centre and flag active bookings | `bookings:write` |
 | GET | `/api/bookings` | List bookings | `bookings:read` |
 | POST | `/api/bookings` | Create a booking | `bookings:write` |
@@ -45,8 +49,9 @@ Django issues staff JWTs signed with the shared `HEATSHIELD_API_JWT_SECRET`. Fla
 | `HeatShield Request Editors` | `requests:read`, `requests:write` |
 | `HeatShield Booking Viewers` | `bookings:read` |
 | `HeatShield Booking Editors` | `bookings:read`, `bookings:write` |
+| `HeatShield Centre Managers` | `centres:write` |
 
-Combined membership grants permissions across both resources. An account does not receive these claims merely because it is a Django superuser. The server uses the verified JWT subject for audit attribution, never a staff ID supplied in JSON. Protected routes return `401 unauthenticated` for missing/invalid tokens and `403 forbidden` for insufficient permissions.
+Centre Managers need explicit Booking Viewer or Booking Editor membership to access the Django centre workspace. Centre management alone grants neither booking nor request permissions. Provision the exact group name through Django administration and assign it only to intended active staff. Combined membership grants the corresponding permissions. An account does not receive these claims merely because it is a Django superuser. The server uses the verified JWT subject for audit attribution, never a staff ID supplied in JSON. Protected routes return `401 unauthenticated` for missing/invalid tokens and `403 forbidden` for insufficient permissions.
 
 ## Request-body size
 
@@ -105,7 +110,71 @@ A request with an active booking cannot be deleted, changed from `cooling_space`
 
 ## Cooling centres and bookings
 
-Centres expose `id`, `name`, `area`, `opening_hours`, `capacity`, `is_open` and `available_places`. Capacity is derived from **active** bookings. Closed centres report zero available places. Opening hours are informational; `is_open` determines whether a new booking may be saved.
+Centres expose `id`, `name`, `area`, `opening_hours`, `capacity`, `is_open`,
+`available_places` and `is_archived`. Availability is derived from stored capacity
+and **active** bookings, including reassignment-flagged bookings. Closed and
+archived centres report zero available places. Internal minute columns and
+`deleted_at` are never returned. Opening hours remain informational and do not
+control operational closure or booking eligibility.
+
+`GET /api/centres` and `?archived=false` return non-archived centres, including
+closed centres. `?archived=true` returns archived centres only. Repeated, unknown
+or invalid filters return 400. Authorised detail reads retain access to archived
+centres so historical booking references remain meaningful.
+
+`POST /api/centres` requires a trimmed non-blank `name` (at most 100 characters)
+and integer `capacity` from 0 to 9223372036854775807. Optional `area` is trimmed
+text/null up to 100 characters; optional `opening_hours` uses the existing
+`HH:MM-HH:MM` parser, including overnight and equal times. Blank optional values
+normalise to null. Boolean, fractional, string and oversized capacities, invalid
+Unicode/NULs, malformed hours and unsupported fields are rejected. Clients cannot
+supply IDs, availability, archive timestamps or operational state. Names need not
+be unique. Creation returns 201, `Location`, and an open unarchived centre.
+
+```json
+{"name":"Fictional Community Centre","capacity":10,"area":"Bolton","opening_hours":"09:00-18:00"}
+```
+
+`PATCH /api/centres/{id}` accepts a non-empty subset of those four fields.
+Omitted fields stay unchanged and optional values may be cleared with null.
+Capacity cannot be below the active booking count (`409 centre_capacity_conflict`);
+cancelled bookings do not count. Capacity equal to occupancy, or zero for an
+empty centre, is valid. All validation occurs before mutation, and the occupancy
+check shares the write transaction. Genuine no-ops return 200 without an audit.
+Open and closed centres may be edited; archived centres may not.
+
+`POST /api/centres/{id}/reopen` accepts no body or `{}`. It rechecks capacity,
+returns 200 and leaves every booking, timestamp and reassignment flag unchanged.
+An already-open centre is a no-op. Reopening does not automatically resolve the
+reassignment queue or create or move bookings.
+
+`DELETE /api/centres/{id}` accepts no body or `{}` and archives only a closed
+centre with no active bookings. It returns an empty 204; repeated deletion of an
+archived centre is an unchanged 204. An open centre returns
+`409 centre_must_be_closed`; remaining active bookings return
+`409 centre_has_active_bookings`. Cancelled bookings and audit history are retained.
+An unknown centre returns 404. Editing, reopening or closing an archived centre
+returns `409 centre_archived`. Restoration and permanent deletion are not offered.
+
+All four management writes require `centres:write`; existing closure still
+requires `bookings:write`, and reads require `bookings:read`. Missing/invalid
+credentials produce 401 and insufficient claims produce 403, before body-size
+or value validation. Invalid IDs/bodies return 400, oversized authenticated
+requests return 413, and the existing private 500/503 and `X-Request-ID` contracts
+apply. Archived booking/reassignment destinations retain `409 centre_closed`.
+
+Creation, meaningful updates, reopening and archival record `centre.created`,
+`centre.updated`, `centre.reopened` and `centre.archived` in the same transaction
+as the change. Only approved capacity/hours/state values and changed name/area
+field names enter the audit, never those free-text values. Metadata-only updates
+use a null before-state and an after-state containing `changed_fields`. Rejected
+and no-op operations create no success events.
+
+Concurrent writes use the existing SQLite write lock. Metadata PATCH operations
+are partial updates with last-write-wins behaviour for the same changed field;
+there is no centre version token. Reload before editing when another staff member
+may have changed the record. Failed or uncertain writes are not automatically
+retried.
 
 Create a booking with:
 
@@ -117,7 +186,7 @@ The request must be visible, categorised as `cooling_space` and have status `ope
 
 `GET /api/bookings` accepts `request_id`, `centre_id` and `needs_reassignment=true|false` filters. `PATCH /api/bookings/{id}` accepts **exactly** `{"status":"cancelled"}`. Cancellation frees the place, preserves the historical booking row and does not automatically change request status. Repeated cancellation does not write a second audit event.
 
-`POST /api/centres/{id}/close` accepts no body or `{}`. It closes the centre and marks affected active bookings with `needs_reassignment=true`. Repeated closure is idempotent.
+`POST /api/centres/{id}/close` accepts no body or `{}`. It closes the centre and marks affected active bookings with `needs_reassignment=true`. Repeated closure is idempotent for non-archived centres.
 
 `POST /api/bookings/{id}/reassign` accepts **exactly**:
 
@@ -205,7 +274,7 @@ Errors use the usual shape: `400 invalid_request` (missing or unknown `outcome`,
 
 Staff close the flag first; the request's priority, status and bookings are never changed because of a flag.
 
-**Showing decisions.** Django shows the revision each decision covers. When `closed_for_revision` differs from the request's current `description_revision`, it says so, for example "This decision covers description version 1; the current description is version 2."
+**Showing decisions.** The API exposes the revision each decision covers. The dedicated Django emergency interface is tracked in [PR #41](https://github.com/MateuszPro/heatshield-com6402/pull/41). Its display contract calls for a message when `closed_for_revision` differs from the request's current `description_revision`, for example "This decision covers description version 1; the current description is version 2."
 
 **Details settled during implementation** (within the agreed contract):
 
@@ -261,7 +330,7 @@ These operational diagnostics are separate from the immutable business audit tra
 
 ## API documentation and validation
 
-`docs/openapi.json` describes the 26 implemented business/health operations,
+`docs/openapi.json` describes the 30 implemented business/health operations,
 including methods, parameters, public schemas, permission requirements and error
 responses. Its server URL is relative to the current origin. The documentation
 routes themselves are not business operations.

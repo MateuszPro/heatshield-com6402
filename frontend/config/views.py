@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.shortcuts import redirect, render
@@ -20,11 +21,12 @@ from .api import close_cooling_centre, create_booking, create_support_request
 from .api import close_emergency_flag, fetch_emergency_flags
 from .api import fetch_active_booking_request_ids, fetch_active_bookings, fetch_reassignment_bookings
 from .api import fetch_request, fetch_requests, reassign_booking, update_request_status
-from .api_tokens import EDITORS_GROUP, VIEWERS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP
+from .api_tokens import EDITORS_GROUP, VIEWERS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP, CENTRE_MANAGERS_GROUP
+from .api import archive_centre, create_centre, fetch_centre, reopen_centre, update_centre
 from .flask_client import FlaskAPIError, get_cooling_centres
 from .forms import (
     BookingForm, CloseCentreForm, EmergencyCloseForm, ReassignmentForm,
-    SupportRequestForm, CATEGORIES, PRIORITIES,
+    SupportRequestForm, CATEGORIES, PRIORITIES, CentreForm, CentreConfirmationForm,
 )
 
 
@@ -128,7 +130,14 @@ def home(request):
 
 @staff_member_required(login_url="login")
 def cooling_centres(request):
-    can_book = request.user.groups.filter(name=EDITORS_GROUP).exists()
+    if not request.user.groups.filter(name__in=(VIEWERS_GROUP, EDITORS_GROUP)).exists():
+        raise PermissionDenied("Booking read access has not been granted.")
+    can_manage_centres = request.user.groups.filter(name=CENTRE_MANAGERS_GROUP).exists()
+    archived_values = request.GET.getlist("archived")
+    if len(archived_values) > 1 or (archived_values and archived_values[0] not in ("true", "false")):
+        return render(request, "centres.html", {"error": "Choose Current centres or Archived centres."}, status=400)
+    archived = archived_values == ["true"]
+    can_book = request.user.groups.filter(name=EDITORS_GROUP).exists() and not archived
     can_view_requests = request.user.groups.filter(
         name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
     ).exists()
@@ -174,14 +183,14 @@ def cooling_centres(request):
             status = 400
 
     try:
-        centres = get_cooling_centres(request.user)
+        centres = get_cooling_centres(request.user, archived=True) if archived else get_cooling_centres(request.user)
     except FlaskAPIError:
         return render(
             request,
             "centres.html",
             {"centres": [], "error": "The cooling centre API is unavailable.",
              "booking_error": booking_error, "management_error": management_error,
-             "can_view_requests": can_view_requests},
+             "can_view_requests": can_view_requests, "can_manage_centres": can_manage_centres, "archived": archived},
             status=503,
         )
 
@@ -192,7 +201,7 @@ def cooling_centres(request):
     affected_bookings = None
     try:
         affected_bookings = _annotate_reassignment_bookings(
-            fetch_reassignment_bookings(request.user), centres
+            fetch_reassignment_bookings(request.user) if not archived else [], centres
         )
     except APIError as error:
         affected_bookings_error = "Affected bookings could not be loaded."
@@ -303,6 +312,7 @@ def cooling_centres(request):
             {
                 **centre,
                 "active_count": counts[centre["id"]],
+                "can_archive": not centre["is_open"] and centre.get("is_archived") is False and counts[centre["id"]] == 0,
                 "occupancy_percent": min(100, round(counts[centre["id"]] * 100 / centre["capacity"]))
                 if centre["capacity"] else 0,
             }
@@ -342,6 +352,7 @@ def cooling_centres(request):
          "affected_bookings_error": affected_bookings_error,
          "occupancy_error": occupancy_error,
          "can_view_requests": can_view_requests, "can_manage_bookings": can_book,
+         "can_manage_centres": can_manage_centres, "archived": archived,
          "available_centres": available, "eligible_requests": requests,
          "affected_bookings": affected_bookings,
          "reassignment_form": reassignment_form},
@@ -963,3 +974,141 @@ def request_detail(request, request_id):
         return redirect("request-detail", request_id=request_id)
 
     return render(request, "config/request_detail.html", context)
+
+
+_CENTRE_EDIT_SALT = "heatshield.centre-edit"
+_CENTRE_EDIT_FIELDS = ("name", "capacity", "area", "opening_hours")
+
+
+def _require_centre_management(user):
+    if not user.groups.filter(name=CENTRE_MANAGERS_GROUP).exists() or not user.groups.filter(
+        name__in=(VIEWERS_GROUP, EDITORS_GROUP)
+    ).exists():
+        raise PermissionDenied("Centre management and booking read access are required.")
+
+
+def _centre_error_message(error):
+    return {
+        "centre_capacity_conflict": "Capacity cannot be lower than the current number of active bookings.",
+        "centre_archived": "This centre is archived and cannot be changed or reopened.",
+        "centre_must_be_closed": "Close this centre before archiving it.",
+        "centre_has_active_bookings": "Active bookings remain. Resolve them before archiving this centre.",
+        "centre_not_found": "This cooling centre does not exist.",
+        "invalid_request": "Review the supplied centre values and try again.",
+        "forbidden": "Your staff account is not authorised to manage centres.",
+        "unauthenticated": "Centre authentication failed. Please sign in again.",
+    }.get(error.code, "Centre information is currently unavailable. Refresh before continuing.")
+
+
+def _centre_initial(record):
+    hours = record.get("opening_hours")
+    opens, closes = hours.split("-") if hours else ("", "")
+    values = {field: record.get(field) for field in _CENTRE_EDIT_FIELDS}
+    return {
+        **values, "opens_at": opens, "closes_at": closes,
+        "baseline": signing.dumps({"id": record["id"], "values": values}, salt=_CENTRE_EDIT_SALT),
+    }
+
+
+def _uncertain_centre_write(request):
+    messages.warning(request, "The centre operation could not be confirmed. Check the centre lists and details before trying again; the operation was not automatically retried.")
+    return redirect("centres")
+
+
+@staff_member_required(login_url="login")
+@require_http_methods(["GET", "POST"])
+def centre_form(request, centre_id=None):
+    _require_centre_management(request.user)
+    context = {
+        "editing": centre_id is not None,
+        "centre_id": centre_id,
+        "can_view_requests": request.user.groups.filter(
+            name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
+        ).exists(),
+    }
+    record = None
+    if centre_id is not None:
+        try:
+            record = fetch_centre(request.user, centre_id)
+            if record["is_archived"]:
+                raise APIError("centre_archived", "Archived", 409)
+        except APIError as error:
+            return render(request, "centre_form.html", {**context, "error": _centre_error_message(error)}, status=_status_for_api_error(error))
+    initial = _centre_initial(record) if record is not None else {}
+    baseline = None
+    if request.method == "POST" and record is not None:
+        try:
+            snapshot = signing.loads(request.POST.get("baseline", ""), salt=_CENTRE_EDIT_SALT, max_age=3600)
+            if snapshot["id"] != centre_id or set(snapshot["values"]) != set(_CENTRE_EDIT_FIELDS):
+                raise signing.BadSignature("Wrong centre snapshot")
+            baseline = snapshot["values"]
+        except (signing.BadSignature, KeyError, TypeError):
+            return render(request, "centre_form.html", {**context, "error": "This edit form has expired or changed. Reload the current centre before editing."}, status=400)
+    form = CentreForm(request.POST if request.method == "POST" else None, initial=initial)
+    status = 200
+    if request.method == "POST":
+        if form.is_valid():
+            values = form.api_values()
+            changes = {field: value for field, value in values.items() if baseline is None or value != baseline[field]}
+            try:
+                if record is None:
+                    create_centre(request.user, changes)
+                elif changes:
+                    update_centre(request.user, centre_id, changes)
+            except APIError as error:
+                if error.status >= 500:
+                    return _uncertain_centre_write(request)
+                form.add_error(None, _centre_error_message(error))
+                status = _status_for_api_error(error)
+            else:
+                messages.success(request, "Centre created." if record is None else "Centre changes saved." if changes else "No centre changes to save.")
+                return redirect("centres")
+        else:
+            status = 400
+    return render(request, "centre_form.html", {**context, "form": form}, status=status)
+
+
+@staff_member_required(login_url="login")
+@require_http_methods(["GET", "POST"])
+def centre_action(request, centre_id, operation):
+    _require_centre_management(request.user)
+    context = {
+        "operation": operation,
+        "centre_id": centre_id,
+        "can_view_requests": request.user.groups.filter(
+            name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
+        ).exists(),
+    }
+    try:
+        record = fetch_centre(request.user, centre_id)
+        context["centre"] = record
+        if record["is_archived"]:
+            raise APIError("centre_archived", "Archived", 409)
+        if operation == "archive":
+            if record["is_open"]:
+                raise APIError("centre_must_be_closed", "Open", 409)
+            active = fetch_active_bookings(request.user)
+            if any(booking["centre_id"] == centre_id for booking in active):
+                raise APIError("centre_has_active_bookings", "Occupied", 409)
+    except APIError as error:
+        return render(request, "centre_confirmation.html", {**context, "error": _centre_error_message(error)}, status=_status_for_api_error(error))
+    form = CentreConfirmationForm(request.POST if request.method == "POST" else None)
+    status = 200
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                if operation == "archive":
+                    archive_centre(request.user, centre_id)
+                else:
+                    reopen_centre(request.user, centre_id)
+            except APIError as error:
+                if error.status >= 500:
+                    return _uncertain_centre_write(request)
+                form.add_error(None, _centre_error_message(error))
+                status = _status_for_api_error(error)
+            else:
+                messages.success(request, "Centre archived. Historical bookings and audit records are preserved." if operation == "archive" else "Centre reopened. Existing reassignment flags are unchanged.")
+                return redirect("centres")
+        else:
+            status = 400
+    return render(request, "centre_confirmation.html", {**context, "form": form}, status=status)

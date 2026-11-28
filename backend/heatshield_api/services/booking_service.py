@@ -61,7 +61,7 @@ class BookingService:
             raise BookingError(
                 "centre_not_found", "Cooling centre does not exist.", 404
             )
-        if not centre.is_open:
+        if centre.deleted_at is not None or not centre.is_open:
             raise BookingError(
                 "centre_closed", "This cooling centre is closed.", 409
             )

@@ -19,6 +19,7 @@ VIEWERS_GROUP = "HeatShield Booking Viewers"
 EDITORS_GROUP = "HeatShield Booking Editors"
 REQUEST_VIEWERS_GROUP = "HeatShield Request Viewers"
 REQUEST_EDITORS_GROUP = "HeatShield Request Editors"
+CENTRE_MANAGERS_GROUP = "HeatShield Centre Managers"
 
 
 def issue_api_token(user):
@@ -51,6 +52,14 @@ def issue_request_token(user):
     )
 
 
+def issue_centre_token(user):
+    """Issue only centre-write access after checking the explicit staff group."""
+    permissions = _staff_permissions(user)
+    if "centres:write" not in permissions:
+        raise PermissionDenied("Centre management access has not been granted.")
+    return _sign_token(user, ["centres:write"])
+
+
 def _staff_permissions(user):
     """Validate staff identity and map explicit Django group membership."""
 
@@ -78,6 +87,9 @@ def _staff_permissions(user):
 
     elif REQUEST_VIEWERS_GROUP in groups:
         permissions.append("requests:read")
+
+    if CENTRE_MANAGERS_GROUP in groups:
+        permissions.append("centres:write")
 
     if not permissions:
         raise PermissionDenied("Staff API access has not been granted.")

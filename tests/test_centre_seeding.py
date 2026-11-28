@@ -10,14 +10,15 @@ def test_seeding_does_not_create_duplicates(app):
         seed_cooling_centres(get_session())
         seed_cooling_centres(get_session())
 
-        count = connection.execute(
-            "SELECT COUNT(*) FROM cooling_centres"
-        ).fetchone()[0]
+        count = connection.execute("SELECT COUNT(*) FROM cooling_centres").fetchone()[0]
 
         assert count == 3
-        metadata = [tuple(row) for row in connection.execute(
-            "SELECT area, opens_at_minutes, closes_at_minutes FROM cooling_centres ORDER BY id"
-        )]
+        metadata = [
+            tuple(row)
+            for row in connection.execute(
+                "SELECT area, opens_at_minutes, closes_at_minutes FROM cooling_centres ORDER BY id"
+            )
+        ]
         assert metadata == [
             ("Bolton", 540, 1080),
             ("Farnworth", 480, 1200),
@@ -36,18 +37,25 @@ def test_seed_preserves_existing_centre_metadata(app):
             ("Cooling Centre A", 4, 0, "Existing District", None, None),
         )
         connection.commit()
-        before = dict(connection.execute(
-            "SELECT * FROM cooling_centres WHERE name = ?", ("Cooling Centre A",)
-        ).fetchone())
+        before = dict(
+            connection.execute(
+                "SELECT * FROM cooling_centres WHERE name = ?", ("Cooling Centre A",)
+            ).fetchone()
+        )
 
         seed_cooling_centres(get_session())
         seed_cooling_centres(get_session())
 
-        after = dict(connection.execute(
-            "SELECT * FROM cooling_centres WHERE name = ?", ("Cooling Centre A",)
-        ).fetchone())
+        after = dict(
+            connection.execute(
+                "SELECT * FROM cooling_centres WHERE name = ?", ("Cooling Centre A",)
+            ).fetchone()
+        )
         assert after == before
-        assert connection.execute("SELECT COUNT(*) FROM cooling_centres").fetchone()[0] == 3
+        assert (
+            connection.execute("SELECT COUNT(*) FROM cooling_centres").fetchone()[0]
+            == 3
+        )
 
 
 def test_seed_command_creates_centres(app):
@@ -60,8 +68,26 @@ def test_seed_command_creates_centres(app):
 
     # Check that the command added three centres.
     with app.app_context():
-        count = get_db().execute(
-            "SELECT COUNT(*) FROM cooling_centres"
-        ).fetchone()[0]
+        count = get_db().execute("SELECT COUNT(*) FROM cooling_centres").fetchone()[0]
 
     assert count == 3
+
+
+def test_reseeding_never_restores_or_duplicates_archived_centres(app, client, db_path):
+    """A seed name remains reserved by its retained historical centre record."""
+    from auth_helpers import staff_headers
+    from db_helpers import database_state
+
+    with app.app_context():
+        seed_cooling_centres(get_session())
+    response = client.delete(
+        "/api/centres/3",
+        headers=staff_headers(app, "fictional-centre-manager", ["centres:write"]),
+    )
+    assert response.status_code == 204
+    before = database_state(db_path)
+    assert before["cooling_centres"][2]["deleted_at"] is not None
+    with app.app_context():
+        seed_cooling_centres(get_session())
+        seed_cooling_centres(get_session())
+    assert database_state(db_path) == before

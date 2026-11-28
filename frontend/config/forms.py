@@ -341,3 +341,62 @@ class ReassignmentForm(forms.Form):
                     "aria-invalid": "true",
                     "aria-describedby": f"id_{name}_error",
                 })
+
+
+class CentreForm(forms.Form):
+    """One form for centre creation/editing; the API remains authoritative."""
+
+    name = forms.CharField(label="Centre name", max_length=100)
+    area = forms.CharField(label="Area", max_length=100, required=False)
+    capacity = forms.IntegerField(min_value=0, max_value=9223372036854775807)
+    opens_at = forms.TimeField(
+        label="Opening time", required=False, input_formats=["%H:%M"],
+        widget=forms.TimeInput(format="%H:%M", attrs={"type": "time", "step": "60"}),
+    )
+    closes_at = forms.TimeField(
+        label="Closing time", required=False, input_formats=["%H:%M"],
+        widget=forms.TimeInput(format="%H:%M", attrs={"type": "time", "step": "60"}),
+    )
+    baseline = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs["class"] = "form-control"
+        if self.is_bound:
+            for name in self.errors:
+                if name in self.fields:
+                    self.fields[name].widget.attrs.update({
+                        "aria-invalid": "true", "aria-describedby": f"id_{name}_error",
+                    })
+
+    def clean(self):
+        values = super().clean()
+        for name in ("name", "area"):
+            if name in values:
+                try:
+                    values[name].encode("utf-8")
+                except UnicodeEncodeError:
+                    self.add_error(name, "Enter valid Unicode text.")
+        if bool(values.get("opens_at")) != bool(values.get("closes_at")):
+            missing = "closes_at" if values.get("opens_at") else "opens_at"
+            self.add_error(missing, "Provide both opening and closing times, or leave both blank.")
+        return values
+
+    def api_values(self):
+        """Build the existing canonical string/null public API representation."""
+        opens, closes = self.cleaned_data["opens_at"], self.cleaned_data["closes_at"]
+        return {
+            "name": self.cleaned_data["name"],
+            "capacity": self.cleaned_data["capacity"],
+            "area": self.cleaned_data["area"] or None,
+            "opening_hours": f"{opens:%H:%M}-{closes:%H:%M}" if opens is not None else None,
+        }
+
+
+class CentreConfirmationForm(forms.Form):
+    confirm = forms.BooleanField(
+        label="I confirm this action", required=True,
+        error_messages={"required": "Confirm this centre action before continuing."},
+        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    )

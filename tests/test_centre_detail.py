@@ -40,7 +40,7 @@ def test_centre_detail_matches_list_without_changing_records(app, authorised_cli
     assert response.status_code == 200
     assert response.get_json() == next(centre for centre in listed if centre["id"] == centre_id)
     assert set(response.get_json()) == {
-        "id", "name", "area", "opening_hours", "capacity", "is_open", "available_places",
+        "id", "name", "area", "opening_hours", "capacity", "is_open", "available_places", "is_archived",
     }
     if centre_id == 3:
         assert response.get_json()["is_open"] is False
