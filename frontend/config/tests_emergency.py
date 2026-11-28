@@ -206,6 +206,12 @@ class RequestDetailEmergencyTests(InterfaceTestBase):
         ):
             return self.client.get(self.detail_url)
 
+    def test_request_detail_and_emergency_history_are_never_cached(self):
+        page = self.get_detail(record(emergency=emergency_flag()), [emergency_flag()])
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("no-store", page.headers["Cache-Control"])
+        self.assertIn("private", page.headers["Cache-Control"])
+
     def test_open_flag_banner_shows_required_wording_groups_revision_and_history(self):
         open_flag = emergency_flag()
         old_flag = emergency_flag(
@@ -409,6 +415,7 @@ class EmergencyDecisionTests(InterfaceTestBase):
         response, close = self.post_close(note="   ")
         self.assertEqual(response.status_code, 400)
         self.assertContains(response, "Enter a staff note.", status_code=400)
+        self.assertIn("no-store", response.headers["Cache-Control"])
         close.assert_not_called()
 
     def test_note_over_500_characters_is_rejected_without_calling_api(self):
@@ -537,9 +544,55 @@ class EmergencyDecisionTests(InterfaceTestBase):
             'value="2026-11-27T12:00:00.000Z"',
             status_code=409,
         )
+        self.assertIn("no-store", response.headers["Cache-Control"])
         # The decision is never retried; the editor must submit it again.
         self.assertEqual(close.call_count, 1)
         self.assertGreaterEqual(fetch.call_count, 2)
+
+    def test_request_changed_with_replacement_flag_does_not_retarget_the_note(self):
+        original = record(emergency=emergency_flag(id=4))
+        replacement = record(
+            emergency=emergency_flag(id=5, raised_for_revision=2),
+            updated_at="2026-11-27T12:00:00.000Z",
+            description_revision=3,
+        )
+        data = {
+            "action": "close_emergency",
+            "flag_id": "4",
+            "outcome": "escalated",
+            "note": "Fictional staff note kept.",
+            "expected_request_updated_at": REQUEST_TIMESTAMP,
+        }
+        with (
+            patch(
+                "config.views.fetch_request",
+                side_effect=[original, replacement, replacement],
+            ),
+            patch(
+                "config.views.fetch_emergency_flags",
+                side_effect=[
+                    [emergency_flag(id=4)],
+                    [emergency_flag(id=5, raised_for_revision=2)],
+                    [emergency_flag(id=5, raised_for_revision=2)],
+                ],
+            ),
+            patch(
+                "config.views.close_emergency_flag",
+                side_effect=APIError("request_changed", "rejected", 409),
+            ) as close,
+        ):
+            response = self.client.post(self.detail_url, data, follow=True)
+
+        self.assertContains(
+            response, "The emergency flag you reviewed is no longer open."
+        )
+        self.assertContains(response, "Your staff note and decision were not saved.")
+        self.assertContains(response, "replacement emergency flag")
+        self.assertNotContains(response, "Fictional staff note kept.")
+        self.assertContains(response, "Emergency flag #5")
+        self.assertContains(response, 'name="flag_id" value="5"')
+        self.assertEqual(close.call_count, 1)
+        self.assertIn("no-store", response.headers["Cache-Control"])
 
     def test_resubmission_after_request_changed_uses_the_new_version(self):
         newer = record(

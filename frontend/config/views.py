@@ -11,6 +11,7 @@ from django.core.paginator import Paginator
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .ai_review import suggestion_context
@@ -773,6 +774,7 @@ def request_create(request):
 
 
 @staff_member_required(login_url="login")
+@never_cache
 def request_detail(request, request_id):
     _require_request_access(request.user)
     try:
@@ -880,17 +882,22 @@ def request_detail(request, request_id):
                     latest["created_display"] = _uk_timestamp(latest["created_at"])
                     latest["updated_display"] = _uk_timestamp(latest["updated_at"])
                     refreshed = _emergency_context(request, latest, can_edit)
-                    if not refreshed["emergency_open"]:
+                    refreshed_flag = refreshed["emergency_open"]
+                    if (
+                        not refreshed_flag
+                        or refreshed_flag["id"] != submitted.cleaned_data["flag_id"]
+                    ):
                         messages.warning(
                             request,
-                            "The request changed and the emergency flag is no longer "
-                            "open. The latest request information is shown instead; "
-                            "the staff note was not saved.",
+                            "The emergency flag you reviewed is no longer open. "
+                            "Your staff note and decision were not saved. Review the "
+                            "latest request and any replacement emergency flag before "
+                            "deciding again.",
                         )
                         return redirect("request-detail", request_id=request_id)
                     context.update({"record": latest, **refreshed})
                     context["emergency_form"] = EmergencyCloseForm(initial={
-                        "flag_id": refreshed["emergency_open"]["id"],
+                        "flag_id": refreshed_flag["id"],
                         "outcome": submitted.cleaned_data["outcome"],
                         "note": submitted.cleaned_data["note"],
                         "expected_request_updated_at": latest["updated_at"],
