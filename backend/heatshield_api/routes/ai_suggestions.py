@@ -515,7 +515,8 @@ def approve_ai_suggestion(suggestion_id):
         if error:
             return error
         # US10c: a person must review an open emergency flag before any approval.
-        # Checked first, inside this write transaction, as the most urgent problem.
+        # Checked inside this write transaction, before the other approval rules,
+        # as the most urgent problem.
         if has_open_flag(session, support_request.id):
             return emergency_review_required("approving an AI suggestion")
         approved = {field: effective(row, field) for field in ("category", "priority")}
