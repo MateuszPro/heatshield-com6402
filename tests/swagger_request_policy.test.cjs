@@ -257,3 +257,47 @@ test('URL normalisation still applies public-operation credential stripping', as
   });
   assert.deepEqual(observed, { url: 'http://127.0.0.1:5000/api/health', hasAuthorization: false });
 });
+
+// Follow the checked-in contract for the new centre-management operations.
+const centreSpecification = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'openapi.json'), 'utf8'));
+const centreOperations = [];
+for (const [route, item] of Object.entries(centreSpecification.paths)) {
+  if (!route.startsWith('/api/centres')) continue;
+  for (const method of ['get', 'post', 'patch', 'delete']) {
+    if (!item[method]) continue;
+    const operation = item[method];
+    const parameters = [...(item.parameters || []), ...(operation.parameters || [])].map(parameter =>
+      parameter.$ref ? centreSpecification.components.parameters[parameter.$ref.split('/').pop()] : parameter);
+    centreOperations.push({ path: route, method,
+      protected: Boolean((operation.security || centreSpecification.security).length),
+      query: parameters.filter(parameter => parameter.in === 'query').map(parameter => parameter.name) });
+  }
+}
+for (const [method, route] of [
+  ['POST', '/api/centres'], ['PATCH', '/api/centres/7'],
+  ['POST', '/api/centres/7/reopen'], ['DELETE', '/api/centres/7'],
+  ['GET', '/api/centres?archived=true'],
+]) {
+  test(`real Swagger transport permits documented centre lifecycle ${method} ${route}`, async () => {
+    const apply = require(path.join(swaggerDirectory, 'request_policy.js')).createInterceptor(
+      { url: '/api/openapi.json', interactive: true, operations: centreOperations }, locationHref);
+    let sends = 0;
+    await transport({ url: route, method,
+      headers: { Authorization: fictionalAuthorization, Cookie: 'fictional=value', 'Content-Type': 'application/json' },
+      body: method === 'GET' ? undefined : '{}', requestInterceptor: apply,
+      userFetch: async (target, request) => {
+        sends++;
+        assert.equal(new URL(target, locationHref).origin, new URL(locationHref).origin);
+        assert.equal(request.method, method);
+        assert.equal(headerValue(request.headers, 'Authorization'), fictionalAuthorization);
+        assert.equal(headerValue(request.headers, 'Cookie'), undefined);
+        assert.equal(request.credentials, 'omit');
+        assert.equal(request.redirect, 'error');
+        return response();
+      },
+    });
+    assert.equal(sends, 1);
+    assert.throws(() => apply({ url: 'https://example.invalid' + route, method, headers: {} }));
+    assert.throws(() => apply({ url: route.split('?')[0] + '?configUrl=https://example.invalid', method, headers: {} }));
+  });
+}

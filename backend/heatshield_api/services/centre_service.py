@@ -1,102 +1,235 @@
-
-
-# This service manages cooling centres and their availability.
-# It calculates free places using capacity and active bookings.
-# Authorised staff can close a centre when it becomes unavailable.
-# Closing a centre flags affected bookings for manual reassignment.
-# Existing bookings are preserved and never moved automatically.
-# SQLAlchemy transactions save centre changes and audit records
-# together, preventing partially completed operations.
-
-
-
+"""Centre lifecycle and derived availability under the shared SQLite write lock."""
 
 from sqlalchemy import func, select
 
-from backend.timestamps import next_version
+from backend.timestamps import next_version, utc_now
 
+from ..centre_validation import clean_centre_values
 from ..db import get_session, transaction
+from ..errors import ApplicationError
 from ..models import Booking, CoolingCentre
 from ..representations import centre_response
 from .audit_service import record_audit_event
-from .booking_service import BookingError
 
 
-def _read_centres(session, centre_id=None):
-    """Use one representation for centre lists, details and closure responses."""
+def _read_centres(session, centre_id=None, *, archived=False):
+    """Keep historical detail reads while filtering operational lists explicitly."""
     statement = (
         select(CoolingCentre, func.count(Booking.id))
-        .outerjoin(Booking, (Booking.centre_id == CoolingCentre.id)
-                   & (Booking.status == "active"))
+        .outerjoin(
+            Booking,
+            (Booking.centre_id == CoolingCentre.id) & (Booking.status == "active"),
+        )
         .group_by(CoolingCentre.id)
         .order_by(CoolingCentre.id)
     )
     if centre_id is not None:
         statement = statement.where(CoolingCentre.id == centre_id)
+    else:
+        statement = statement.where(
+            CoolingCentre.deleted_at.is_not(None)
+            if archived
+            else CoolingCentre.deleted_at.is_(None)
+        )
     return [
         centre_response(
             centre,
-            available_places=max(0, centre.capacity - active_count) if centre.is_open else 0,
+            available_places=(
+                max(0, centre.capacity - active_count)
+                if centre.is_open and centre.deleted_at is None
+                else 0
+            ),
         )
         for centre, active_count in session.execute(statement)
     ]
 
 
-class CentreService:
-    """Manage centre availability and atomic closure."""
+def _require_centre(session, centre_id, *, mutable=False):
+    centre = session.get(CoolingCentre, centre_id)
+    if centre is None:
+        raise ApplicationError(
+            "centre_not_found", "Cooling centre does not exist.", 404
+        )
+    if mutable and centre.deleted_at is not None:
+        raise ApplicationError(
+            "centre_archived", "This cooling centre is archived.", 409
+        )
+    return centre
 
-    def list_centres(self):
-        """Return all centres with availability derived from active bookings."""
+
+def _active_count(session, centre_id):
+    """Flagged active bookings still occupy a place; cancelled bookings do not."""
+    return session.scalar(
+        select(func.count(Booking.id)).where(
+            Booking.centre_id == centre_id, Booking.status == "active"
+        )
+    )
+
+
+def _require_sufficient_capacity(session, centre_id, capacity):
+    if capacity < _active_count(session, centre_id):
+        raise ApplicationError(
+            "centre_capacity_conflict",
+            "Capacity cannot be below the number of active bookings.",
+            409,
+        )
+
+
+class CentreService:
+    """Own each lifecycle transaction, including its business audit events."""
+
+    def list_centres(self, *, archived=False):
         session = get_session()
         with transaction(session, write=False):
-            return _read_centres(session)
+            return _read_centres(session, archived=archived)
 
     def get_centre(self, centre_id):
-        """Read one centre and its availability without changing stored data."""
         session = get_session()
         with transaction(session, write=False):
-            centres = _read_centres(session, centre_id)
-            if not centres:
-                raise BookingError(
-                    "centre_not_found", "Cooling centre does not exist.", 404
+            _require_centre(session, centre_id)
+            return _read_centres(session, centre_id)[0]
+
+    def create_centre(self, data):
+        values = clean_centre_values(data, creating=True)
+        session = get_session()
+        with transaction(session, write=True):
+            centre = CoolingCentre(**values, is_open=True)
+            session.add(centre)
+            session.flush()
+            changed_fields = ["name"]
+            if centre.area is not None:
+                changed_fields.append("area")
+            record_audit_event(
+                session,
+                action="centre.created",
+                entity_type="cooling_centre",
+                entity_id=centre.id,
+                before=None,
+                after={
+                    "capacity": centre.capacity,
+                    "opening_hours": centre.opening_hours,
+                    "is_open": True,
+                    "changed_fields": sorted(changed_fields),
+                },
+            )
+            return _read_centres(session, centre.id)[0]
+
+    def update_centre(self, centre_id, data):
+        values = clean_centre_values(data)
+        session = get_session()
+        with transaction(session, write=True):
+            centre = _require_centre(session, centre_id, mutable=True)
+            if "capacity" in values:
+                _require_sufficient_capacity(session, centre_id, values["capacity"])
+            changed = {
+                key: value
+                for key, value in values.items()
+                if getattr(centre, key) != value
+            }
+            if not changed:
+                return _read_centres(session, centre_id)[0]
+            approved = {key for key in changed if key in {"capacity", "opening_hours"}}
+            before = {key: getattr(centre, key) for key in approved}
+            after = {key: changed[key] for key in approved}
+            private = sorted(set(changed) & {"name", "area"})
+            if private:
+                after["changed_fields"] = private
+            for field, value in changed.items():
+                setattr(centre, field, value)
+            session.flush()
+            record_audit_event(
+                session,
+                action="centre.updated",
+                entity_type="cooling_centre",
+                entity_id=centre_id,
+                before=before or None,
+                after=after,
+            )
+            return _read_centres(session, centre_id)[0]
+
+    def reopen_centre(self, centre_id):
+        session = get_session()
+        with transaction(session, write=True):
+            centre = _require_centre(session, centre_id, mutable=True)
+            if centre.is_open:
+                return _read_centres(session, centre_id)[0]
+            _require_sufficient_capacity(session, centre_id, centre.capacity)
+            centre.is_open = True
+            session.flush()
+            record_audit_event(
+                session,
+                action="centre.reopened",
+                entity_type="cooling_centre",
+                entity_id=centre_id,
+                before={"is_open": False},
+                after={"is_open": True},
+            )
+            return _read_centres(session, centre_id)[0]
+
+    def archive_centre(self, centre_id):
+        session = get_session()
+        with transaction(session, write=True):
+            centre = _require_centre(session, centre_id)
+            if centre.deleted_at is not None:
+                return
+            if centre.is_open:
+                raise ApplicationError(
+                    "centre_must_be_closed",
+                    "Close this cooling centre before archiving it.",
+                    409,
                 )
-            return centres[0]
+            if _active_count(session, centre_id):
+                raise ApplicationError(
+                    "centre_has_active_bookings",
+                    "Active bookings must be cancelled or reassigned before archival.",
+                    409,
+                )
+            centre.deleted_at = utc_now()
+            session.flush()
+            record_audit_event(
+                session,
+                action="centre.archived",
+                entity_type="cooling_centre",
+                entity_id=centre_id,
+                before={"deleted_at": None},
+                after={"deleted_at": centre.deleted_at},
+            )
 
     def close_centre(self, centre_id):
-        """Close a centre and flag affected bookings without altering history."""
+        """Preserve closure and flag only newly affected bookings for reassignment."""
         session = get_session()
-        # Serialise closure with arrivals, reassignment and cancellation.
-        # A later audit error also rolls back every earlier change and event.
         with transaction(session, write=True):
-            centre = session.get(CoolingCentre, centre_id)
-            if centre is None:
-                raise BookingError(
-                    "centre_not_found", "Cooling centre does not exist.", 404
-                )
+            centre = _require_centre(session, centre_id, mutable=True)
             if not centre.is_open:
                 return _read_centres(session, centre_id)[0]
-
             centre.is_open = False
             session.flush()
             record_audit_event(
-                session, action="centre.closed", entity_type="cooling_centre",
-                entity_id=centre_id, before={"is_open": True},
+                session,
+                action="centre.closed",
+                entity_type="cooling_centre",
+                entity_id=centre_id,
+                before={"is_open": True},
                 after={"is_open": False},
             )
-
-            # Only newly flagged active rows receive a new timestamp and event.
-            affected = session.scalars(select(Booking).where(
-                Booking.centre_id == centre_id,
-                Booking.status == "active",
-                Booking.needs_reassignment.is_(False),
-            ).order_by(Booking.id)).all()
+            affected = session.scalars(
+                select(Booking)
+                .where(
+                    Booking.centre_id == centre_id,
+                    Booking.status == "active",
+                    Booking.needs_reassignment.is_(False),
+                )
+                .order_by(Booking.id)
+            ).all()
             for booking in affected:
                 booking.needs_reassignment = True
                 booking.updated_at = next_version(booking.updated_at)
                 session.flush()
                 record_audit_event(
-                    session, action="booking.reassignment_required",
-                    entity_type="booking", entity_id=booking.id,
+                    session,
+                    action="booking.reassignment_required",
+                    entity_type="booking",
+                    entity_id=booking.id,
                     before={"centre_id": centre_id, "needs_reassignment": False},
                     after={"centre_id": centre_id, "needs_reassignment": True},
                 )

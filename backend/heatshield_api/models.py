@@ -1,4 +1,3 @@
-
 """Defines the SQLAlchemy models used by the Flask API.
 
 The six models represent support requests, cooling centres,
@@ -8,16 +7,30 @@ Database constraints help prevent invalid or inconsistent data.
 Django staff accounts are stored in a separate database.
 """
 
-
-
-
 from __future__ import annotations
 
 import re
 
-from sqlalchemy import Boolean, CheckConstraint, DDL, ForeignKey, Index, Integer, Text, UniqueConstraint, event, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DDL,
+    ForeignKey,
+    Index,
+    Integer,
+    Text,
+    UniqueConstraint,
+    event,
+    text,
+)
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column,
+    relationship,
+    validates,
+)
 
 from .sqlite_integrity import AUDIT_HISTORY_TRIGGERS, DUPLICATE_REVIEW_HISTORY_TRIGGERS
 
@@ -26,9 +39,9 @@ class SQLiteBoolean(Boolean):
     """Combine Python boolean conversion with SQLite INTEGER storage."""
 
 
-@compiles(SQLiteBoolean, 'sqlite')
+@compiles(SQLiteBoolean, "sqlite")
 def compile_sqlite_boolean(_type, _compiler, **_kwargs):
-    return 'INTEGER'
+    return "INTEGER"
 
 
 def optional_text(value, field, max_length):
@@ -36,28 +49,32 @@ def optional_text(value, field, max_length):
     if value is None:
         return None
     if type(value) is not str:
-        raise ValueError(f'{field} must be text or null.')
+        raise ValueError(f"{field} must be text or null.")
     value = value.strip()
     if len(value) > max_length:
-        raise ValueError(f'{field} must be {max_length} characters or fewer.')
-    if '\x00' in value:
-        raise ValueError(f'{field} must not contain null characters.')
+        raise ValueError(f"{field} must be {max_length} characters or fewer.")
+    if "\x00" in value:
+        raise ValueError(f"{field} must not contain null characters.")
     try:
-        value.encode('utf-8')
+        value.encode("utf-8")
     except UnicodeEncodeError:
-        raise ValueError(f'{field} must contain valid Unicode text.') from None
+        raise ValueError(f"{field} must contain valid Unicode text.") from None
     return value or None
 
 
 def parse_opening_hours(value):
     """Convert the compatible optional time range into two minute values."""
-    value = optional_text(value, 'opening_hours', 11)
+    value = optional_text(value, "opening_hours", 11)
     if value is None:
         return None, None
-    if re.fullmatch(
-        r'(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]', value,
-    ) is None:
-        raise ValueError('opening_hours must use HH:MM-HH:MM with valid 24-hour times.')
+    if (
+        re.fullmatch(
+            r"(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]",
+            value,
+        )
+        is None
+    ):
+        raise ValueError("opening_hours must use HH:MM-HH:MM with valid 24-hour times.")
     return (
         int(value[:2]) * 60 + int(value[3:5]),
         int(value[6:8]) * 60 + int(value[9:11]),
@@ -68,9 +85,13 @@ def format_opening_hours(opens, closes):
     """Format informational times without assigning a duration or open state."""
     if opens is None and closes is None:
         return None
-    if any(type(value) is not int or not 0 <= value <= 1439 for value in (opens, closes)):
-        raise ValueError('opening_hours requires two integer minutes from 0 to 1439, or two nulls.')
-    return f'{opens // 60:02d}:{opens % 60:02d}-{closes // 60:02d}:{closes % 60:02d}'
+    if any(
+        type(value) is not int or not 0 <= value <= 1439 for value in (opens, closes)
+    ):
+        raise ValueError(
+            "opening_hours requires two integer minutes from 0 to 1439, or two nulls."
+        )
+    return f"{opens // 60:02d}:{opens % 60:02d}-{closes // 60:02d}:{closes % 60:02d}"
 
 
 class Base(DeclarativeBase):
@@ -78,21 +99,31 @@ class Base(DeclarativeBase):
 
     def as_dict(self):
         """Serialize mapped scalar columns only; never traverse relationships."""
-        return {column.key: getattr(self, column.key) for column in self.__table__.columns}
+        return {
+            column.key: getattr(self, column.key) for column in self.__table__.columns
+        }
 
 
 # SQLAlchemy needs non-null primary-key metadata for generated ORM identities.
 # SQLite generates an ID when an insert supplies a NULL INTEGER PRIMARY KEY.
 class SupportRequest(Base):
-    __tablename__ = 'support_requests'
+    __tablename__ = "support_requests"
     __table_args__ = (
-        CheckConstraint("category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"),
-        CheckConstraint("description IS NULL OR (typeof(description) = 'text' AND length(description) <= 2000 AND instr(description, char(0)) = 0)"),
-        CheckConstraint("status IN ('open', 'in_progress', 'resolved', 'cancelled')",
-                        name='ck_support_requests_status'),
-        CheckConstraint("priority IN ('low', 'medium', 'high', 'urgent')",
-                        name='ck_support_requests_priority'),
-        {'sqlite_autoincrement': True},
+        CheckConstraint(
+            "category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"
+        ),
+        CheckConstraint(
+            "description IS NULL OR (typeof(description) = 'text' AND length(description) <= 2000 AND instr(description, char(0)) = 0)"
+        ),
+        CheckConstraint(
+            "status IN ('open', 'in_progress', 'resolved', 'cancelled')",
+            name="ck_support_requests_status",
+        ),
+        CheckConstraint(
+            "priority IN ('low', 'medium', 'high', 'urgent')",
+            name="ck_support_requests_priority",
+        ),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -101,60 +132,95 @@ class SupportRequest(Base):
     town_city: Mapped[str] = mapped_column(Text)
     area: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(Text, default='open', server_default='open')
-    priority: Mapped[str] = mapped_column(Text, default='medium', server_default='medium')
+    status: Mapped[str] = mapped_column(Text, default="open", server_default="open")
+    priority: Mapped[str] = mapped_column(
+        Text, default="medium", server_default="medium"
+    )
     created_at: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     deleted_at: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    bookings: Mapped[list[Booking]] = relationship(back_populates='request', passive_deletes='all')
+    bookings: Mapped[list[Booking]] = relationship(
+        back_populates="request", passive_deletes="all"
+    )
     reviews_as_low: Mapped[list[DuplicateReview]] = relationship(
-        foreign_keys='DuplicateReview.request_id_low', back_populates='request_low', passive_deletes='all',
+        foreign_keys="DuplicateReview.request_id_low",
+        back_populates="request_low",
+        passive_deletes="all",
     )
     reviews_as_high: Mapped[list[DuplicateReview]] = relationship(
-        foreign_keys='DuplicateReview.request_id_high', back_populates='request_high', passive_deletes='all',
+        foreign_keys="DuplicateReview.request_id_high",
+        back_populates="request_high",
+        passive_deletes="all",
     )
 
-    @validates('description')
+    @validates("description")
     def validate_description(self, key, value):
         return optional_text(value, key, 2000)
 
     def as_dict(self):
         """Keep the internal deletion marker out of ordinary request responses."""
         values = super().as_dict()
-        values.pop('deleted_at')
+        values.pop("deleted_at")
         return values
 
 
 class CoolingCentre(Base):
-    __tablename__ = 'cooling_centres'
+    __tablename__ = "cooling_centres"
     __table_args__ = (
-        CheckConstraint('length(trim(name)) > 0'),
-        CheckConstraint("typeof(capacity) = 'integer' AND capacity >= 0",
-                        name='ck_cooling_centres_capacity'),
-        CheckConstraint('is_open IN (0, 1)'),
-        CheckConstraint("area IS NULL OR (typeof(area) = 'text' AND length(area) <= 100 AND instr(area, char(0)) = 0)"),
-        CheckConstraint('(opens_at_minutes IS NULL) = (closes_at_minutes IS NULL)',
-                        name='ck_cooling_centres_opening_hours_pair'),
-        CheckConstraint("opens_at_minutes IS NULL OR (typeof(opens_at_minutes) = 'integer' "
-                        'AND opens_at_minutes BETWEEN 0 AND 1439)',
-                        name='ck_cooling_centres_opens_at_minutes'),
-        CheckConstraint("closes_at_minutes IS NULL OR (typeof(closes_at_minutes) = 'integer' "
-                        'AND closes_at_minutes BETWEEN 0 AND 1439)',
-                        name='ck_cooling_centres_closes_at_minutes'),
+        CheckConstraint("length(trim(name)) > 0"),
+        CheckConstraint(
+            "typeof(capacity) = 'integer' AND capacity >= 0",
+            name="ck_cooling_centres_capacity",
+        ),
+        CheckConstraint("is_open IN (0, 1)"),
+        CheckConstraint(
+            "area IS NULL OR (typeof(area) = 'text' AND length(area) <= 100 AND instr(area, char(0)) = 0)"
+        ),
+        CheckConstraint(
+            "(opens_at_minutes IS NULL) = (closes_at_minutes IS NULL)",
+            name="ck_cooling_centres_opening_hours_pair",
+        ),
+        CheckConstraint(
+            "opens_at_minutes IS NULL OR (typeof(opens_at_minutes) = 'integer' "
+            "AND opens_at_minutes BETWEEN 0 AND 1439)",
+            name="ck_cooling_centres_opens_at_minutes",
+        ),
+        CheckConstraint(
+            "closes_at_minutes IS NULL OR (typeof(closes_at_minutes) = 'integer' "
+            "AND closes_at_minutes BETWEEN 0 AND 1439)",
+            name="ck_cooling_centres_closes_at_minutes",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(Text)
     capacity: Mapped[int] = mapped_column(Integer)
-    is_open: Mapped[bool] = mapped_column(SQLiteBoolean, default=True, server_default=text('1'))
+    is_open: Mapped[bool] = mapped_column(
+        SQLiteBoolean, default=True, server_default=text("1")
+    )
     area: Mapped[str | None] = mapped_column(Text, nullable=True)
     opens_at_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     closes_at_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    bookings: Mapped[list[Booking]] = relationship(back_populates='centre', passive_deletes='all')
+    deleted_at: Mapped[str | None] = mapped_column(
+        Text,
+        CheckConstraint(
+            "deleted_at IS NULL OR (is_open = 0 AND typeof(deleted_at) = 'text' "
+            "AND length(CAST(deleted_at AS BLOB)) = 24 "
+            "AND deleted_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T"
+            "[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z' "
+            "AND substr(deleted_at, 1, 4) BETWEEN '0001' AND '9999' "
+            "AND strftime('%Y-%m-%dT%H:%M:%fZ', deleted_at, '+0 seconds') IS deleted_at)",
+            name="ck_cooling_centres_archival",
+        ),
+        nullable=True,
+    )
+    bookings: Mapped[list[Booking]] = relationship(
+        back_populates="centre", passive_deletes="all"
+    )
 
-    @validates('area')
+    @validates("area")
     def validate_area(self, key, value):
         return optional_text(value, key, 100)
 
@@ -170,50 +236,69 @@ class CoolingCentre(Base):
         self.opens_at_minutes = opens
         self.closes_at_minutes = closes
 
+    @property
+    def is_archived(self):
+        """Derive archival state without storing a second flag."""
+        return self.deleted_at is not None
+
     def as_dict(self):
-        """Keep internal minute fields out of the compatible representation."""
+        """Keep internal time and archival markers out of public responses."""
         values = super().as_dict()
-        values.pop('opens_at_minutes')
-        values.pop('closes_at_minutes')
-        values['opening_hours'] = self.opening_hours
+        values.pop("opens_at_minutes")
+        values.pop("closes_at_minutes")
+        values.pop("deleted_at")
+        values["opening_hours"] = self.opening_hours
+        values["is_archived"] = self.is_archived
         return values
 
 
 class Booking(Base):
-    __tablename__ = 'bookings'
+    __tablename__ = "bookings"
     __table_args__ = (
         CheckConstraint("status IN ('active', 'cancelled')"),
-        CheckConstraint('needs_reassignment IN (0, 1)'),
-        Index('idx_bookings_one_active_per_request', 'request_id', unique=True,
-              sqlite_where=text("status = 'active'")),
-        Index('idx_bookings_active_centre', 'centre_id',
-              sqlite_where=text("status = 'active'")),
-        Index('idx_bookings_request', 'request_id'),
-        Index('idx_bookings_reassignment', 'id',
-              sqlite_where=text('needs_reassignment = 1')),
+        CheckConstraint("needs_reassignment IN (0, 1)"),
+        Index(
+            "idx_bookings_one_active_per_request",
+            "request_id",
+            unique=True,
+            sqlite_where=text("status = 'active'"),
+        ),
+        Index(
+            "idx_bookings_active_centre",
+            "centre_id",
+            sqlite_where=text("status = 'active'"),
+        ),
+        Index("idx_bookings_request", "request_id"),
+        Index(
+            "idx_bookings_reassignment",
+            "id",
+            sqlite_where=text("needs_reassignment = 1"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    request_id: Mapped[int] = mapped_column(ForeignKey('support_requests.id'))
-    centre_id: Mapped[int] = mapped_column(ForeignKey('cooling_centres.id'))
-    status: Mapped[str] = mapped_column(Text, default='active', server_default='active')
-    needs_reassignment: Mapped[bool] = mapped_column(SQLiteBoolean, default=False, server_default=text('0'))
+    request_id: Mapped[int] = mapped_column(ForeignKey("support_requests.id"))
+    centre_id: Mapped[int] = mapped_column(ForeignKey("cooling_centres.id"))
+    status: Mapped[str] = mapped_column(Text, default="active", server_default="active")
+    needs_reassignment: Mapped[bool] = mapped_column(
+        SQLiteBoolean, default=False, server_default=text("0")
+    )
     created_at: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(Text)
-    request: Mapped[SupportRequest] = relationship(back_populates='bookings')
-    centre: Mapped[CoolingCentre] = relationship(back_populates='bookings')
+    request: Mapped[SupportRequest] = relationship(back_populates="bookings")
+    centre: Mapped[CoolingCentre] = relationship(back_populates="bookings")
 
 
 class AuditLog(Base):
-    __tablename__ = 'audit_logs'
+    __tablename__ = "audit_logs"
     __table_args__ = (
-        CheckConstraint('length(trim(action)) > 0'),
-        CheckConstraint('length(trim(entity_type)) > 0'),
-        CheckConstraint('entity_id > 0'),
-        CheckConstraint('length(trim(staff_user_id)) > 0'),
-        CheckConstraint('length(trim(created_at)) > 0'),
-        Index('idx_audit_logs_entity', 'entity_type', 'entity_id', 'id'),
-        Index('idx_audit_logs_staff', 'staff_user_id', 'id'),
+        CheckConstraint("length(trim(action)) > 0"),
+        CheckConstraint("length(trim(entity_type)) > 0"),
+        CheckConstraint("entity_id > 0"),
+        CheckConstraint("length(trim(staff_user_id)) > 0"),
+        CheckConstraint("length(trim(created_at)) > 0"),
+        Index("idx_audit_logs_entity", "entity_type", "entity_id", "id"),
+        Index("idx_audit_logs_staff", "staff_user_id", "id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -227,28 +312,34 @@ class AuditLog(Base):
 
 
 class DuplicateReview(Base):
-    __tablename__ = 'duplicate_reviews'
+    __tablename__ = "duplicate_reviews"
     __table_args__ = (
-        CheckConstraint('length(version_low) > 0'),
-        CheckConstraint('length(version_high) > 0'),
+        CheckConstraint("length(version_low) > 0"),
+        CheckConstraint("length(version_high) > 0"),
         CheckConstraint("decision IN ('accepted', 'rejected')"),
-        CheckConstraint('length(trim(staff_user_id)) > 0'),
-        CheckConstraint('length(trim(created_at)) > 0'),
-        CheckConstraint('request_id_low > 0 AND request_id_low < request_id_high'),
-        UniqueConstraint('request_id_low', 'request_id_high', 'version_low', 'version_high'),
-        Index('idx_duplicate_reviews_high', 'request_id_high', 'id'),
+        CheckConstraint("length(trim(staff_user_id)) > 0"),
+        CheckConstraint("length(trim(created_at)) > 0"),
+        CheckConstraint("request_id_low > 0 AND request_id_low < request_id_high"),
+        UniqueConstraint(
+            "request_id_low", "request_id_high", "version_low", "version_high"
+        ),
+        Index("idx_duplicate_reviews_high", "request_id_high", "id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    request_id_low: Mapped[int] = mapped_column(ForeignKey('support_requests.id'))
-    request_id_high: Mapped[int] = mapped_column(ForeignKey('support_requests.id'))
+    request_id_low: Mapped[int] = mapped_column(ForeignKey("support_requests.id"))
+    request_id_high: Mapped[int] = mapped_column(ForeignKey("support_requests.id"))
     version_low: Mapped[str] = mapped_column(Text)
     version_high: Mapped[str] = mapped_column(Text)
     decision: Mapped[str] = mapped_column(Text)
     staff_user_id: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(Text)
-    request_low: Mapped[SupportRequest] = relationship(foreign_keys=[request_id_low], back_populates='reviews_as_low')
-    request_high: Mapped[SupportRequest] = relationship(foreign_keys=[request_id_high], back_populates='reviews_as_high')
+    request_low: Mapped[SupportRequest] = relationship(
+        foreign_keys=[request_id_low], back_populates="reviews_as_low"
+    )
+    request_high: Mapped[SupportRequest] = relationship(
+        foreign_keys=[request_id_high], back_populates="reviews_as_high"
+    )
 
 
 class AiSuggestion(Base):
@@ -258,28 +349,42 @@ class AiSuggestion(Base):
     staff_* columns. Only one suggestion per request can be pending at a time.
     """
 
-    __tablename__ = 'ai_suggestions'
+    __tablename__ = "ai_suggestions"
     __table_args__ = (
         CheckConstraint("status IN ('pending', 'approved', 'rejected')"),
         CheckConstraint("source IN ('recorded_ai_output', 'test_fixture')"),
-        CheckConstraint("category IS NULL OR category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"),
-        CheckConstraint("priority IS NULL OR priority IN ('low', 'medium', 'high', 'urgent')"),
-        CheckConstraint("staff_category IS NULL OR staff_category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"),
-        CheckConstraint("staff_priority IS NULL OR staff_priority IN ('low', 'medium', 'high', 'urgent')"),
-        CheckConstraint('length(trim(summary)) > 0'),
-        CheckConstraint('length(trim(reason)) > 0'),
-        CheckConstraint('length(trim(support_option)) > 0'),
-        CheckConstraint('length(trim(created_by)) > 0'),
-        CheckConstraint('length(trim(created_at)) > 0'),
-        CheckConstraint('length(trim(request_updated_at)) > 0'),
-        Index('idx_ai_suggestions_one_pending_per_request', 'request_id', unique=True,
-              sqlite_where=text("status = 'pending'")),
-        Index('idx_ai_suggestions_request', 'request_id', 'id'),
+        CheckConstraint(
+            "category IS NULL OR category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"
+        ),
+        CheckConstraint(
+            "priority IS NULL OR priority IN ('low', 'medium', 'high', 'urgent')"
+        ),
+        CheckConstraint(
+            "staff_category IS NULL OR staff_category IN ('cooling_space', 'welfare_visit', 'practical_assistance')"
+        ),
+        CheckConstraint(
+            "staff_priority IS NULL OR staff_priority IN ('low', 'medium', 'high', 'urgent')"
+        ),
+        CheckConstraint("length(trim(summary)) > 0"),
+        CheckConstraint("length(trim(reason)) > 0"),
+        CheckConstraint("length(trim(support_option)) > 0"),
+        CheckConstraint("length(trim(created_by)) > 0"),
+        CheckConstraint("length(trim(created_at)) > 0"),
+        CheckConstraint("length(trim(request_updated_at)) > 0"),
+        Index(
+            "idx_ai_suggestions_one_pending_per_request",
+            "request_id",
+            unique=True,
+            sqlite_where=text("status = 'pending'"),
+        ),
+        Index("idx_ai_suggestions_request", "request_id", "id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    request_id: Mapped[int] = mapped_column(ForeignKey('support_requests.id'))
-    status: Mapped[str] = mapped_column(Text, default='pending', server_default='pending')
+    request_id: Mapped[int] = mapped_column(ForeignKey("support_requests.id"))
+    status: Mapped[str] = mapped_column(
+        Text, default="pending", server_default="pending"
+    )
     source: Mapped[str] = mapped_column(Text)
     summary: Mapped[str] = mapped_column(Text)
     category: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -310,4 +415,6 @@ for history_table, statements in (
     (DuplicateReview.__table__, DUPLICATE_REVIEW_HISTORY_TRIGGERS),
 ):
     for statement in statements:
-        event.listen(history_table, 'after_create', DDL(statement).execute_if(dialect='sqlite'))
+        event.listen(
+            history_table, "after_create", DDL(statement).execute_if(dialect="sqlite")
+        )

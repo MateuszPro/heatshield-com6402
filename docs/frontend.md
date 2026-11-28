@@ -85,6 +85,76 @@ list without saving. A request viewer should not see the buttons and cannot
 open or submit the creation page. Run automated checks with
 `python frontend/manage.py test config` and `python -m pytest tests -q`.
 
+## Cooling centre lifecycle management
+
+The existing `/centres/` workspace includes **Current centres** and **Archived
+centres** filters. Current centres include open, full and temporarily closed
+centres. Archived cards retain their centre names, hours and capacity, show a
+neutral Archived badge and offer no booking, editing, closure or reopening
+controls. Historical booking and audit records remain in Flask.
+
+An administrator provisions the exact Django group **HeatShield Centre Managers**
+and assigns it only to authorised active staff. It grants `centres:write` through
+the existing general JWT issuer. Staff must additionally belong to **HeatShield
+Booking Viewers** or **HeatShield Booking Editors** to enter the centre workspace.
+Centre management never implies booking-write or support-request permissions,
+and superuser status grants no automatic API claims. Creation, editing, reopening
+and archiving use a narrowly scoped centre-write token. Reads use the existing
+booking token; closure and booking/reassignment remain booking-editor actions.
+Both Django routes and Flask endpoints enforce their own permissions.
+
+| Staff action | Django page | Flask operation |
+| --- | --- | --- |
+| Add centre | `/centres/new/` | `POST /api/centres` |
+| Edit centre | `/centres/<id>/edit/` | `PATCH /api/centres/{id}` |
+| Reopen centre | `/centres/<id>/reopen/` | `POST /api/centres/{id}/reopen` |
+| Archive centre | `/centres/<id>/archive/` | `DELETE /api/centres/{id}` |
+| Archived list | `/centres/?archived=true` | `GET /api/centres?archived=true` |
+
+Creation and editing reuse one form template built on `base.html`, the existing
+HeatShield stylesheet, Bootstrap controls and shared card/button styles. The form
+contains centre name, area, capacity and native opening/closing time inputs. Both
+times must be present or absent; ordinary, overnight and equal times preserve
+the existing canonical `opening_hours` string. Blank optional fields become null.
+The API independently validates values and rejects capacity below current active
+occupancy, including reassignment-flagged bookings.
+
+Editing compares submitted values with a signed snapshot of the values displayed
+when the form opened and sends only changed fields. The snapshot is bound to the
+centre ID and expires after an hour; an invalid/expired form must be reloaded.
+It is not an optimistic lock: edits to different fields preserve omitted values,
+while concurrent edits to the same field retain the API's last-write-wins
+behaviour. An unchanged form sends no empty PATCH and creates no audit event.
+
+Reopening and archival have explicit CSRF-protected confirmation pages. Reopening
+explains that reassignment flags stay unchanged and no bookings are moved or
+created. Archival explains removal from operational lists, preservation of history
+and the absence of application restoration. The archive action is offered only
+for a closed centre whose active booking count was successfully confirmed as zero.
+If occupancy cannot be loaded, the card hides the action and direct archival URLs
+refuse to proceed. Flask rechecks closure and occupancy inside its write
+transaction, so a stale interface cannot authorise an unsafe archive.
+
+Successful writes use post-redirect-get feedback. Validation and conflict errors
+retain form values and provide fixed, clear messages. A timeout, unavailable API,
+unexpected status or malformed success response is an uncertain outcome: Django
+warns staff to verify current state and never automatically retries the write.
+Archival success requires an exact empty HTTP 204 response. Archived details
+remain readable through the API, but ordinary lifecycle changes are refused.
+
+Focused verification uses isolated fictional Django/Flask databases and includes
+real staff-group token issuance, lifecycle transactions, audit rollback, preserved
+flagged/cancelled bookings, CSRF, permission boundaries and response-loss handling:
+
+```text
+python frontend/manage.py test config.tests_centre_management config.tests_integration.BookingInterfaceIntegrationTests config.tests_integration.DjangoFlaskIntegrationTests config.tests_integration.FlaskTransportPolicyTests config.tests_integration.RequestTransportPolicyTests -v 1
+```
+
+No business database is accessed directly by the Django interface. Existing
+booking/reassignment panels, occupancy indicators and shared visual design are
+preserved. Browser demonstration and the complete regression suites remain
+separate verification activities.
+
 ## AI-assisted triage (US08c integration)
 
 The request detail page keeps the original request separate from the AI review

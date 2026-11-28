@@ -1,4 +1,5 @@
 import json
+import re
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -7,7 +8,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
-from .api_tokens import issue_booking_token, issue_request_token
+from .api_tokens import issue_booking_token, issue_request_token, issue_centre_token
 from .flask_client import _api_endpoint, _NoRedirects
 
 
@@ -52,7 +53,7 @@ def _decode_json(body):
         ) from error
 
 
-def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None):
+def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None, expected_status=None):
     try:
         url, direct_http = _api_endpoint(settings.HEATSHIELD_FLASK_API_URL, path)
     except ValueError as error:
@@ -78,6 +79,7 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
     try:
         with opener.open(outgoing, timeout=settings.HEATSHIELD_API_TIMEOUT) as response:
             body = response.read()
+            actual_status = getattr(response, "status", None)
     except HTTPError as error:
         error_body = error.read()
         try:
@@ -96,6 +98,12 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
     except (URLError, TimeoutError, OSError, HTTPException) as error:
         raise APIUnavailable() from error
 
+    if expected_status is not None and actual_status != expected_status:
+        raise APIError("invalid_api_response", "The operation could not be confirmed.", 502)
+    if expected_status == 204:
+        if body:
+            raise APIError("invalid_api_response", "Unexpected response from the Flask API.", 502)
+        return None
     return _decode_json(body)
 
 
@@ -288,3 +296,79 @@ def reassign_booking(user, booking_id, new_centre_id):
             "invalid_api_response", "Unexpected response from the Flask API.", 502
         )
     return booking
+
+
+CENTRE_PUBLIC_FIELDS = (
+    "id", "name", "area", "capacity", "opening_hours", "is_open",
+    "available_places", "is_archived",
+)
+
+
+def _validated_centre(record, centre_id=None):
+    if (
+        not isinstance(record, dict)
+        or type(record.get("id")) is not int or record["id"] <= 0
+        or (centre_id is not None and record["id"] != centre_id)
+        or not isinstance(record.get("name"), str)
+        or type(record.get("capacity")) is not int or record["capacity"] < 0
+        or type(record.get("available_places")) is not int
+        or not 0 <= record["available_places"] <= record["capacity"]
+        or type(record.get("is_open")) is not bool
+        or type(record.get("is_archived")) is not bool
+        or (not record["is_open"] and record["available_places"] != 0)
+        or (record["is_archived"] and record["is_open"])
+        or any(record.get(field) is not None and not isinstance(record[field], str)
+               for field in ("area", "opening_hours"))
+        or (record.get("opening_hours") is not None and re.fullmatch(
+            r"(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]",
+            record["opening_hours"],
+        ) is None)
+    ):
+        raise APIError("invalid_api_response", "Unexpected response from the Flask API.", 502)
+    return {field: record.get(field) for field in CENTRE_PUBLIC_FIELDS}
+
+
+def fetch_centre(user, centre_id):
+    return _validated_centre(request_json(
+        user, f"/api/centres/{centre_id}", token_issuer=issue_booking_token,
+        expected_status=200,
+    ), centre_id)
+
+
+def create_centre(user, values):
+    centre = _validated_centre(request_json(
+        user, "/api/centres", method="POST", payload=values,
+        token_issuer=issue_centre_token, expected_status=201,
+    ))
+    if not centre["is_open"] or centre["is_archived"] or any(
+        centre.get(field) != value for field, value in values.items()
+    ) or centre["available_places"] != centre["capacity"]:
+        raise APIError("invalid_api_response", "Centre creation could not be confirmed.", 502)
+    return centre
+
+
+def update_centre(user, centre_id, values):
+    centre = _validated_centre(request_json(
+        user, f"/api/centres/{centre_id}", method="PATCH", payload=values,
+        token_issuer=issue_centre_token, expected_status=200,
+    ), centre_id)
+    if centre["is_archived"] or any(centre.get(field) != value for field, value in values.items()):
+        raise APIError("invalid_api_response", "Centre update could not be confirmed.", 502)
+    return centre
+
+
+def reopen_centre(user, centre_id):
+    centre = _validated_centre(request_json(
+        user, f"/api/centres/{centre_id}/reopen", method="POST", payload={},
+        token_issuer=issue_centre_token, expected_status=200,
+    ), centre_id)
+    if not centre["is_open"] or centre["is_archived"]:
+        raise APIError("invalid_api_response", "Centre reopening could not be confirmed.", 502)
+    return centre
+
+
+def archive_centre(user, centre_id):
+    return request_json(
+        user, f"/api/centres/{centre_id}", method="DELETE", payload={},
+        token_issuer=issue_centre_token, expected_status=204,
+    )

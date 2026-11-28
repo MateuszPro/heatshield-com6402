@@ -15,13 +15,13 @@ flowchart TD
 
 ## Application layers
 
-**Presentation — Django.** `frontend/config/views.py`, forms and templates provide staff login, support-request list/search/detail/status updates, centre availability, booking creation, centre closure and manual reassignment. `ai_review.py` provides generation, editing, approval and rejection when `HEATSHIELD_AI_REVIEW_ENABLED` is explicitly enabled. The API clients communicate with Flask server-side; Django does not access the business database directly.
+**Presentation — Django.** `frontend/config/views.py`, forms and templates provide staff login, support-request list/search/detail/status updates, centre lifecycle management, availability, booking creation, centre closure and manual reassignment. `ai_review.py` provides generation, editing, approval and rejection when `HEATSHIELD_AI_REVIEW_ENABLED` is explicitly enabled. The API clients communicate with Flask server-side; Django does not access the business database directly.
 
 **Transport and authorisation — Flask.** `backend/heatshield_api/__init__.py` creates the application and registers separate route Blueprints. `auth.py` verifies the JWT issuer, audience, signature, expiry, subject and required permission. Routes parse HTTP bodies, IDs and query parameters, enforce permissions and render responses, status codes and headers. Expected application errors use a small shared response helper; database and unexpected failures propagate to transaction rollback. Request detail now belongs to the request blueprint and retains its existing `Cache-Control: no-store` policy.
 
-**Domain operations — services.** `request_service.py` owns request creation, retrieval, filtering/search, updates and soft deletion, including business validation, booking restrictions, versions and transactional audit recording. `request_validation.py` holds request value/filter rules, using shared runtime choices from `request_values.py`. `booking_service.py` validates request eligibility, centre state, available places, booking uniqueness, cancellation and manual reassignment. `centre_service.py` calculates availability and closes centres. `duplicate_service.py` evaluates possible duplicate requests and persists staff decisions. `report_service.py` produces consistent aggregate counts. `audit_service.py` and `request_audit_service.py` record authorised changes without sensitive resident values; their approved-event policies remain independent so wider runtime choices cannot silently widen durable audit content.
+**Domain operations — services.** `request_service.py` owns request creation, retrieval, filtering/search, updates and soft deletion, including business validation, booking restrictions, versions and transactional audit recording. `request_validation.py` holds request value/filter rules, using shared runtime choices from `request_values.py`. `booking_service.py` validates request eligibility, centre state, available places, booking uniqueness, cancellation and manual reassignment. `centre_service.py` owns creation, partial updates, closure, reopening and archival, with availability derived from active bookings. `centre_validation.py` validates centre fields and archive filters without HTTP dependencies. `duplicate_service.py` evaluates possible duplicate requests and persists staff decisions. `report_service.py` produces consistent aggregate counts. `audit_service.py` and `request_audit_service.py` record authorised changes without sensitive resident values; their approved-event policies remain independent so wider runtime choices cannot silently widen durable audit content.
 
-**Public representations.** `representations.py` explicitly names the public fields for requests, bookings, centres and duplicate reviews. API responses no longer discover fields from ORM columns or depend on exclusion lists. Internal `deleted_at` and opening-minute columns remain private; `opening_hours`, availability and history-only `is_current` retain their existing representations. The model `as_dict()` methods remain available for internal compatibility but are not used at these API boundaries. AI responses retain their separate explicit mapping and historical-text redaction.
+**Public representations.** `representations.py` explicitly names the public fields for requests, bookings, centres and duplicate reviews. API responses no longer discover fields from ORM columns or depend on exclusion lists. Internal `deleted_at` and opening-minute columns remain private; `opening_hours`, availability and history-only `is_current` retain their existing representations; centre `is_archived` is deliberately derived from its private deletion timestamp. The model `as_dict()` methods remain available for internal compatibility but are not used at these API boundaries. AI responses retain their separate explicit mapping and historical-text redaction.
 
 **Shared infrastructure.** Framework-independent modules under `backend/` provide ordinary UTC timestamps, monotonically increasing versions, signing-key validation and SQLite writer configuration. They import without initialising Flask or SQLAlchemy. Supported writer callers retain transaction ownership, SQL functions and maintenance durability settings. Pure ID validation lives below routes; route compatibility imports preserve existing consumers. Dependency direction is routes → services → persistence and neutral utilities; services do not import routes.
 
@@ -106,6 +106,41 @@ privileged browser extensions or inspection tools, and in-memory storage cannot
 protect tokens from privileged local software or a compromised browser.
 The [API guide](api.md#api-documentation-and-validation)
 provides isolated-database demonstration commands and evidence precautions.
+
+## Centre lifecycle and historical access
+
+`centres:write` is independent of request and booking claims and comes only from
+explicit `HeatShield Centre Managers` membership. The Django workspace also
+requires explicit booking-read membership. Closing a centre retains its existing
+`bookings:write` requirement. Staff identity always comes from the verified JWT.
+Django uses its existing authenticated HTTP clients, forms and CSRF protections;
+it never accesses Flask's database directly.
+
+Centre mutations acquire the same `BEGIN IMMEDIATE` write transaction as booking
+creation, cancellation and reassignment. Capacity updates count all active
+bookings, including reassignment flags, and exclude cancellations. Reopening
+validates capacity and changes only operational state; it does not clear flags,
+move bookings or update their timestamps. PATCH preserves omitted values and
+uses last-write-wins for the same supplied metadata field. No optimistic version
+system or automatic retry of uncertain writes is introduced.
+
+Archival requires a closed centre without active bookings. A nullable canonical
+UTC millisecond `deleted_at` remains private; `is_archived` is the public derived
+flag. A named database check requires archived centres to remain closed and
+rejects invalid stored timestamps. Archived centres are immutable through normal
+management, except idempotent repeated DELETE. Their booking destinations are
+refused with the existing `centre_closed` contract and availability is zero.
+Ordinary lists exclude them; `archived=true` and historical detail reads retain
+authorised access. Reports count booking rows independently of centre visibility,
+and seeding neither restores nor duplicates an archived seed record.
+
+The four centre audit actions share their business transaction. Approved capacity,
+opening-hours, operational-state and deletion values may be stored; name/area
+edits record only their field names. A metadata-only update explicitly supports
+`before=None` with an after-state of `changed_fields`, preserving meaningful
+history without copying arbitrary text. The support-request audit allowlist is
+unchanged. Rejections and no-ops never record a success event. Existing immutable
+history triggers and recursive-trigger protections remain in force.
 
 ## Reliability and private diagnostics
 
@@ -326,7 +361,7 @@ The frozen revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI
 suggestions), `hs_0003` (capacity/status/priority constraints), then `hs_0004`
 (structured opening hours and booking indexes). Released definitions are not
 rewritten when current models change. Each upgrade validates its exact
-predecessor schema and historical records before rebuilding dependent tables.
+predecessor schema and historical records before applying schema changes.
 Incompatible values are rejected rather than rounded, truncated or repaired.
 
 The Alembic environment owns one `BEGIN IMMEDIATE` transaction through the
@@ -340,7 +375,7 @@ The [persistence decision](decisions/sqlalchemy-orm.md#versioned-schema-changes)
 describes each revision's validation and rebuilding procedure.
 
 Registration recognises exact frozen unversioned `hs_0001` through `hs_0004`
-schemas and assigns the matching revision. It rechecks schema and integrity
+schemas and the provisional archival schema, assigning the matching revision. It rechecks schema and integrity
 under the write lock before stamping. Unknown schemas remain rejected; an
 old schema must not be stamped at the current head to bypass an upgrade.
 
@@ -351,8 +386,15 @@ schemas, incompatible historical data and automatic downgrades require a
 separate reviewed plan. See the [README procedure](../README.md#versioned-flask-database-migrations)
 and [persistence decision](decisions/sqlalchemy-orm.md). Successful isolated
 tests do not establish that the demonstration database has been migrated.
-André's emergency migration is planned as `hs_0005`, following this combined
-revision; it is not part of this implementation.
+André's emergency migration remains unmerged and reserves `hs_0005`. The local
+`hs_local_centre_archive` revision is provisionally based on `hs_0004`; there is
+one local Alembic head. Before publication or merge, reconcile this unpublished
+revision with the actual final chain and repeat preservation/startup verification.
+Do not import unfinished emergency functionality or publish competing heads.
+The archival upgrade validates frozen predecessor definitions and appends one
+checked nullable column transactionally, without rebuilding parent tables or
+disabling foreign keys. Registration recognises its exact local schema as well
+as the released schemas. No existing demonstration database has been upgraded.
 
 ## Integrity verification
 

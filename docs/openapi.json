@@ -1196,13 +1196,13 @@
           "Centres"
         ],
         "summary": "List centres and current availability",
-        "description": "Requires `bookings:read`. Centres are ordered by ID. Availability counts active bookings only; closed centres report zero. Existing route ignores query parameters. Includes optional area and informational opening_hours; null values preserve centres without these details. is_open remains the operational availability rule.",
+        "description": "Requires bookings:read. Ordered by ID. Omitting archived, or archived=false, returns non-archived open and temporarily closed centres. archived=true returns archived history only. Unknown, invalid or repeated query parameters return 400. Availability counts active bookings including reassignment flags; closed and archived centres report zero.",
         "x-required-permissions": [
           "bookings:read"
         ],
         "responses": {
           "200": {
-            "description": "All centres, or an empty array.",
+            "description": "Current or archived centres according to the selected filter, or an empty array.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1219,7 +1219,8 @@
                     "is_open": true,
                     "available_places": 9,
                     "area": "Bolton",
-                    "opening_hours": "09:00-18:00"
+                    "opening_hours": "09:00-18:00",
+                    "is_archived": false
                   }
                 ]
               }
@@ -1241,6 +1242,151 @@
           },
           "500": {
             "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "400": {
+            "description": "Unsupported, invalid or repeated archived filter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Use archived=true or archived=false only once."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "false"
+            },
+            "description": "Supply once using lowercase true or false. True lists archived centres only.",
+            "example": "false"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createCentre",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Create a cooling centre",
+        "description": "Requires centres:write. Dedicated centre-management membership does not grant booking or request permissions. Creation and centre.created auditing commit atomically; free-text values are excluded from audit states.",
+        "x-required-permissions": [
+          "centres:write"
+        ],
+        "responses": {
+          "201": {
+            "description": "Created open centre; availability equals capacity and no bookings are created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Centre"
+                },
+                "example": {
+                  "id": 4,
+                  "name": "Fictional Cooling Centre",
+                  "capacity": 10,
+                  "is_open": true,
+                  "available_places": 10,
+                  "area": "Fictional North",
+                  "opening_hours": "22:00-06:00",
+                  "is_archived": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Location": {
+                "description": "Relative URL of the created centre.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^/api/centres/[0-9]+$"
+                },
+                "example": "/api/centres/4"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid centre ID, body, fields or field values. All supplied values are validated before any mutation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some centre fields are missing or invalid."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCentre"
+              },
+              "example": {
+                "name": "Fictional Cooling Centre",
+                "capacity": 10,
+                "area": "Fictional North",
+                "opening_hours": "22:00-06:00"
+              }
+            }
           }
         }
       }
@@ -1252,7 +1398,7 @@
           "Centres"
         ],
         "summary": "Close a centre and flag active bookings",
-        "description": "Requires `bookings:write`. Accepts no body or {}. Closure, newly flagged active bookings and all audit events commit atomically. Cancelled history is preserved. Repeated closure returns the current centre without new events/timestamps. Does not automatically reassign or cancel bookings.",
+        "description": "Requires `bookings:write`. Accepts no body or {}. Closure, newly flagged active bookings and all audit events commit atomically. Cancelled history is preserved. Repeated closure returns the current centre without new events/timestamps. Does not automatically reassign or cancel bookings. Archived centres reject closure with 409 centre_archived.",
         "x-required-permissions": [
           "bookings:write"
         ],
@@ -1271,7 +1417,8 @@
                   "is_open": false,
                   "available_places": 0,
                   "area": "Bolton",
-                  "opening_hours": "09:00-18:00"
+                  "opening_hours": "09:00-18:00",
+                  "is_archived": false
                 }
               }
             },
@@ -1351,6 +1498,31 @@
           },
           "413": {
             "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "409": {
+            "description": "Archived centres are immutable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "centre_archived": {
+                    "value": {
+                      "error": {
+                        "code": "centre_archived",
+                        "message": "Archived centres cannot be closed again."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         },
         "parameters": [
@@ -1500,7 +1672,7 @@
           "Bookings"
         ],
         "summary": "Book a cooling-centre place",
-        "description": "Requires `bookings:write`. Requires an open/in_progress cooling_space request and an open centre with spare capacity. BEGIN IMMEDIATE serialises validation, creation and auditing. A request can have only one active booking. No request or centre is created implicitly. A deleted request is treated as missing and returns 404 before other booking eligibility checks.",
+        "description": "Requires `bookings:write`. Requires an open/in_progress cooling_space request and an open centre with spare capacity. BEGIN IMMEDIATE serialises validation, creation and auditing. A request can have only one active booking. No request or centre is created implicitly. A deleted request is treated as missing and returns 404 before other booking eligibility checks. Archived centres are never eligible destinations; the established 409 centre_closed error is preserved.",
         "x-required-permissions": [
           "bookings:write"
         ],
@@ -1941,7 +2113,7 @@
           "Bookings"
         ],
         "summary": "Move a flagged booking to another centre",
-        "description": "Requires `bookings:write`. Requires an active booking flagged for reassignment, a still-eligible request and a different open centre with spare capacity. Validation, movement and auditing share one write transaction. Keeps booking ID/created_at, clears the flag and advances updated_at. A retry after success returns 409 invalid_reassignment. A deleted linked request is treated as missing.",
+        "description": "Requires `bookings:write`. Requires an active booking flagged for reassignment, a still-eligible request and a different open centre with spare capacity. Validation, movement and auditing share one write transaction. Keeps booking ID/created_at, clears the flag and advances updated_at. A retry after success returns 409 invalid_reassignment. A deleted linked request is treated as missing. Archived centres are never eligible destinations; the established 409 centre_closed error is preserved.",
         "x-required-permissions": [
           "bookings:write"
         ],
@@ -2293,7 +2465,7 @@
           "Centres"
         ],
         "summary": "Retrieve one centre and its current availability",
-        "description": "Requires `bookings:read`. Returns exactly the same centre representation and availability calculation as GET /api/centres. Availability is capacity minus active bookings, clamped to zero; a closed centre always reports zero available places. opening_hours is informational and is_open is the operational status. This retrieval does not change records or write audit events.",
+        "description": "Requires `bookings:read`. Returns exactly the same centre representation and availability calculation as GET /api/centres. Availability is capacity minus active bookings, clamped to zero; a closed centre always reports zero available places. opening_hours is informational and is_open is the operational status. This retrieval does not change records or write audit events. Archived centre details remain available to preserve historical booking references; they return is_archived=true, is_open=false and available_places=0. Operational list exclusion does not make this authorised historical detail inaccessible.",
         "x-required-permissions": [
           "bookings:read"
         ],
@@ -2324,7 +2496,8 @@
                   "is_open": true,
                   "available_places": 9,
                   "area": "Bolton",
-                  "opening_hours": "09:00-18:00"
+                  "opening_hours": "09:00-18:00",
+                  "is_archived": false
                 }
               }
             },
@@ -2393,6 +2566,301 @@
             "$ref": "#/components/responses/UnexpectedFailure"
           }
         }
+      },
+      "patch": {
+        "operationId": "updateCentre",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Update centre details and capacity",
+        "description": "Requires centres:write. Validates a non-empty partial body, then checks active occupancy inside the same serialised write transaction as the update and centre.updated audit. Active bookings flagged for reassignment still count; cancelled bookings do not. Equal capacity is allowed. Opening hours remain informational. Genuine no-ops return the unchanged representation without new audit events.",
+        "x-required-permissions": [
+          "centres:write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated centre, or unchanged representation for a genuine no-op.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Centre"
+                },
+                "example": {
+                  "id": 4,
+                  "name": "Fictional Cooling Centre",
+                  "capacity": 12,
+                  "is_open": true,
+                  "available_places": 12,
+                  "area": "Fictional North",
+                  "opening_hours": "22:00-06:00",
+                  "is_archived": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid centre ID, body, fields or field values. All supplied values are validated before any mutation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some centre fields are missing or invalid."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "404": {
+            "description": "No centre exists with that valid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "centre_not_found",
+                    "message": "Cooling centre does not exist."
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "409": {
+            "description": "Centre lifecycle or capacity conflict. No business changes or success audit events are recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "centre_capacity_conflict": {
+                    "value": {
+                      "error": {
+                        "code": "centre_capacity_conflict",
+                        "message": "Capacity cannot be less than active bookings."
+                      }
+                    }
+                  },
+                  "centre_archived": {
+                    "value": {
+                      "error": {
+                        "code": "centre_archived",
+                        "message": "Archived centres cannot be changed."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCentre"
+              },
+              "example": {
+                "capacity": 12
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "centre_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text, within 1 to 9223372036854775807. Leading zeroes are allowed; malformed, zero and oversized values return JSON 400.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "2"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "archiveCentre",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Archive an eligible closed cooling centre",
+        "description": "Requires centres:write. Soft deletion is permitted only after closure and when no active bookings remain. Closure is checked before occupancy. Cancelled history is retained. The server assigns a canonical UTC archival timestamp; the record, relationships and audit history are never physically deleted. Repeated DELETE is an unchanged 204 with no additional audit event. Archived centres cannot be restored through this API.",
+        "x-required-permissions": [
+          "centres:write"
+        ],
+        "responses": {
+          "204": {
+            "description": "Archived successfully, or already archived. Empty body.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid centre ID, body, fields or field values. All supplied values are validated before any mutation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some centre fields are missing or invalid."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "404": {
+            "description": "No centre exists with that valid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "centre_not_found",
+                    "message": "Cooling centre does not exist."
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "409": {
+            "description": "Centre lifecycle or capacity conflict. No business changes or success audit events are recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "centre_must_be_closed": {
+                    "value": {
+                      "error": {
+                        "code": "centre_must_be_closed",
+                        "message": "Close the cooling centre before archiving."
+                      }
+                    }
+                  },
+                  "centre_has_active_bookings": {
+                    "value": {
+                      "error": {
+                        "code": "centre_has_active_bookings",
+                        "message": "Active bookings must be resolved before archiving."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyCentreAction"
+              },
+              "example": {}
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "centre_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text, within 1 to 9223372036854775807. Leading zeroes are allowed; malformed, zero and oversized values return JSON 400.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "2"
+          }
+        ]
       }
     },
     "/api/ai/suggestions": {
@@ -3507,6 +3975,163 @@
           }
         }
       }
+    },
+    "/api/centres/{centre_id}/reopen": {
+      "post": {
+        "operationId": "reopenCentre",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Reopen a closed cooling centre",
+        "description": "Requires centres:write. Rechecks current state and occupancy in the write transaction. Reopening changes is_open and records centre.reopened; it never clears reassignment flags, moves bookings or changes booking timestamps. An already-open centre returns its representation without another event. Archived centres cannot be restored.",
+        "x-required-permissions": [
+          "centres:write"
+        ],
+        "responses": {
+          "200": {
+            "description": "Open centre with availability recalculated from all current active bookings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Centre"
+                },
+                "example": {
+                  "id": 4,
+                  "name": "Fictional Cooling Centre",
+                  "capacity": 10,
+                  "is_open": true,
+                  "available_places": 10,
+                  "area": "Fictional North",
+                  "opening_hours": "22:00-06:00",
+                  "is_archived": false
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid centre ID, body, fields or field values. All supplied values are validated before any mutation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Some centre fields are missing or invalid."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "404": {
+            "description": "No centre exists with that valid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "centre_not_found",
+                    "message": "Cooling centre does not exist."
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "409": {
+            "description": "Centre lifecycle or capacity conflict. No business changes or success audit events are recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "centre_capacity_conflict": {
+                    "value": {
+                      "error": {
+                        "code": "centre_capacity_conflict",
+                        "message": "Active bookings exceed centre capacity."
+                      }
+                    }
+                  },
+                  "centre_archived": {
+                    "value": {
+                      "error": {
+                        "code": "centre_archived",
+                        "message": "Archived centres cannot be reopened."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyCentreAction"
+              },
+              "example": {}
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "centre_id",
+            "in": "path",
+            "required": true,
+            "description": "Positive SQLite ID as ASCII decimal text, within 1 to 9223372036854775807. Leading zeroes are allowed; malformed, zero and oversized values return JSON 400.",
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            },
+            "example": "2"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -3515,7 +4140,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
-        "description": "Existing Django-issued HS256 staff token, valid for five minutes. Flask verifies signature, issuer heatshield-django, audience heatshield-flask, subject and time claims. Explicit Django groups determine the custom permissions claim. x-required-permissions lists the permissions that must ALL be present; these are not OAuth scopes. This specification contains no signing secret or usable token. In explicitly enabled local interactive documentation, Authorize accepts the JWT itself without the Bearer prefix. Authorisation remains in memory and is removed by logging out of Authorize or reloading the page. Obtain a short-lived token through the documented local Django procedure for an existing active staff account; its real group memberships determine permissions."
+        "description": "Existing Django-issued HS256 staff token, valid for five minutes. Flask verifies signature, issuer heatshield-django, audience heatshield-flask, subject and time claims. Explicit Django groups determine the custom permissions claim. x-required-permissions lists the permissions that must ALL be present; these are not OAuth scopes. This specification contains no signing secret or usable token. In explicitly enabled local interactive documentation, Authorize accepts the JWT itself without the Bearer prefix. Authorisation remains in memory and is removed by logging out of Authorize or reloading the page. Obtain a short-lived token through the documented local Django procedure for an existing active staff account; its real group memberships determine permissions. HeatShield Centre Managers grants centres:write only; accessing the Django centre workspace also requires explicit Booking Viewer or Booking Editor membership."
       }
     },
     "schemas": {
@@ -3781,7 +4406,8 @@
           "is_open",
           "available_places",
           "area",
-          "opening_hours"
+          "opening_hours",
+          "is_archived"
         ],
         "properties": {
           "id": {
@@ -3792,7 +4418,8 @@
           },
           "capacity": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 9223372036854775807
           },
           "is_open": {
             "type": "boolean"
@@ -3800,7 +4427,7 @@
           "available_places": {
             "type": "integer",
             "minimum": 0,
-            "description": "Capacity minus active bookings, clamped at zero. Closed centres always report zero."
+            "description": "Capacity minus all active bookings, including reassignment-flagged rows, clamped at zero. Closed and archived centres always report zero."
           },
           "area": {
             "type": "string",
@@ -3815,8 +4442,13 @@
             "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
             "description": "Optional informational 24-hour range HH:MM-HH:MM. Overnight ranges are permitted. No scheduling rule is inferred; is_open controls bookability.",
             "example": "09:00-18:00"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "description": "Derived from the internal archival timestamp. Archived centres remain closed, have zero availability and are immutable through ordinary management operations."
           }
-        }
+        },
+        "description": "Explicit public centre fields. Internal opening-minute columns and deleted_at are never exposed. Authorised historical detail reads include archived centres."
       },
       "Booking": {
         "type": "object",
@@ -4690,6 +5322,83 @@
           "reason": "Resident already has help from a neighbour.",
           "expected_edited_at": null
         }
+      },
+      "CreateCentre": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "capacity"
+        ],
+        "properties": {
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrimmedText"
+              }
+            ],
+            "description": "Trimmed non-blank name, at most 100 characters after trimming. Valid Unicode is preserved; NUL characters and unpaired Unicode surrogates are rejected. Names need not be unique."
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807,
+            "description": "JSON integer only; Boolean, fractional and string values are rejected."
+          },
+          "area": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional text, trimmed to at most 100 characters; null or blank clears the area. NUL and unpaired Unicode surrogates are rejected. Omission preserves the value on PATCH.",
+            "example": "Fictional North"
+          },
+          "opening_hours": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional canonical HH:MM-HH:MM after trimming. Null or blank clears both structured minute fields. Both 24-hour times must be valid; ordinary, overnight and equal times are preserved. Informational only: changing hours does not reopen or close a centre.",
+            "example": "22:00-06:00"
+          }
+        },
+        "description": "Creates an open, unarchived centre. ID, is_open, is_archived, available_places, deleted_at and internal minute fields are server-controlled. Area and opening_hours default to null."
+      },
+      "UpdateCentre": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "name": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TrimmedText"
+              }
+            ],
+            "description": "Trimmed non-blank name, at most 100 characters after trimming. Valid Unicode is preserved; NUL characters and unpaired Unicode surrogates are rejected. Names need not be unique."
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9223372036854775807,
+            "description": "JSON integer only; Boolean, fractional and string values are rejected."
+          },
+          "area": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional text, trimmed to at most 100 characters; null or blank clears the area. NUL and unpaired Unicode surrogates are rejected. Omission preserves the value on PATCH.",
+            "example": "Fictional North"
+          },
+          "opening_hours": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional canonical HH:MM-HH:MM after trimming. Null or blank clears both structured minute fields. Both 24-hour times must be valid; ordinary, overnight and equal times are preserved. Informational only: changing hours does not reopen or close a centre.",
+            "example": "22:00-06:00"
+          }
+        },
+        "description": "Partial update of a non-archived open or closed centre. Omitted fields remain unchanged. Capacity must not fall below all active bookings. No-op updates create no audit event. Concurrent metadata edits use partial-update, last-write-wins semantics."
+      },
+      "EmptyCentreAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "maxProperties": 0,
+        "description": "No body or an empty JSON object only. No operational state, staff identity or deletion timestamp may be supplied."
       }
     },
     "responses": {

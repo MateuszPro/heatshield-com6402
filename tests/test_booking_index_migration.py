@@ -17,8 +17,15 @@ from backend.heatshield_api import create_app
 from backend.heatshield_api.db import normalise_schema_sql
 from db_migrations.versions.hs_0004_opening_hours_and_booking_indexes import INDEX_DDL
 from opening_hours_migration_helpers import (
-    CREATED, HISTORICAL_REVISION, HOURS_CASES, TABLES, UPDATED,
-    create_historical_database, migration_config, query, snapshot,
+    CREATED,
+    HISTORICAL_REVISION,
+    HOURS_CASES,
+    TABLES,
+    UPDATED,
+    create_historical_database,
+    migration_config,
+    query,
+    snapshot,
 )
 from scripts.stamp_current_schema import adopt
 from test_booking_index_schema import assert_index
@@ -39,7 +46,7 @@ def predecessor_database(tmp_path):
 
 
 def normal_sql(statement):
-    return " ".join(statement.replace('"', '').split()).upper()
+    return " ".join(statement.replace('"', "").split()).upper()
 
 
 def assert_integrity(path):
@@ -57,25 +64,39 @@ def assert_only_hours_and_indexes_changed(before, after):
     assert set(after["schema"]) == set(before["schema"]) | set(index_objects)
     for key, expected in index_objects.items():
         assert after["schema"][key] == expected
-    assert {key: value for key, value in after["schema"].items()
-            if key not in index_objects and key != ("table", "cooling_centres")} == {
-        key: value for key, value in before["schema"].items()
+    assert {
+        key: value
+        for key, value in after["schema"].items()
+        if key not in index_objects and key != ("table", "cooling_centres")
+    } == {
+        key: value
+        for key, value in before["schema"].items()
         if key != ("table", "cooling_centres")
     }
-    assert {key: value for key, value in after["raw_schema"].items()
-            if key not in index_objects and key != ("table", "cooling_centres")} == {
-        key: value for key, value in before["raw_schema"].items()
+    assert {
+        key: value
+        for key, value in after["raw_schema"].items()
+        if key not in index_objects and key != ("table", "cooling_centres")
+    } == {
+        key: value
+        for key, value in before["raw_schema"].items()
         if key != ("table", "cooling_centres")
     }
     old_columns = before["columns"]["cooling_centres"]
     new_columns = after["columns"]["cooling_centres"]
-    old_rows = {row[old_columns.index("id")]: dict(zip(old_columns, row))
-                for row in before["data"]["cooling_centres"]}
+    old_rows = {
+        row[old_columns.index("id")]: dict(zip(old_columns, row))
+        for row in before["data"]["cooling_centres"]
+    }
     for row in after["data"]["cooling_centres"]:
         centre = dict(zip(new_columns, row))
         opens, closes = centre["opens_at_minutes"], centre["closes_at_minutes"]
-        reconstructed = None if opens is None else (
-            f"{opens // 60:02d}:{opens % 60:02d}-{closes // 60:02d}:{closes % 60:02d}"
+        reconstructed = (
+            None
+            if opens is None
+            else (
+                f"{opens // 60:02d}:{opens % 60:02d}-{closes // 60:02d}:{closes % 60:02d}"
+            )
         )
         assert reconstructed == old_rows[centre["id"]]["opening_hours"]
 
@@ -83,10 +104,16 @@ def assert_only_hours_and_indexes_changed(before, after):
 @contextmanager
 def observe_foreign_keys():
     enabled = []
+
     def inspect(connection, _cursor, _sql, _parameters, _context, _many):
-        value = connection.connection.driver_connection.execute("PRAGMA foreign_keys").fetchone()[0]
+        value = connection.connection.driver_connection.execute(
+            "PRAGMA foreign_keys"
+        ).fetchone()[0]
         enabled.append(value)
-        assert value == 1, "Foreign-key enforcement must remain enabled throughout migration."
+        assert value == 1, (
+            "Foreign-key enforcement must remain enabled throughout migration."
+        )
+
     for event_name in ("before_cursor_execute", "after_cursor_execute"):
         event.listen(Engine, event_name, inspect)
     try:
@@ -96,7 +123,9 @@ def observe_foreign_keys():
             event.remove(Engine, event_name, inspect)
 
 
-def test_populated_combined_migration_adds_only_hours_and_the_three_indexes(predecessor_database):
+def test_populated_combined_migration_adds_only_hours_and_the_three_indexes(
+    predecessor_database,
+):
     path = predecessor_database
     before = snapshot(path)
     assert all(before["data"][table] for table in TABLES)
@@ -104,8 +133,12 @@ def test_populated_combined_migration_adds_only_hours_and_the_three_indexes(pred
         command.upgrade(migration_config(path), REVISION)
     assert checks
     assert_only_hours_and_indexes_changed(before, snapshot(path))
-    assert query(path, "SELECT status,needs_reassignment FROM bookings ORDER BY id") == [
-        ("active", 0), ("cancelled", 0), ("active", 1),
+    assert query(
+        path, "SELECT status,needs_reassignment FROM bookings ORDER BY id"
+    ) == [
+        ("active", 0),
+        ("cancelled", 0),
+        ("active", 1),
     ]
     assert_integrity(path)
 
@@ -117,11 +150,18 @@ def test_populated_combined_migration_adds_only_hours_and_the_three_indexes(pred
             ("idx_bookings_reassignment", ["id"], ("needs_reassignment", "=", "1")),
         ):
             assert_index(db, name, columns, unique=False, predicate=predicate)
-        assert_index(db, "idx_bookings_one_active_per_request", ["request_id"],
-                     unique=True, predicate=("status", "=", "'active'"))
+        assert_index(
+            db,
+            "idx_bookings_one_active_per_request",
+            ["request_id"],
+            unique=True,
+            predicate=("status", "=", "'active'"),
+        )
 
 
-def test_migrated_active_uniqueness_still_rejects_a_second_active_booking(predecessor_database):
+def test_migrated_active_uniqueness_still_rejects_a_second_active_booking(
+    predecessor_database,
+):
     path = predecessor_database
     command.upgrade(migration_config(path), REVISION)
     before, original_bytes = snapshot(path), path.read_bytes()
@@ -138,21 +178,30 @@ def test_migrated_active_uniqueness_still_rejects_a_second_active_booking(predec
 
 
 @pytest.mark.parametrize("stage", [*INDEX_NAMES, "revision_update"])
-def test_index_failure_rolls_back_every_index_record_and_revision(predecessor_database, stage):
+def test_index_failure_rolls_back_every_index_record_and_revision(
+    predecessor_database, stage
+):
     path = predecessor_database
     before, original_bytes = snapshot(path), path.read_bytes()
     injected = []
+
     def inject(connection, _cursor, sql, _parameters, _context, _many):
         normal = normal_sql(sql)
-        matches = (normal.startswith(f"CREATE INDEX {stage.upper()} ") if stage != "revision_update"
-                   else bool(re.match(r"UPDATE (?:MAIN\.)?ALEMBIC_VERSION\s", normal)))
+        matches = (
+            normal.startswith(f"CREATE INDEX {stage.upper()} ")
+            if stage != "revision_update"
+            else bool(re.match(r"UPDATE (?:MAIN\.)?ALEMBIC_VERSION\s", normal))
+        )
         if matches:
             assert connection.connection.driver_connection.in_transaction
             injected.append(stage)
             raise RuntimeError(f"Injected index migration failure: {stage}")
+
     event.listen(Engine, "after_cursor_execute", inject)
     try:
-        with pytest.raises(RuntimeError, match=f"Injected index migration failure: {stage}"):
+        with pytest.raises(
+            RuntimeError, match=f"Injected index migration failure: {stage}"
+        ):
             command.upgrade(migration_config(path), REVISION)
     finally:
         event.remove(Engine, "after_cursor_execute", inject)
@@ -162,24 +211,42 @@ def test_index_failure_rolls_back_every_index_record_and_revision(predecessor_da
     assert_integrity(path)
 
 
-@pytest.mark.parametrize("change", [
-    "CREATE TABLE fictional_extra (id INTEGER PRIMARY KEY)",
-    "CREATE VIEW fictional_bookings AS SELECT id FROM bookings",
-    "CREATE INDEX fictional_booking_centre ON bookings(centre_id)",
-    "CREATE TRIGGER fictional_booking_trigger AFTER UPDATE ON bookings BEGIN SELECT 1; END",
-    "DROP INDEX idx_bookings_one_active_per_request",
-    "DROP TRIGGER audit_logs_no_delete",
-])
-def test_index_migration_rejects_unrecognised_schema_before_any_writes(predecessor_database, change):
+@pytest.mark.parametrize(
+    "change",
+    [
+        "CREATE TABLE fictional_extra (id INTEGER PRIMARY KEY)",
+        "CREATE VIEW fictional_bookings AS SELECT id FROM bookings",
+        "CREATE INDEX fictional_booking_centre ON bookings(centre_id)",
+        "CREATE TRIGGER fictional_booking_trigger AFTER UPDATE ON bookings BEGIN SELECT 1; END",
+        "DROP INDEX idx_bookings_one_active_per_request",
+        "DROP TRIGGER audit_logs_no_delete",
+    ],
+)
+def test_index_migration_rejects_unrecognised_schema_before_any_writes(
+    predecessor_database, change
+):
     path = predecessor_database
     with closing(sqlite3.connect(path)) as db, db:
         db.execute(change)
     before, original_bytes = snapshot(path), path.read_bytes()
     mutations = []
+
     def observe(_connection, _cursor, sql, _parameters, _context, _many):
-        if normal_sql(sql).startswith(("CREATE ", "DROP ", "ALTER ", "INSERT ", "UPDATE ",
-                                       "DELETE ", "REPLACE ", "VACUUM", "REINDEX ")):
+        if normal_sql(sql).startswith(
+            (
+                "CREATE ",
+                "DROP ",
+                "ALTER ",
+                "INSERT ",
+                "UPDATE ",
+                "DELETE ",
+                "REPLACE ",
+                "VACUUM",
+                "REINDEX ",
+            )
+        ):
             mutations.append(sql)
+
     event.listen(Engine, "before_cursor_execute", observe)
     try:
         with pytest.raises(RuntimeError, match="schema|incompatible|incomplete"):
@@ -195,25 +262,35 @@ def test_late_index_failure_rolls_back_hours_conversion_and_indexes_to_hs0003(tm
     path = create_historical_database(tmp_path / "fictional_chain_failure.sqlite3")
     before, original_bytes = snapshot(path), path.read_bytes()
     injected = []
+
     def inject(connection, _cursor, sql, _parameters, _context, _many):
         if normal_sql(sql).startswith("CREATE INDEX IDX_BOOKINGS_REQUEST "):
             assert connection.connection.driver_connection.in_transaction
-            assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").fetchall() == [(PREVIOUS,)]
+            assert connection.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).fetchall() == [(PREVIOUS,)]
             assert connection.exec_driver_sql(
                 "SELECT opens_at_minutes,closes_at_minutes FROM cooling_centres WHERE id=5"
             ).fetchall() == [(540, 1080)]
             injected.append(sql)
-            raise RuntimeError("Injected failure after structured hours and the second booking index")
+            raise RuntimeError(
+                "Injected failure after structured hours and the second booking index"
+            )
+
     event.listen(Engine, "after_cursor_execute", inject)
     try:
-        with pytest.raises(RuntimeError, match="Injected failure after structured hours"):
+        with pytest.raises(
+            RuntimeError, match="Injected failure after structured hours"
+        ):
             command.upgrade(migration_config(path), REVISION)
     finally:
         event.remove(Engine, "after_cursor_execute", inject)
     assert len(injected) == 1
     assert snapshot(path) == before
     assert path.read_bytes() == original_bytes
-    assert query(path, "SELECT version_num FROM alembic_version") == [(HISTORICAL_REVISION,)]
+    assert query(path, "SELECT version_num FROM alembic_version") == [
+        (HISTORICAL_REVISION,)
+    ]
     assert_integrity(path)
 
 
@@ -227,7 +304,12 @@ def assert_combined_migration_preserves_business_records(before, after):
     assert after["data"]["alembic_version"] == [(REVISION,)]
     assert after["foreign_keys"] == before["foreign_keys"]
     assert after["user_version"] == before["user_version"]
-    old_centres = dict(zip([row[0] for row in before["data"]["cooling_centres"]], before["data"]["cooling_centres"]))
+    old_centres = dict(
+        zip(
+            [row[0] for row in before["data"]["cooling_centres"]],
+            before["data"]["cooling_centres"],
+        )
+    )
     new_columns = after["columns"]["cooling_centres"]
     for row in after["data"]["cooling_centres"]:
         centre = dict(zip(new_columns, row))
@@ -248,8 +330,18 @@ def test_combined_migration_matches_fresh_orm_and_fresh_alembic_schema(tmp_path)
     fresh_orm = tmp_path / "fictional_fresh_orm.sqlite3"
     app = create_app({"TESTING": True, "DATABASE": str(fresh_orm)})
     app.extensions["heatshield_engine"].dispose()
+
     def schema(path):
-        return {key: value for key, value in snapshot(path)["schema"].items() if value[0] != "alembic_version"}
+        return {
+            key: value
+            for key, value in snapshot(path)["schema"].items()
+            if value[0] != "alembic_version"
+        }
+
+    assert schema(migrated) == schema(fresh_alembic)
+    # The combined migration remains pinned; current ORM comparison follows head.
+    for path in (migrated, fresh_alembic):
+        command.upgrade(migration_config(path), "head")
     assert schema(migrated) == schema(fresh_alembic) == schema(fresh_orm)
     for path in (migrated, fresh_alembic, fresh_orm):
         assert_integrity(path)
@@ -276,7 +368,9 @@ def test_historical_registration_then_combined_migration_preserves_records(tmp_p
     assert_integrity(path)
 
 
-def test_repeated_completed_upgrade_does_not_change_schema_or_records(predecessor_database):
+def test_repeated_completed_upgrade_does_not_change_schema_or_records(
+    predecessor_database,
+):
     path = predecessor_database
     command.upgrade(migration_config(path), REVISION)
     before, original_bytes = snapshot(path), path.read_bytes()
@@ -285,7 +379,9 @@ def test_repeated_completed_upgrade_does_not_change_schema_or_records(predecesso
     assert path.read_bytes() == original_bytes
 
 
-def test_automatic_downgrade_is_rejected_without_changing_the_database(predecessor_database):
+def test_automatic_downgrade_is_rejected_without_changing_the_database(
+    predecessor_database,
+):
     path = predecessor_database
     command.upgrade(migration_config(path), REVISION)
     before, original_bytes = snapshot(path), path.read_bytes()

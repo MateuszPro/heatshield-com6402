@@ -31,7 +31,7 @@
               {% if can_view_requests or request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' or request.resolver_match.url_name == 'request-create' %}
                 <a class="workspace-link" href="{% url 'request-list' %}"{% if request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' or request.resolver_match.url_name == 'request-create' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#requests"></use></svg>Support requests</a>
               {% endif %}
-              <a class="workspace-link" href="{% url 'centres' %}"{% if request.resolver_match.url_name == 'centres' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#pin"></use></svg>Cooling centres</a>
+              <a class="workspace-link" href="{% url 'centres' %}"{% if request.resolver_match.url_name == 'centres' or request.resolver_match.url_name == 'centre-create' or request.resolver_match.url_name == 'centre-edit' or request.resolver_match.url_name == 'centre-reopen' or request.resolver_match.url_name == 'centre-archive' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#pin"></use></svg>Cooling centres</a>
             </div>
             <div class="dropdown staff-menu">
               <button class="staff-toggle dropdown-toggle" type="button" data-bs-toggle="dropdown"

@@ -7,12 +7,17 @@
 {% block header_title %}Cooling centres{% endblock %}
 {% block header_description %}Review availability and allocate cooling spaces.{% endblock %}
 {% block header_actions %}
+    {% if can_manage_centres %}<a class="btn btn-primary" href="{% url 'centre-create' %}">Add centre</a>{% endif %}
     {% if can_view_requests %}
         <a class="btn btn-outline-primary" href="{% url 'request-list' %}">Support requests</a>
     {% endif %}
 {% endblock %}
 
 {% block content %}
+<nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Centre lists">
+    <a class="btn {% if not archived %}btn-primary{% else %}btn-outline-primary{% endif %}" href="{% url 'centres' %}"{% if not archived %} aria-current="page"{% endif %}>Current centres</a>
+    <a class="btn {% if archived %}btn-primary{% else %}btn-outline-primary{% endif %}" href="{% url 'centres' %}?archived=true"{% if archived %} aria-current="page"{% endif %}>Archived centres</a>
+</nav>
 {% if booking_error %}
     <div class="alert alert-danger" role="alert">{{ booking_error }}</div>
 {% endif %}
@@ -24,7 +29,7 @@
 {% else %}
     <div class="row g-3">
         <section class="col-12 col-xl-8" aria-labelledby="centres-heading">
-            <h2 class="h4 mb-3" id="centres-heading">Centre availability</h2>
+            <h2 class="h4 mb-3" id="centres-heading">{% if archived %}Archived centre history{% else %}Centre availability{% endif %}</h2>
             <div class="row g-3">
                 {% for centre in centres %}
                     <div class="col-12 col-md-6">
@@ -33,7 +38,7 @@
                               <div class="centre-title">
                                 <span class="feature-icon feature-icon-teal" aria-hidden="true"><svg><use href="{% static 'config/icons.svg' %}#building"></use></svg></span>
                                 <h3 class="h5 mb-0">{{ centre.name }}</h3>
-                                <span class="request-badge {% if not centre.is_open %}centre-status-closed{% elif not centre.available_places %}centre-status-full{% else %}centre-status-open{% endif %}">{% if not centre.is_open %}Closed{% elif not centre.available_places %}Full{% else %}Open{% endif %}</span>
+                                <span class="request-badge {% if not centre.is_open %}centre-status-closed{% elif not centre.available_places %}centre-status-full{% else %}centre-status-open{% endif %}">{% if centre.is_archived %}Archived{% elif not centre.is_open %}Closed{% elif not centre.available_places %}Full{% else %}Open{% endif %}</span>
                               </div>
                                 <p class="centre-location">Area: {{ centre.area|default:"Not provided" }}<br>Opening hours: {{ centre.opening_hours|default:"Not provided" }}</p>
                                 <div class="centre-capacity">
@@ -59,8 +64,17 @@
                                 {% if occupancy_error %}
                                     <p class="centre-note">{{ occupancy_error }}</p>
                                 {% endif %}
-                                {% if not centre.is_open %}
+                                {% if centre.is_archived %}
+                                    <p class="centre-note">Archived centre. Historical bookings and audit records are preserved.</p>
+                                {% elif not centre.is_open %}
                                     <p class="centre-note">Availability is zero because this centre is closed.</p>
+                                {% endif %}
+                                {% if can_manage_centres and not centre.is_archived %}
+                                    <div class="d-flex flex-wrap gap-2 mt-3">
+                                        <a class="btn btn-outline-primary" href="{% url 'centre-edit' centre.id %}">Edit centre</a>
+                                        {% if not centre.is_open %}<a class="btn btn-outline-primary" href="{% url 'centre-reopen' centre.id %}">Reopen centre</a>{% endif %}
+                                        {% if not occupancy_error and centre.can_archive %}<a class="btn btn-outline-danger" href="{% url 'centre-archive' centre.id %}">Archive centre</a>{% endif %}
+                                    </div>
                                 {% endif %}
                                 {% if can_manage_bookings and centre.is_open %}
                                     <form method="post" action="{% url 'centres' %}" class="centre-close-form">
@@ -85,7 +99,7 @@
                         </article>
                     </div>
                 {% empty %}
-                    <div class="col-12"><p>No cooling centres have been added yet.</p></div>
+                    <div class="col-12"><p>{% if archived %}No cooling centres have been archived.{% else %}No cooling centres have been added yet.{% endif %}</p></div>
                 {% endfor %}
             </div>
         </section>
@@ -141,6 +155,7 @@
         {% endif %}
     </div>
 
+    {% if not archived %}
     <div class="row mt-1">
         <section class="col-12" aria-labelledby="reassignment-heading">
             <div class="card filter-card centre-panel">
@@ -201,5 +216,6 @@
             </div>
         </section>
     </div>
+    {% endif %}
 {% endif %}
 {% endblock %}

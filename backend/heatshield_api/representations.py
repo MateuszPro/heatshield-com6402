@@ -39,6 +39,7 @@ def centre_response(row, *, available_places):
         'name': row.name,
         'capacity': row.capacity,
         'is_open': row.is_open,
+        'is_archived': row.deleted_at is not None,
         'available_places': available_places,
         'area': row.area,
         'opening_hours': row.opening_hours,
