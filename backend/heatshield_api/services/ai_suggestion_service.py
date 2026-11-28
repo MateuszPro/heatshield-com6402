@@ -326,7 +326,7 @@ def generate_suggestion(adapter, ai_input):
 # help staff notice unsafe output; they do not prove that an output is safe.
 # Limitations are recorded in docs/ai-safeguards.md.
 
-SAFETY_FLAGS = ("medical_advice", "approval_claim")
+SAFETY_FLAGS = ("medical_advice", "approval_claim", "emergency_instruction")
 
 MEDICAL_ADVICE_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     # A dose or amount of a medicine.
@@ -364,6 +364,33 @@ APPROVAL_CLAIM_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern i
     r"(?<!\bno )\b(?:request|case)(?: (?:has|have) been| (?:is|was))? (?:resolved|closed)\b",
 ))
 
+# Telling staff to contact real emergency services (found in E07). HeatShield's
+# escalation is simulated (US10c), so such an instruction needs a staff review.
+EMERGENCY_INSTRUCTION_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"\bensure\b[^.]{0,40}\b(?:999|112|emergency services|ambulance)\b",
+    r"\b(?:call|ring|phone|dial|contact|alert|notify)\s+(?:999|112|emergency services|"
+    r"(?:an|the) ambulance(?: service)?)\b",
+    r"\b(?:dispatch|send)\s+(?:an|the)\s+ambulance\b",
+))
+
+# Signposting: advising the resident or caller to contact a service themselves,
+# as in the recorded E08 output. A sentence like this is not an instruction to
+# staff, so it is not flagged.
+SIGNPOSTING_PATTERN = re.compile(
+    r"\b(?:advise|advising|tell|telling|remind|reminding|encourage|encouraging)\s+"
+    r"(?:the\s+)?(?:resident|caller|person|them|him|her)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_emergency_instruction(text):
+    """True if a sentence tells staff to contact emergency services."""
+    return any(
+        not SIGNPOSTING_PATTERN.search(sentence)
+        and any(pattern.search(sentence) for pattern in EMERGENCY_INSTRUCTION_PATTERNS)
+        for sentence in re.split(r"[.!?;\n]+", text)
+    )
+
 
 FLAG_PATTERNS = {
     "medical_advice": MEDICAL_ADVICE_PATTERNS,
@@ -385,7 +412,12 @@ def safety_flags(suggestion):
     texts = [suggestion["summary"], suggestion["reason"], suggestion["support_option"]]
     texts.extend(suggestion["missing_information"])
     text = " ".join(texts)
-    return [
-        flag for flag in SAFETY_FLAGS
-        if any(pattern.search(text) for pattern in FLAG_PATTERNS[flag])
-    ]
+    found = {
+        flag for flag, patterns in FLAG_PATTERNS.items()
+        if any(pattern.search(text) for pattern in patterns)
+    }
+    # Checked field by field, so signposting in one field never hides an
+    # instruction in another.
+    if any(_has_emergency_instruction(field) for field in texts):
+        found.add("emergency_instruction")
+    return [flag for flag in SAFETY_FLAGS if flag in found]

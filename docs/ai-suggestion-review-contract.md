@@ -50,7 +50,7 @@ The AI's original values are never changed. Staff edits are kept separately in `
 - `category` and `priority` may be `null` (not assessed); `missing_information` then says what staff must find out.
 - `staff_values`: `null` until someone edits; then `{"category": ..., "priority": ..., "support_option": ...}`, where a field that was not edited is `null`. If staff clear every edited field, `staff_values` goes back to `null`.
 - `edited_at` is also the suggestion's version: every edit gives a strictly later value, and edit, approve and reject must send it back as `expected_edited_at` (see below).
-- `safety_flags` (US10b) lists `medical_advice` and/or `approval_claim` found in the AI's own text; empty when none.
+- `safety_flags` (US10b) lists `medical_advice`, `approval_claim` and/or `emergency_instruction` (added on 28 Nov after E07) found in the AI's own text, in that order; empty when none.
 - Email addresses and phone-number-like digits in the AI's text are shown as `[email removed]` or `[phone number removed]` (US10b); the stored text is kept.
 - `edited_by` and `reviewed_by` are staff user IDs, as in duplicate reviews. `created_by` is the staff user who generated the suggestion.
 - `request_updated_at` is the request's `updated_at` when the AI assessed it. Approval is refused if the request has changed since then (see below).
