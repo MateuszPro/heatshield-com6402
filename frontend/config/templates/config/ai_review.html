@@ -108,6 +108,8 @@
                   {{ ai_approve_form.expected_edited_at }}
                   <button type="submit" class="btn btn-primary">Approve suggestion</button>
                 </form>
+              {% elif ai_emergency_blocked %}
+                <p class="alert alert-danger mb-0" role="alert">An emergency review is open for this request. Review and close the emergency flag before approving this suggestion. Editing and rejecting the suggestion remain available.</p>
               {% elif not ai_request_active %}
                 <p class="alert alert-secondary mb-0" role="status">This request is resolved or cancelled, so this suggestion cannot be approved. You can still reject it and review its history.</p>
               {% else %}

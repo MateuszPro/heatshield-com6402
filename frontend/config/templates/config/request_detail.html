@@ -25,6 +25,63 @@
   {% endif %}
 
   {% if record %}
+    {% if not emergency_supported %}
+      <div class="alert alert-secondary emergency-unavailable" role="status">
+        <strong>Emergency review is not available with the connected backend.</strong>
+        No emergency flag information can be shown. This does not mean the request is safe;
+        continue managing it manually.
+      </div>
+    {% elif emergency_open %}
+      <section class="emergency-banner" aria-labelledby="emergency-heading">
+        <div class="emergency-banner-icon" aria-hidden="true">!</div>
+        <div class="emergency-banner-body">
+          <div class="emergency-alert" role="alert">
+            <h2 class="h5" id="emergency-heading">Possible emergency – urgent staff review required.</h2>
+            <p class="mb-2">HeatShield does not contact emergency services and gives no medical advice.</p>
+            <p class="small mb-3">This is a prompt for human review, not a medical confirmation. A request without a flag is not necessarily safe.</p>
+          </div>
+          <dl class="row details-list emergency-details mb-3">
+            <dt class="col-sm-4">Flagged indicators</dt>
+            <dd class="col-sm-8">{{ emergency_open.group_labels|join:", " }}</dd>
+            <dt class="col-sm-4">Flag raised</dt>
+            <dd class="col-sm-8">{{ emergency_open.raised_display|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
+            <dt class="col-sm-4">Raised for description version</dt>
+            <dd class="col-sm-8">{{ emergency_open.raised_for_revision }}</dd>
+          </dl>
+          {% if emergency_open.revision_message %}
+            <p class="alert alert-warning" role="status">{{ emergency_open.revision_message }}</p>
+          {% endif %}
+
+          {% if can_edit and emergency_form %}
+            <h3 class="h6" id="emergency-review-heading">Record emergency review</h3>
+            <p class="small text-secondary" id="emergency-note-help">Record what you checked or did outside HeatShield. This is a simulated escalation; no external service is contacted.</p>
+            {% if emergency_form.errors %}
+              <div class="alert alert-danger" role="alert">Check the highlighted emergency decision fields.</div>
+            {% endif %}
+            <form method="post" action="{% url 'request-detail' record.id %}" class="emergency-form">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="close_emergency">
+              {{ emergency_form.flag_id }}
+              {{ emergency_form.expected_request_updated_at }}
+              <div class="mb-3">
+                <label class="form-label" for="{{ emergency_form.outcome.id_for_label }}">Decision</label>
+                {{ emergency_form.outcome }}
+                {{ emergency_form.outcome.errors }}
+              </div>
+              <div class="mb-3">
+                <label class="form-label" for="{{ emergency_form.note.id_for_label }}">Staff note</label>
+                {{ emergency_form.note }}
+                {{ emergency_form.note.errors }}
+              </div>
+              <button class="btn btn-danger" type="submit">Record emergency decision</button>
+            </form>
+          {% elif not can_edit %}
+            <p class="alert alert-secondary mb-0" role="status">You have read-only access. A request editor must review and close this emergency flag.</p>
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+
     <div class="row g-4">
       <div class="col-12 col-lg-8">
         <section class="card request-card" aria-labelledby="details-heading">
@@ -39,6 +96,8 @@
               <dd class="col-sm-8">{{ record.town_city }}</dd>
               <dt class="col-sm-4">Area</dt>
               <dd class="col-sm-8">{{ record.area }}</dd>
+              <dt class="col-sm-4">Description version</dt>
+              <dd class="col-sm-8">{{ description_revision|default:"Unavailable" }}</dd>
               <dt class="col-sm-4">Category</dt>
               <dd class="col-sm-8">{{ record.category_label }}</dd>
               <dt class="col-sm-4">Status</dt>
@@ -72,13 +131,14 @@
         </section>
         {% endif %}
         {% include "config/ai_review.html" %}
+        {% include "config/emergency_history.html" %}
       </div>
       <div class="col-12 col-lg-4">
         {% if can_edit %}
         <section class="card filter-card" aria-labelledby="update-heading">
           <div class="card-body p-4">
             <h2 class="h5 mb-2" id="update-heading">Update status</h2>
-            <p class="text-secondary small" id="status-help">Only open or in-progress requests can be booked. A request with an active booking cannot be resolved or cancelled until that booking is cancelled.</p>
+            <p class="text-secondary small" id="status-help">Only open or in-progress requests can be booked. A request with an active booking cannot be resolved or cancelled until that booking is cancelled.{% if emergency_open %} Review and close the open emergency flag before resolving or cancelling this request.{% endif %}</p>
             <form method="post" action="{% url 'request-detail' record.id %}">
               {% csrf_token %}
               <label class="form-label" for="status">New status</label>
@@ -86,7 +146,7 @@
                       {% if status_invalid or field_errors.status %}aria-invalid="true"{% endif %}
                       aria-describedby="status-help{% if error and request.method == 'POST' %} update-error{% endif %}{% if field_errors %} field-errors{% endif %}">
                 {% for value, label in statuses %}
-                  <option value="{{ value }}"{% if selected_status == value or not selected_status and record.status == value %} selected{% endif %}>{{ label }}</option>
+                  <option value="{{ value }}"{% if selected_status == value or not selected_status and record.status == value %} selected{% endif %}{% if emergency_open %}{% if value == "resolved" or value == "cancelled" %} disabled{% endif %}{% endif %}>{{ label }}</option>
                 {% endfor %}
               </select>
               <button class="btn btn-primary w-100" type="submit">Save status</button>

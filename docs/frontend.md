@@ -85,6 +85,81 @@ list without saving. A request viewer should not see the buttons and cannot
 open or submit the creation page. Run automated checks with
 `python frontend/manage.py test config` and `python -m pytest tests -q`.
 
+## Emergency review (US10c frontend, pending backend integration)
+
+The frontend consumes the agreed US10c contract without implementing detection,
+sorting or the database migration. It is compatible with the current merged
+backend, which does not yet return `description_revision` or `emergency` and
+does not provide the emergency endpoints.
+
+- `GET /api/requests` supplies the optional `description_revision` and
+  `emergency` fields. Both are validated when present; neither is required for
+  the current backend. `GET /api/requests?emergency=open` is sent only when the
+  emergency filter is selected and the response has demonstrated support.
+- `GET /api/requests/<id>/emergency-flags` supplies the newest-first history.
+  The endpoint is called only when request records contain the emergency
+  fields, avoiding repeated calls to an unavailable route.
+- `POST /api/emergency-flags/<id>/close` sends exactly `outcome`, `note` and
+  `expected_request_updated_at`. Django never sends a staff identity, review
+  time or description revision.
+- The request list shows an accessible emergency-review indicator only for open
+  flags and preserves the order returned by Flask. The emergency filter combines
+  with the existing location, category, status and priority filters and is
+  retained by the existing opaque filter view. If it returns no results, the
+  selection stays visible with "Clear filters" and "Show all requests", so the
+  filter can always be removed. When the database has no requests at all, the
+  filter is still available and produces the ordinary empty state locally,
+  without calling an emergency endpoint an older backend may not provide.
+- The detail page shows the warning, matched groups as readable staff labels
+  (for example "Explicit emergency" rather than `explicit_emergency`), raised
+  time, raised description version and an accessible warning when the
+  description has since changed. The wording is fixed to the agreed proposal
+  and states that HeatShield does not contact emergency services or give
+  medical advice.
+- Emergency history is progressively disclosed. It shows reviewer identity,
+  decision time, description revision and note, with a warning when a decision
+  covers an older description version. Notes are rendered as escaped text and
+  are never exposed in the list or ordinary request response.
+- Request editors see the escalation/dismissal form; viewers see history only.
+  Server-side group membership, CSRF, form validation and the API client enforce
+  the same restriction. Notes are trimmed and must be 1–500 characters.
+- While a flag is open, the interface blocks approving an AI suggestion and
+  resolving or cancelling the request. Deletion is backend-only and Django has
+  never exposed a delete control, so no deletion interface was added. The
+  backend `409 emergency_review_required` is also handled. Editing and rejecting
+  AI suggestions and other permitted operations remain available.
+- If the request changes while an editor is recording a decision, the current
+  request and history are reloaded, the staff note and chosen outcome are kept,
+  and the refreshed version is shown with an explanation. Nothing is retried
+  automatically: the editor must review the updated request and submit the
+  decision again, and the new version is sent only by that explicit submission.
+  If the flag has closed in the meantime, the note is not saved and the page
+  says so.
+- Stale-request, already-closed, unavailable-history and permission errors are
+  shown explicitly. An API failure is never displayed as “no emergency flags”,
+  and a failed close is never reported as saved.
+- When the backend does not supply emergency fields, the interface states that
+  emergency review is unavailable with the connected backend and does not
+  repeatedly call unsupported endpoints. No production mock responses or new
+  feature flag were added.
+
+The original browser checks in this change used a separate local mocked API. An
+additional independent pre-merge check ran this branch against PR #38
+(`fe92b97`) with `hs_0005` on isolated disposable databases. It covered the real
+open-flag list and filter, readable group labels in the banner and history,
+revision/note history, viewer restrictions and the empty-database filter, with
+no horizontal overflow at 1440/768/390/320 or console errors. This is not
+post-merge evidence: full integrated verification against `main` remains
+pending until #38 is merged.
+
+Automated verification for this frontend change: 38 new tests in
+`config.tests_emergency`, plus the complete Django suite (186 passed) and the
+unchanged backend suite (1,579 passed); `manage.py check` and `pip check` pass.
+The branch was refreshed onto the merged US09, US10b and structured
+opening-hours work before this run. The mocked browser checks covered 1440, 768,
+390 and 320 px, the open and closed states, viewer restrictions, validation and
+a stale-request response, with no horizontal overflow or console errors.
+
 ## AI-assisted triage (US08c integration)
 
 The request detail page keeps the original request separate from the AI review
