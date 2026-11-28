@@ -37,6 +37,7 @@ def assert_reloaded_hours(centre_id, opens, closes, formatted):
         assert saved.as_dict() == {
             "id": centre_id, "name": "Fictional ORM Hours Hall", "capacity": 3,
             "is_open": True, "area": None, "opening_hours": formatted,
+            "is_archived": False,
         }
 
 

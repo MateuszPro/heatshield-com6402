@@ -86,8 +86,12 @@ class CentreService:
     def get_centre(self, centre_id):
         session = get_session()
         with transaction(session, write=False):
-            _require_centre(session, centre_id)
-            return _read_centres(session, centre_id)[0]
+            centres = _read_centres(session, centre_id)
+            if not centres:
+                raise ApplicationError(
+                    "centre_not_found", "Cooling centre does not exist.", 404
+                )
+            return centres[0]
 
     def create_centre(self, data):
         values = clean_centre_values(data, creating=True)

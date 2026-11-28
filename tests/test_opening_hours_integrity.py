@@ -234,7 +234,7 @@ def test_structured_hours_round_trip_through_unchanged_list_and_detail_contract(
     expected = {
         "id": 1, "name": "Fictional Opening Hours Hall", "capacity": 5,
         "area": "Fictional Ward", "is_open": True, "available_places": 5,
-        "opening_hours": formatted,
+        "opening_hours": formatted, "is_archived": False,
     }
 
     listed = authorised_client.get("/api/centres")
@@ -291,7 +291,7 @@ def test_structured_hours_do_not_gate_booking_or_override_operational_closure(
     assert closed.get_json() == {
         "id": 1, "name": "Fictional Opening Hours Hall", "capacity": 5,
         "area": "Fictional Ward", "is_open": False, "available_places": 0,
-        "opening_hours": "22:00-06:00",
+        "opening_hours": "22:00-06:00", "is_archived": False,
     }
     after_closure = database_state(db_path)
     assert after_closure["cooling_centres"] == [
