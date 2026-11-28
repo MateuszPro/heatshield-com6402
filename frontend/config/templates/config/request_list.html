@@ -77,6 +77,17 @@
               {% endfor %}
             </select>
           </div>
+          {% if emergency_supported or filters.emergency %}
+          <div class="col-12 col-sm-6 col-xl-2">
+            <label class="form-label" for="emergency-filter">Emergency review</label>
+            <select class="form-select" id="emergency-filter" name="emergency">
+              <option value="">All requests</option>
+              {% for value, label in emergency_filters %}
+                <option value="{{ value }}"{% if filters.emergency == value %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          {% endif %}
           <div class="col-12 col-sm-6 col-xl-2">
             <label class="form-label" for="area-filter">Area</label>
             <select class="form-select" id="area-filter" name="area">
@@ -92,6 +103,12 @@
           </div>
         </div>
       </form>
+      {% if requests and not emergency_supported %}
+        <p class="alert alert-secondary mt-3 mb-0" role="status">
+          Emergency review is not available with the connected backend. No emergency
+          flag information can be shown, and this does not mean a request is safe.
+        </p>
+      {% endif %}
     </div>
   </section>
 
@@ -116,6 +133,9 @@
                 <th scope="row">
                   <span class="d-block fw-semibold">{{ item.resident_name }}</span>
                   <span class="small text-secondary">{{ item.town_city }}</span>
+                  {% if item.emergency.status == "open" %}
+                    <span class="emergency-indicator">Emergency review required</span>
+                  {% endif %}
                 </th>
                 <td>{{ item.category_label }}</td>
                 <td>
@@ -144,6 +164,9 @@
               <div>
                 <h2 class="h6 mb-1">{{ item.resident_name }}</h2>
                 <p class="text-secondary small mb-0">{{ item.town_city }}</p>
+                {% if item.emergency.status == "open" %}
+                  <span class="emergency-indicator">Emergency review required</span>
+                {% endif %}
               </div>
               <span class="small text-secondary">#{{ item.id }}</span>
             </div>

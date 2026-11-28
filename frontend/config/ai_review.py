@@ -132,11 +132,16 @@ def suggestion_context(request, record, bookings_available=False, has_active_boo
         return context
     context["ai_display"] = _present_suggestion(suggestion)
     context["ai_stale"] = suggestion["request_updated_at"] != record.get("updated_at")
+    emergency = record.get("emergency")
+    context["ai_emergency_blocked"] = bool(
+        emergency and emergency.get("status") == "open"
+    )
     context["ai_can_approve"] = (
         context["ai_can_edit"]
         and suggestion["status"] == "pending"
         and context["ai_request_active"]
         and not context["ai_stale"]
+        and not context["ai_emergency_blocked"]
     )
     context["ai_can_book_separately"] = (
         suggestion["status"] == "approved"
@@ -197,6 +202,9 @@ def _error_message(error):
             "reject the stale suggestion and ask for a new one, or manage it manually."
         ),
         "suggestion_not_ready": "Save an assessed category and priority before approval.",
+        "emergency_review_required": (
+            "Review and close the open emergency flag before approving this suggestion."
+        ),
         "suggestion_changed": (
             "The suggestion changed after you opened it. Refresh it and check the "
             "current values before acting again."
@@ -308,6 +316,13 @@ def suggestion_action(request, request_id):
         else:
             if "centre_id" in request.POST:
                 messages.error(request, "Approval does not create a booking. Approve first, then book separately.")
+                return redirect(_detail_url(request_id, suggestion_id))
+            emergency = record.get("emergency")
+            if emergency and emergency.get("status") == "open":
+                messages.error(
+                    request,
+                    "Review and close the open emergency flag before approving this suggestion.",
+                )
                 return redirect(_detail_url(request_id, suggestion_id))
             if record.get("status") not in ("open", "in_progress"):
                 messages.error(request, "Only open or in-progress requests can be approved.")
