@@ -21,6 +21,8 @@ from sqlalchemy.orm import aliased
 
 from ..db import get_session, transaction
 from ..models import DuplicateReview, SupportRequest
+from ..representations import duplicate_review_response
+from ..request_values import OPEN_REQUEST_STATUSES
 from .audit_service import record_audit_event
 
 
@@ -65,8 +67,8 @@ def _matches(source, candidate):
         source.id == candidate.id
         or source.deleted_at is not None
         or candidate.deleted_at is not None
-        or source.status not in ("open", "in_progress")
-        or candidate.status not in ("open", "in_progress")
+        or source.status not in OPEN_REQUEST_STATUSES
+        or candidate.status not in OPEN_REQUEST_STATUSES
         or source.category != candidate.category
     ):
         return False
@@ -84,10 +86,6 @@ def _canonical_pair(source_id, candidate_id, source_version, candidate_version):
 class DuplicateService:
     """Read possible duplicates and record decisions without changing requests."""
 
-    def get_request(self, request_id):
-        with _read_snapshot() as db:
-            return _request(db, request_id).as_dict()
-
     def list_candidates(self, request_id):
         with _read_snapshot() as db:
             source = _request(db, request_id)
@@ -96,7 +94,7 @@ class DuplicateService:
                 "request_updated_at": source.updated_at,
                 "candidates": [],
             }
-            if source.status not in ("open", "in_progress") or _identity(source) is None:
+            if source.status not in OPEN_REQUEST_STATUSES or _identity(source) is None:
                 return result
 
             reviews = db.execute(select(
@@ -111,7 +109,7 @@ class DuplicateService:
                 SupportRequest.id != request_id,
                 SupportRequest.deleted_at.is_(None),
                 SupportRequest.category == source.category,
-                SupportRequest.status.in_(("open", "in_progress")),
+                SupportRequest.status.in_(OPEN_REQUEST_STATUSES),
             ).order_by(SupportRequest.id))
             for candidate in possible:
                 versions = _canonical_pair(
@@ -139,11 +137,9 @@ class DuplicateService:
                 .order_by(DuplicateReview.id))
             reviews = []
             for row, current_low, current_high in rows:
-                review = row.as_dict()
-                review["is_current"] = (
-                    current_low == review["version_low"]
-                    and current_high == review["version_high"]
-                )
+                review = duplicate_review_response(row, is_current=(
+                    current_low == row.version_low and current_high == row.version_high
+                ))
                 reviews.append(review)
             return {
                 "request_id": source.id,
@@ -175,7 +171,7 @@ class DuplicateService:
                     raise DuplicateReviewError(
                         "duplicate_review_conflict", "This pair and its versions already have a different decision.", 409
                     )
-                return previous.as_dict(), False
+                return duplicate_review_response(previous), False
 
             if (
                 source.updated_at != expected_request_updated_at
@@ -202,4 +198,4 @@ class DuplicateService:
                 entity_id=review.id, before=None,
                 after={"request_id_low": pair[0], "request_id_high": pair[1], "decision": decision},
             )
-            return review.as_dict(), True
+            return duplicate_review_response(review), True

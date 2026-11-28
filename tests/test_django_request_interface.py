@@ -14,14 +14,16 @@ sys.path.insert(0, str(FRONTEND_DIR))
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 os.environ.setdefault("DJANGO_SECRET_KEY", "test-only-django-secret")
 
-import django
+# Django must be imported after its path and settings are configured.
+import django  # noqa: E402
 
 django.setup()
 
-from django.test import Client, override_settings
+# These imports require the initialised Django application registry.
+from django.test import Client, override_settings  # noqa: E402
 
-from config import api
-from config.api import APIError, APIUnavailable, RequestNotFound
+from config import api  # noqa: E402
+from config.api import APIError, APIUnavailable, RequestNotFound  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

@@ -46,6 +46,27 @@ Django issues staff JWTs signed with the shared `HEATSHIELD_API_JWT_SECRET`. Fla
 
 Combined membership grants permissions across both resources. An account does not receive these claims merely because it is a Django superuser. The server uses the verified JWT subject for audit attribution, never a staff ID supplied in JSON. Protected routes return `401 unauthenticated` for missing/invalid tokens and `403 forbidden` for insufficient permissions.
 
+## Request-body size
+
+Protected writes accept bodies of up to **32 KiB (32,768 bytes)** by default, including JSON whitespace and encoded Unicode. A valid body exactly at the limit is accepted. This accommodates the existing request fields, including the 2,000-character description: the maximum-length Unicode test produces 27,752 bytes with escaped non-BMP characters. Field-length validation remains separate and returns `400 invalid_request` for invalid fields below the transport limit.
+
+Set `HEATSHIELD_MAX_CONTENT_LENGTH` to a positive decimal number of bytes before starting Flask, or set Flask's `MAX_CONTENT_LENGTH` in an application configuration override. Empty, malformed, zero, negative, boolean and fractional limits are rejected before database initialisation. The default remains active when the environment variable is absent; setting the configuration to `None` does not disable protection.
+
+Runtime configuration is revalidated before protected bodies are processed. A
+valid decimal-string limit is converted and applied to the request-local
+`max_content_length`, so Flask and the bounded stream guard use the same integer
+for below-limit, exact-limit and oversized requests.
+
+Authentication and permission checks precede body-size checks, preserving `401` and `403`. An authorised oversized write receives `413 request_too_large` before business processing, including DELETE operations that otherwise ignore their bodies:
+
+```json
+{"error": {"code": "request_too_large", "message": "Request body exceeds the configured size limit."}}
+```
+
+Flask's read-time limit remains enabled. When the WSGI server marks an input stream as terminated, the write guard checks its actual size with bounded reads, consuming at most one byte beyond the limit before rejection. This covers chunked bodies without `Content-Length` and preserves valid requests at the exact boundary. Rejected requests do not change existing records, AI suggestions or audit history.
+
+Without a declared length or the server's `wsgi.input_terminated` indication, Werkzeug retains its safe empty-stream fallback; the application cannot measure an unframed body safely, and an operation that ignores its body cannot establish its actual size. The deployment server and reverse proxy must provide valid request framing, their own size/resource limits and read timeouts. This application limit is not a load-test result or protection against slow clients. See [Flask resource limits](https://flask.palletsprojects.com/en/stable/web-security/#resource-use) and [Werkzeug input streams](https://werkzeug.palletsprojects.com/en/stable/wsgi/#werkzeug.wsgi.get_input_stream).
+
 ## Support requests
 
 `POST /api/requests` requires these fields:
@@ -155,9 +176,35 @@ Handled API and authorisation errors use the JSON structure:
 {"error": {"code": "centre_full", "message": "No places are available at this centre."}}
 ```
 
-Validation errors may include an `error.fields` object. Common statuses are `400` for invalid input, `401` for authentication failures, `403` for insufficient permissions, `404` for missing records, and `409` for conflicts. Unmatched URLs and unsupported HTTP methods use Flask's default behaviour; they do not have a guaranteed JSON error envelope.
+Validation errors may include an `error.fields` object. Common statuses are `400` for invalid input, `401` for authentication failures, `403` for insufficient permissions, `404` for missing records, `409` for conflicts, and `413 request_too_large` for oversized bodies. Unmatched URLs and unsupported HTTP methods use Flask's default behaviour; they do not have a guaranteed JSON error envelope.
+
+Unexpected internal API failures use a generic HTTP 500 response:
+
+```json
+{"error": {"code": "internal_error", "message": "An internal error occurred."}}
+```
+
+Verified SQLite `SQLITE_BUSY` contention, including extended BUSY result codes, returns HTTP 503 after the existing transaction context has rolled back:
+
+```json
+{"error": {"code": "database_unavailable", "message": "Database temporarily unavailable. Please try again."}}
+```
+
+Classification uses the underlying SQLite exception's numeric result code, not its message or SQLAlchemy exception class alone. `SQLITE_LOCKED`, integrity violations, invalid SQL, read-only failures and programming errors remain internal failures. There are no automatic retries. Existing `503 auth_unavailable` and `503 ai_unavailable` responses are unchanged, as are business errors, authentication precedence and exception propagation in tests. Error responses never contain exception messages, SQL, connection details, credentials or resident/AI information.
+
+The SQLite busy timeout remains five seconds. Django's API timeout is also five seconds, so network/processing overhead can cause the client to time out before observing the server's response. An end-to-end timeout budget remains a team integration decision; a client timeout must not be interpreted as proof that a write failed.
 
 IDs are positive integers within SQLite's signed 64-bit range. SQLAlchemy ORM owns the Flask business schema. `db.py` provides application-context sessions and a transaction helper. Write operations acquire SQLite `BEGIN IMMEDIATE` before validation; read snapshots use explicit `BEGIN`. Foreign keys, database checks and a partial unique active-booking index support application validation. Audit records and duplicate reviews are immutable through SQLite triggers. Protected operations never require real resident data, and review or report output must not disclose resident-identifying information.
+
+## Correlation and application diagnostics
+
+Every completed HTTP request receives a fresh server-generated UUID4 in the `X-Request-ID` response header, including successful, rejected and failed requests and unmatched routes. All caller-supplied correlation identifiers are ignored, even when they look valid. Request-local state connects that response identifier with application diagnostics; the identifier never grants access or identifies a resident. Existing JSON response shapes are unchanged.
+
+Application diagnostics use standard Python logging with structured `LogRecord` fields. One `request.completed` record contains `event`, `request_id`, `method`, `route` (the registered template or a safe unmatched-route marker), `status_code` and finite non-negative `duration_ms` measured with a monotonic clock. Failed requests can include `failure_category` and `sqlite_errorcode`. Categories are derived from actual failures and restricted to `sqlite_busy`, `database_integrity`, `database_operational`, `programming` and `internal_error`. A separate sanitised `request.failed` event records an unexpected failure before the error response is rendered. Completion events use INFO below HTTP 500 and ERROR for 500/503 responses; failure events use ERROR. Informational completion events are enabled under normal application configuration.
+
+The application exception path is sanitised before Flask's default traceback logging could disclose private SQL parameters. Diagnostics exclude resident names, phone numbers, locations, descriptions, generated AI or staff review text, tokens, signing keys, raw request bodies/paths/query strings, SQL statements/parameters and raw exception messages. Sanitised diagnostic categories describe actual failures; arbitrary exception objects and tracebacks are not attached.
+
+These operational diagnostics are separate from the immutable business audit trail and do not create business audit records. Dependency, deployment-server, reverse-proxy and collector logging remain separate responsibilities: configure their access, retention, formatting and privacy controls deliberately. The application does not claim to sanitise all external logging systems. See the [reliability architecture](architecture.md#reliability-and-private-diagnostics) and [verification commands](../README.md#tests-and-verification).
 
 ## API documentation and validation
 
