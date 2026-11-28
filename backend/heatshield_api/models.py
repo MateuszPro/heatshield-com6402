@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    REAL,
     Text,
     UniqueConstraint,
     event,
@@ -226,6 +227,62 @@ class CoolingCentre(Base):
             "AND substr(deleted_at, 1, 4) BETWEEN '0001' AND '9999' "
             "AND strftime('%Y-%m-%dT%H:%M:%fZ', deleted_at, '+0 seconds') IS deleted_at)",
             name="ck_cooling_centres_archival",
+        ),
+        nullable=True,
+    )
+    address: Mapped[str | None] = mapped_column(
+        Text,
+        CheckConstraint(
+            # SQLite trim() defaults to ASCII space; spell out Python str.strip() whitespace.
+            "address IS NULL OR (typeof(address) = 'text' AND length(address) BETWEEN 1 AND 250 "
+            "AND instr(address, char(0)) = 0 AND address = trim(address, "
+            "char(9,10,11,12,13,28,29,30,31,32,133,160,5760,8192,8193,8194,8195,8196,"
+            "8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288)))",
+            name="ck_cooling_centres_address",
+        ),
+        nullable=True,
+    )
+    postcode: Mapped[str | None] = mapped_column(
+        Text,
+        CheckConstraint(
+            # Match canonical_postcode()'s six outward shapes and two inward letter positions.
+            "postcode IS NULL OR (typeof(postcode) = 'text' AND instr(postcode, char(0)) = 0 "
+            "AND length(postcode) BETWEEN 6 AND 8 AND (postcode = 'GIR 0AA' OR ("
+            "substr(postcode, -4) GLOB ' [0-9][ABD-HJLNP-UW-Z][ABD-HJLNP-UW-Z]' AND ("
+            "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][0-9]' OR "
+            "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][0-9][0-9A-HJKPSTUW]' OR "
+            "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][A-HK-Y][0-9]' OR "
+            "substr(postcode, 1, length(postcode) - 4) GLOB '[A-PR-UWYZ][A-HK-Y][0-9][0-9ABEHMNPRV-Y]'))))",
+            name="ck_cooling_centres_postcode",
+        ),
+        nullable=True,
+    )
+    latitude: Mapped[float | None] = mapped_column(
+        REAL,
+        CheckConstraint(
+            "latitude IS NULL OR (typeof(latitude) IN ('integer', 'real') AND latitude "
+            "BETWEEN -90 AND 90)",
+            name="ck_cooling_centres_latitude",
+        ),
+        nullable=True,
+    )
+    longitude: Mapped[float | None] = mapped_column(
+        REAL,
+        CheckConstraint(
+            "longitude IS NULL OR (typeof(longitude) IN ('integer', 'real') AND "
+            "longitude BETWEEN -180 AND 180)",
+            name="ck_cooling_centres_longitude",
+        ),
+        nullable=True,
+    )
+    location_source: Mapped[str | None] = mapped_column(
+        Text,
+        CheckConstraint(
+            "(latitude IS NULL AND longitude IS NULL AND location_source IS NULL) OR "
+            "(latitude IS NOT NULL AND longitude IS NOT NULL AND location_source IS NOT "
+            "NULL AND (location_source = 'manual' OR (location_source = 'postcode' AND "
+            "postcode IS NOT NULL)))",
+            name="ck_cooling_centres_location_source",
         ),
         nullable=True,
     )

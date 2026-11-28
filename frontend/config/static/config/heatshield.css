@@ -256,6 +256,16 @@ body {
 .feature-icon-amber { background: #fff0dd; color: #825008; }
 .feature-icon-green { background: #e1f1df; color: #24733b; }
 .feature-icon-teal { background: #e0f0eb; color: #0d6871; }
+.centre-workspace-map {
+  display: block;
+  height: clamp(17rem, 55vh, 30rem);
+}
+.centre-location-preview {
+  display: block;
+  max-width: 100%;
+  height: 225px;
+  margin-bottom: .75rem;
+}
 .centre-availability-card { --centre-surface: #fff; background: var(--centre-surface); }
 .centre-availability-card.centre-closed { --centre-surface: #f2f5f3; }
 .card-body.centre-card { display: flex; flex-direction: column; padding: 1rem; }

@@ -167,6 +167,11 @@ STATIC_URL = 'static/'
 
 HEATSHIELD_API_TIMEOUT = 5
 
+# Optional public browser configuration for the isolated cooling-centre map.
+HEATSHIELD_MAPS_ENABLED = os.getenv("HEATSHIELD_MAPS_ENABLED", "0") == "1"
+HEATSHIELD_GOOGLE_MAPS_API_KEY = os.getenv("HEATSHIELD_GOOGLE_MAPS_API_KEY", "")
+HEATSHIELD_GOOGLE_MAPS_MAP_ID = os.getenv("HEATSHIELD_GOOGLE_MAPS_MAP_ID", "")
+
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration

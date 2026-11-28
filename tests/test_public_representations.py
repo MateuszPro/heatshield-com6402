@@ -26,6 +26,11 @@ BOOKING_FIELDS = {
 }
 CENTRE_FIELDS = {
     'id', 'name', 'capacity', 'is_open', 'available_places', 'area', 'opening_hours', 'is_archived',
+    "address",
+    "postcode",
+    "latitude",
+    "longitude",
+    "location_source",
 }
 REVIEW_FIELDS = {
     'id', 'request_id_low', 'request_id_high', 'version_low', 'version_high',

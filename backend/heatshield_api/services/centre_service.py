@@ -9,7 +9,8 @@ from ..db import get_session, transaction
 from ..errors import ApplicationError
 from ..models import Booking, CoolingCentre
 from ..representations import centre_response
-from .audit_service import record_audit_event
+from .audit_service import PRIVATE_CENTRE_FIELDS, record_audit_event
+from .centre_location import location_changes
 
 
 def _read_centres(session, centre_id=None, *, archived=False):
@@ -95,14 +96,17 @@ class CentreService:
 
     def create_centre(self, data):
         values = clean_centre_values(data, creating=True)
+        values.update(location_changes(data))
         session = get_session()
         with transaction(session, write=True):
             centre = CoolingCentre(**values, is_open=True)
             session.add(centre)
             session.flush()
-            changed_fields = ["name"]
-            if centre.area is not None:
-                changed_fields.append("area")
+            changed_fields = [
+                field
+                for field in PRIVATE_CENTRE_FIELDS
+                if getattr(centre, field) is not None
+            ]
             record_audit_event(
                 session,
                 action="centre.created",
@@ -123,6 +127,7 @@ class CentreService:
         session = get_session()
         with transaction(session, write=True):
             centre = _require_centre(session, centre_id, mutable=True)
+            values.update(location_changes(data, centre))
             if "capacity" in values:
                 _require_sufficient_capacity(session, centre_id, values["capacity"])
             changed = {
@@ -135,7 +140,7 @@ class CentreService:
             approved = {key for key in changed if key in {"capacity", "opening_hours"}}
             before = {key: getattr(centre, key) for key in approved}
             after = {key: changed[key] for key in approved}
-            private = sorted(set(changed) & {"name", "area"})
+            private = sorted(set(changed) & PRIVATE_CENTRE_FIELDS)
             if private:
                 after["changed_fields"] = private
             for field, value in changed.items():

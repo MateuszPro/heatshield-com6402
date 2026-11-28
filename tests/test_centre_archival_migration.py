@@ -110,7 +110,7 @@ def assert_preserved(before, after):
 
 def test_archival_schema_has_nullable_marker_and_named_constraint(app, db_path):
     columns = query(db_path, "PRAGMA table_info(cooling_centres)")
-    assert columns[-1][1:4] == ("deleted_at", "TEXT", 0)
+    assert columns[7][1:4] == ("deleted_at", "TEXT", 0)
     sql = query(db_path, "SELECT sql FROM sqlite_schema WHERE name='cooling_centres'")[
         0
     ][0]
@@ -218,7 +218,7 @@ def test_archival_revision_follows_emergency_flags(tmp_path):
     assert scripts.get_revision(PREDECESSOR).down_revision == "hs_0004"
     selected = scripts.get_revision(REVISION)
     assert selected.down_revision == PREDECESSOR
-    assert scripts.get_heads() == [REVISION]
+    assert scripts.get_revision("hs_0007").down_revision == selected.revision
     assert selected.revision == "hs_0006"
 
 
@@ -379,7 +379,11 @@ def test_historical_hs0005_registration_and_upgrade_preserve_records(historical)
     assert_preserved(registered, snapshot(historical))
 
 
-def test_current_archival_schema_registration_matches_hs0006(app, db_path):
+def test_historical_archival_schema_registration_matches_hs0006(historical):
+    db_path = historical
+    upgrade(db_path)
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        connection.execute("DROP TABLE alembic_version")
     before = snapshot(db_path)
     adopt(db_path)
     assert query(db_path, "SELECT version_num FROM alembic_version") == [(REVISION,)]
@@ -393,6 +397,7 @@ def test_archival_migrated_schema_matches_fresh_orm_and_passes_startup(
     historical, tmp_path
 ):
     upgrade(historical)
+    command.upgrade(migration_config(historical), "head")
     fresh = tmp_path / "fictional_fresh.sqlite3"
     app = create_app({"TESTING": True, "DATABASE": str(fresh)})
     app.extensions["heatshield_engine"].dispose()

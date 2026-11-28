@@ -92,6 +92,11 @@ def test_closure_flags_only_newly_affected_active_bookings(
         "id": 1, "name": "Cooling Centre A", "capacity": 10,
         "is_open": False, "available_places": 0,
         "area": "Bolton", "opening_hours": "09:00-18:00", "is_archived": False,
+        "address": None,
+        "postcode": None,
+        "latitude": None,
+        "longitude": None,
+        "location_source": None,
     }
     after = state(app, authorised_client)
     assert after["support_requests"] == before["support_requests"]
