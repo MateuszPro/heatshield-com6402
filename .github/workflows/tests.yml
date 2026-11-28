@@ -37,6 +37,12 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements*.txt
+      - name: Set up Node.js for Swagger transport verification
+        id: node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.17.0"
+          package-manager-cache: false
       - name: Prepare isolated environment and diagnostic storage
         run: |
           python - <<'PY'
@@ -65,6 +71,9 @@ jobs:
       - name: Lint Python
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python -m ruff check --no-cache .
+      - name: Verify Swagger request policy and installed transport
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node --test tests/swagger_request_policy.test.cjs
       - name: Check incremental formatting
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python scripts/check_format.py

@@ -1,0 +1,2 @@
+# Preserve verified third-party asset bytes and SRI across checkout platforms.
+backend/heatshield_api/swagger/vendor/swagger-ui-dist-5.34.1/* -text

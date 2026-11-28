@@ -29,7 +29,7 @@ flowchart TD
 
 ## Authentication and data access
 
-Django provisions active staff accounts with explicit request and booking groups. It signs five-minute HS256 JWTs for server-to-server requests; Flask verifies them independently. Request read/write permissions and booking read/write permissions are separate. Aggregate reports require both `requests:read` and `bookings:read`. The browser does not receive the shared signing secret or staff API token.
+Django provisions active staff accounts with explicit request and booking groups. It signs five-minute HS256 JWTs for server-to-server requests; Flask verifies them independently. Request read/write permissions and booking read/write permissions are separate. Aggregate reports require both `requests:read` and `bookings:read`. The normal Django staff interface does not expose the shared signing secret or staff API token to the browser. Explicit local interactive Swagger is a separate developer tool: a developer manually supplies a short-lived staff token, never the signing secret.
 
 The Django database stores authentication-related information. The Flask database stores fictional support requests and resources. Audit entries use the verified staff identifier from the JWT; they do not require a foreign key to Django's user table.
 
@@ -70,6 +70,42 @@ and other international names, punctuation, emoji and supported multiline text
 are preserved. No blanket ASCII/control-character policy or repair of historical
 values is implied. Explicit response mappings and audit allowlists prevent
 future ORM fields from becoming public merely because they are mapped.
+
+## Local API documentation boundary
+
+`routes/documentation.py` owns documentation access and protected local asset
+serving; it does not issue tokens or invoke business services. Documentation is
+disabled by default. `HEATSHIELD_API_DOCS=1` makes a read-only reference available
+in Flask debug/testing mode. The separate `HEATSHIELD_API_DOCS_INTERACTIVE=1`
+flag also requires explicit DEBUG and a direct loopback client with a strict
+local Host. TESTING alone cannot enable request execution. Production with DEBUG
+disabled refuses accidental interactive opt-ins. Forwarding headers are not
+accepted as proof of a local origin; public proxies/tunnels and non-loopback
+server binds are outside the supported deployment boundary.
+
+The template conditionally exposes Authorize/Try it out. Interactive mode uses
+locally vendored, integrity-checked Swagger UI 5.34.1 assets and a fixed request
+policy derived from the checked-in OpenAPI operations. Only same-origin approved
+paths/methods may execute. Public health and contract fetches carry no bearer
+header; Swagger fetch executions omit cookie credentials and reject redirects.
+Ordinary browser navigation and asset loading retain browser-managed cookie
+behaviour. Query configuration, external schema validation and token persistence
+are disabled. The original
+read-only mode keeps its request-execution and token-entry restrictions. Both
+modes retain CSP nonce protection, framing restrictions, no-store, nosniff,
+referrer protection and a static JSON fallback.
+
+Local token acquisition reuses Django password authentication and
+`issue_api_token()` for an existing active staff account. Actual group membership
+controls claims; no identity/permission override, automatic administrator grant or
+new token endpoint is introduced. Swagger holds that five-minute credential only
+in memory. API authentication, validation, response mappings, audit transactions,
+AI approval and booking eligibility remain unchanged. This boundary assumes a
+trusted local workstation and browser profile. Application CSP cannot control
+privileged browser extensions or inspection tools, and in-memory storage cannot
+protect tokens from privileged local software or a compromised browser.
+The [API guide](api.md#api-documentation-and-validation)
+provides isolated-database demonstration commands and evidence precautions.
 
 ## Reliability and private diagnostics
 
@@ -416,13 +452,14 @@ in the [README](../README.md#automated-quality-checks).
 
 The Flask API supports health, requests, centres, bookings, duplicate reviews, reporting and staff-reviewed AI suggestions. The integrity, structured-hours and booking-index changes preserve API contracts and Django workflows. Approving an AI suggestion still does not create a booking; staff use the separate booking API and its current availability checks.
 
-The copied-text refusal work in
-[PR #37](https://github.com/MateuszPro/heatshield-com6402/pull/37) and the US10c
-contract in [PR #38](https://github.com/MateuszPro/heatshield-com6402/pull/38)
-require explicit integration with this checkout. Passing current tests does not
-establish compatibility with unmerged implementations. Preserve AI refusal/error
-precedence and complete-state rollback when combining overlapping route, service,
-Django and test changes.
+The merged copied-text refusal work from
+[PR #37](https://github.com/MateuszPro/heatshield-com6402/pull/37) remains in force.
+The unfinished US10c work in
+[PR #38](https://github.com/MateuszPro/heatshield-com6402/pull/38) remains a separate
+integration dependency. Passing current tests does not establish compatibility
+with that unmerged implementation. Preserve AI refusal/error precedence and
+complete-state rollback when combining overlapping route, service, Django and
+test changes.
 
 The agreed emergency contract requires description revisions distinct from
 `updated_at`, detection on creation/description change/reopening, lifecycle and
@@ -435,4 +472,4 @@ Django together; private review notes must not enter ordinary request responses,
 audits or AI input. These requirements are separate from AI `safety_flags` and
 are not implemented by the shared request mutation service.
 
-The SQLite design is appropriate for the assessed local prototype. It is not a claim of high-throughput production scalability. Swagger documentation is available only with explicit local debug/testing opt-in and cannot execute requests.
+The SQLite design is appropriate for the assessed local prototype. It is not a claim of high-throughput production scalability. Swagger remains read-only unless the separate interactive opt-in, explicit DEBUG and direct loopback access requirements are satisfied; interactive calls use the existing protected API.

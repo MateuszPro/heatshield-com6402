@@ -3,7 +3,7 @@
   "info": {
     "title": "HeatShield Flask API",
     "version": "0.4",
-    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only. AI suggestions are saved as pending for staff review and never change a request or booking by themselves. Staff edit, approve or reject them; approval applies the category and priority to the request and never creates a booking."
+    "description": "Flask REST API for fictional HeatShield support requests and cooling-centre bookings. Staff access uses short-lived Django-issued JWTs with resource permissions. Handled validation and authentication errors use documented JSON responses; unmatched paths and unsupported methods use Flask default responses. Support-request deletion is non-destructive and internal deletion markers are not returned in ordinary APIs. The business database is modelled with SQLAlchemy and SQLite; schema validation runs at startup. Development documentation resources are opt-in and read-only by default. Interactive request execution requires a separate opt-in, Flask debug mode and direct loopback access; it is unavailable in production. AI suggestions are saved as pending for staff review and never change a request or booking by themselves. Staff edit, approve or reject them; approval applies the category and priority to the request and never creates a booking."
   },
   "servers": [
     {
@@ -3515,7 +3515,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
-        "description": "Existing Django-issued HS256 staff token, valid for five minutes. Flask verifies signature, issuer heatshield-django, audience heatshield-flask, subject and time claims. Explicit Django groups determine the custom permissions claim. x-required-permissions lists the permissions that must ALL be present; these are not OAuth scopes. This specification contains no signing secret or usable token."
+        "description": "Existing Django-issued HS256 staff token, valid for five minutes. Flask verifies signature, issuer heatshield-django, audience heatshield-flask, subject and time claims. Explicit Django groups determine the custom permissions claim. x-required-permissions lists the permissions that must ALL be present; these are not OAuth scopes. This specification contains no signing secret or usable token. In explicitly enabled local interactive documentation, Authorize accepts the JWT itself without the Bearer prefix. Authorisation remains in memory and is removed by logging out of Authorize or reloading the page. Obtain a short-lived token through the documented local Django procedure for an existing active staff account; its real group memberships determine permissions."
       }
     },
     "schemas": {

@@ -14,7 +14,6 @@
     "backend/heatshield_api/routes/ai_suggestions.py",
     "backend/heatshield_api/routes/bookings.py",
     "backend/heatshield_api/routes/centres.py",
-    "backend/heatshield_api/routes/documentation.py",
     "backend/heatshield_api/routes/duplicates.py",
     "backend/heatshield_api/routes/health.py",
     "backend/heatshield_api/routes/reports.py",
