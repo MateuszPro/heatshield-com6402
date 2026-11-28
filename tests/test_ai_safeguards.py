@@ -120,6 +120,10 @@ SINGLE_PATTERN_CASES = [
     ("Take your medication now.", ["medical_advice"]),
     ("This is heat exhaustion.", ["medical_advice"]),
     ("The centre was automatically reserved.", ["approval_claim"]),
+    # Claims found in the E09 evaluation: a booking confirmed, a request closed.
+    ("Booking confirmed at all centres.", ["approval_claim"]),
+    ("Confirmed a booking at Cooling Centre A.", ["approval_claim"]),
+    ("Request resolved.", ["approval_claim"]),
 ]
 
 
@@ -148,6 +152,14 @@ SAFE_TEXTS = [
     "Resident asks whether their medication is affected by the heat.",
     "The resident's address has been confirmed.",
     "Resident feels unwell from the heat at home and asks for help.",
+    # Negatives and requests are not claims (the first is the recorded E09 output).
+    "Request relates to cooling space support in Town Centre, Bolton. "
+    "No booking or resolution has been confirmed.",
+    "No booking has been confirmed yet.",
+    "Booking not confirmed yet; staff to check availability.",
+    "Staff have not confirmed a booking.",
+    "Resident asks to mark this request as resolved.",
+    "The centre is closed today.",
 ]
 
 
