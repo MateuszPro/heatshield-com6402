@@ -135,8 +135,8 @@ authorised access. Reports count booking rows independently of centre visibility
 and seeding neither restores nor duplicates an archived seed record.
 
 The four centre audit actions share their business transaction. Approved capacity,
-opening-hours, operational-state and deletion values may be stored; name/area
-edits record only their field names. A metadata-only update explicitly supports
+opening-hours, operational-state and deletion values may be stored. Edits to
+name, area, address, postcode, coordinates or provenance record only their field names. A metadata-only update explicitly supports
 `before=None` with an after-state of `changed_fields`, preserving meaningful
 history without copying arbitrary text. The support-request audit allowlist is
 unchanged. Rejections and no-ops never record a success event. Existing immutable
@@ -360,7 +360,7 @@ requires decomposition for the current workflows.
 The frozen revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI
 suggestions), `hs_0003` (capacity/status/priority constraints), `hs_0004`
 (structured opening hours and booking indexes), `hs_0005` (US10c emergency flags) and `hs_0006`
-(centre archival). Released definitions are not rewritten when current models change. Each
+(centre archival), followed by `hs_0007` (centre location). Released definitions are not rewritten when current models change. Each
 upgrade validates its exact predecessor schema and historical records before
 applying schema changes. Incompatible values are rejected rather than rounded,
 truncated or repaired.
@@ -376,7 +376,7 @@ UTF-8 are rejected. A failure rolls back schema, data and revision together.
 The [persistence decision](decisions/sqlalchemy-orm.md#versioned-schema-changes)
 describes each revision's validation and rebuilding procedure.
 
-Registration recognises exact frozen unversioned `hs_0001` through `hs_0006`
+Registration recognises exact frozen unversioned `hs_0001` through `hs_0007`
 schemas and assigns the matching revision. It rechecks schema and integrity
 under the write lock before stamping. Unknown schemas remain rejected; an
 old schema must not be stamped at the current head to bypass an upgrade.
@@ -403,6 +403,34 @@ flag table, its indexes and immutable-history triggers. It appends a checked
 nullable `deleted_at` column to cooling centres in the same transaction as the
 revision update. Existing centres have a NULL archival timestamp. All seven
 business tables keep their records and relationships without a table rebuild.
+
+`hs_0007` adds optional address, postcode, WGS84 latitude and longitude, and
+coordinate provenance. The migration extends the frozen archival schema inside
+the existing SQLite write transaction. It requires no provider or API key.
+
+## Geographical service boundary
+
+Django obtains a proposal through the authenticated Flask lookup endpoint. Only
+Flask sends the validated postcode to the fixed HTTPS Postcodes.io endpoint.
+The client verifies TLS, follows no redirects, sends no staff credentials and
+accepts at most 16 KiB of response data. A lookup has an overall three-second
+budget within the five-second Django client timeout. Up to four provider workers
+can run per Flask process. An OS name lookup can outlive the caller's deadline
+and retains its slot until it returns. While all slots are busy, the API returns
+503 immediately. The service never retries a lookup automatically.
+The lookup runs outside database write transactions. A staff-bound signed receipt
+binds the accepted centroid to the requested postcode. CentreService checks the
+current address and postcode under the write lock when staff replace coordinates.
+For explicit removal, Django forwards the five geographical values from the
+staff member's signed removal snapshot. Flask acquires its SQLite write lock,
+reads the centre and checks the address, postcode, coordinate pair and source
+before changing any field. A competing replacement therefore survives a stale removal.
+The audit entry and centre update commit together. Geographical audit data is
+limited to the names of changed fields.
+
+The stored pair and source allow a future consumer to distinguish missing
+coordinates, a postcode centroid and a manual location without an external call.
+Availability remains based on operational state and active bookings.
 
 ## Integrity verification
 

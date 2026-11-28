@@ -15,6 +15,7 @@
 
 {% block content %}
 <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Centre lists">
+    <a class="btn btn-outline-primary" href="{% url 'centre-map' %}">Map</a>
     <a class="btn {% if not archived %}btn-primary{% else %}btn-outline-primary{% endif %}" href="{% url 'centres' %}"{% if not archived %} aria-current="page"{% endif %}>Current centres</a>
     <a class="btn {% if archived %}btn-primary{% else %}btn-outline-primary{% endif %}" href="{% url 'centres' %}?archived=true"{% if archived %} aria-current="page"{% endif %}>Archived centres</a>
 </nav>
@@ -33,7 +34,7 @@
             <div class="row g-3">
                 {% for centre in centres %}
                     <div class="col-12 col-md-6">
-                        <article class="card request-card centre-availability-card h-100 {% if not centre.is_open %}centre-closed{% endif %}">
+                        <article id="centre-{{ centre.id }}" class="card request-card centre-availability-card h-100 {% if not centre.is_open %}centre-closed{% endif %}">
                             <div class="card-body centre-card">
                               <div class="centre-title">
                                 <span class="feature-icon feature-icon-teal" aria-hidden="true"><svg><use href="{% static 'config/icons.svg' %}#building"></use></svg></span>
@@ -41,6 +42,20 @@
                                 <span class="request-badge {% if not centre.is_open %}centre-status-closed{% elif not centre.available_places %}centre-status-full{% else %}centre-status-open{% endif %}">{% if centre.is_archived %}Archived{% elif not centre.is_open %}Closed{% elif not centre.available_places %}Full{% else %}Open{% endif %}</span>
                               </div>
                                 <p class="centre-location">Area: {{ centre.area|default:"Not provided" }}<br>Opening hours: {{ centre.opening_hours|default:"Not provided" }}</p>
+                                {% include "centre_location_links.html" %}
+                                {% if card_previews_enabled and centre.directions_url %}
+                                    <form method="get" action="{% url 'centres' %}#centre-{{ centre.id }}" class="mb-2">
+                                        {% if archived %}<input type="hidden" name="archived" value="true">{% endif %}
+                                        {% if centre.preview_frame %}
+                                            <button class="btn btn-outline-primary btn-sm" type="submit" aria-expanded="true" aria-controls="centre-preview-{{ centre.id }}">Hide map preview<span class="visually-hidden"> for {{ centre.name }}</span></button>
+                                        {% else %}
+                                            <button class="btn btn-outline-primary btn-sm" type="submit" name="preview" value="{{ centre.id }}" aria-expanded="false">Show map preview<span class="visually-hidden"> for {{ centre.name }}</span></button>
+                                        {% endif %}
+                                    </form>
+                                    {% if centre.preview_frame %}
+                                        <iframe id="centre-preview-{{ centre.id }}" class="centre-location-preview w-100 border rounded" title="Location preview for {{ centre.name }}" height="225" sandbox="allow-scripts" referrerpolicy="origin" srcdoc="{{ centre.preview_frame|force_escape }}"></iframe>
+                                    {% endif %}
+                                {% endif %}
                                 <div class="centre-capacity">
                                     <div class="centre-metrics">
                                         <p>Capacity: <strong>{{ centre.capacity }}</strong></p>

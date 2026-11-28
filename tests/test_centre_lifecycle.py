@@ -21,6 +21,11 @@ CENTRE_FIELDS = {
     "area",
     "opening_hours",
     "is_archived",
+    "address",
+    "postcode",
+    "latitude",
+    "longitude",
+    "location_source",
 }
 
 
@@ -106,6 +111,11 @@ def test_create_centre_normalises_values_without_granting_booking_permissions(
         "area": "Fictional North",
         "opening_hours": hours or None,
         "is_archived": False,
+        "address": None,
+        "postcode": None,
+        "latitude": None,
+        "longitude": None,
+        "location_source": None,
     }
     assert response.headers["Location"] == f"/api/centres/{body['id']}"
     state = database_state(db_path)

@@ -8,8 +8,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
+from .centre_locations import valid_location_record
 from .api_tokens import issue_booking_token, issue_request_token, issue_centre_token
-from .flask_client import _api_endpoint, _NoRedirects
+from .flask_client import CENTRE_PUBLIC_FIELDS, _api_endpoint, _NoRedirects
 
 
 REQUEST_FIELDS = (
@@ -391,12 +392,6 @@ def reassign_booking(user, booking_id, new_centre_id):
     return booking
 
 
-CENTRE_PUBLIC_FIELDS = (
-    "id", "name", "area", "capacity", "opening_hours", "is_open",
-    "available_places", "is_archived",
-)
-
-
 def _validated_centre(record, centre_id=None):
     if (
         not isinstance(record, dict)
@@ -411,7 +406,8 @@ def _validated_centre(record, centre_id=None):
         or (not record["is_open"] and record["available_places"] != 0)
         or (record["is_archived"] and record["is_open"])
         or any(record.get(field) is not None and not isinstance(record[field], str)
-               for field in ("area", "opening_hours"))
+               for field in ("area", "opening_hours", "address", "postcode"))
+        or not valid_location_record(record)
         or (record.get("opening_hours") is not None and re.fullmatch(
             r"(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]",
             record["opening_hours"],
@@ -419,6 +415,48 @@ def _validated_centre(record, centre_id=None):
     ):
         raise APIError("invalid_api_response", "Unexpected response from the Flask API.", 502)
     return {field: record.get(field) for field in CENTRE_PUBLIC_FIELDS}
+
+
+def lookup_centre_location(user, postcode):
+    """Send only the normalised postcode and confirm the limited proposal contract."""
+    proposal = request_json(
+        user,
+        "/api/centres/location/lookup",
+        method="POST",
+        payload={"postcode": postcode},
+        token_issuer=issue_centre_token,
+        expected_status=200,
+    )
+    if (
+        not isinstance(proposal, dict)
+        or proposal.get("postcode") != postcode
+        or proposal.get("location_source") != "postcode"
+        or not valid_location_record(proposal)
+        or not isinstance(proposal.get("lookup_receipt"), str)
+        or not 0 < len(proposal["lookup_receipt"]) <= 2048
+    ):
+        raise APIError(
+            "invalid_api_response", "Unexpected location lookup response.", 502
+        )
+    return {
+        key: proposal[key]
+        for key in (
+            "postcode",
+            "latitude",
+            "longitude",
+            "location_source",
+            "lookup_receipt",
+        )
+    }
+
+
+def _saved_values_match(centre, values):
+    """Verify persisted fields while keeping transport-only confirmation out of responses."""
+    return all(
+        field in centre and centre[field] == value
+        for field, value in values.items()
+        if field not in {"location_confirmed", "lookup_receipt", "expected_location"}
+    )
 
 
 def fetch_centre(user, centre_id):
@@ -433,9 +471,7 @@ def create_centre(user, values):
         user, "/api/centres", method="POST", payload=values,
         token_issuer=issue_centre_token, expected_status=201,
     ))
-    if not centre["is_open"] or centre["is_archived"] or any(
-        centre.get(field) != value for field, value in values.items()
-    ) or centre["available_places"] != centre["capacity"]:
+    if not centre["is_open"] or centre["is_archived"] or not _saved_values_match(centre, values) or centre["available_places"] != centre["capacity"]:
         raise APIError("invalid_api_response", "Centre creation could not be confirmed.", 502)
     return centre
 
@@ -445,7 +481,7 @@ def update_centre(user, centre_id, values):
         user, f"/api/centres/{centre_id}", method="PATCH", payload=values,
         token_issuer=issue_centre_token, expected_status=200,
     ), centre_id)
-    if centre["is_archived"] or any(centre.get(field) != value for field, value in values.items()):
+    if centre["is_archived"] or not _saved_values_match(centre, values):
         raise APIError("invalid_api_response", "Centre update could not be confirmed.", 502)
     return centre
 

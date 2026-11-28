@@ -38,6 +38,11 @@ def assert_reloaded_hours(centre_id, opens, closes, formatted):
             "id": centre_id, "name": "Fictional ORM Hours Hall", "capacity": 3,
             "is_open": True, "area": None, "opening_hours": formatted,
             "is_archived": False,
+            "address": None,
+            "postcode": None,
+            "latitude": None,
+            "longitude": None,
+            "location_source": None,
         }
 
 

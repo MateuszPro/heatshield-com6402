@@ -273,6 +273,7 @@ for (const [route, item] of Object.entries(specification.paths)) {
   }
 }
 for (const [method, route] of [
+  ['POST', '/api/centres/location/lookup'],
   ['POST', '/api/centres'], ['PATCH', '/api/centres/7'],
   ['POST', '/api/centres/7/reopen'], ['DELETE', '/api/centres/7'],
   ['GET', '/api/centres?archived=true'],

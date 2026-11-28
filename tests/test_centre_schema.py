@@ -20,6 +20,11 @@ def test_cooling_centres_table_has_required_columns(app, db_path):
         "opens_at_minutes",
         "closes_at_minutes",
         "deleted_at",
+        "address",
+        "postcode",
+        "latitude",
+        "longitude",
+        "location_source",
     }
 
 
