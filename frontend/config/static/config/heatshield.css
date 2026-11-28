@@ -867,3 +867,108 @@ body.login-view footer { display: none; }
   .ai-effective-support { grid-column: auto; }
   .ai-review-card .card-body { padding: 1rem !important; }
 }
+
+/* Emergency review (US10c) */
+.emergency-banner {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  margin-bottom: 1.5rem;
+  padding: 1.25rem;
+  border: 1px solid #e2b4ae;
+  border-left: 7px solid #8c2525;
+  border-radius: .95rem;
+  background: #fdecea;
+  box-shadow: var(--heatshield-shadow);
+}
+
+.emergency-banner-icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: #8c2525;
+  color: #fff;
+  font-size: 1.4rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.emergency-banner-body { min-width: 0; }
+.emergency-banner-body h2 { color: #6f1d1d; }
+.emergency-details { margin-bottom: 0; }
+.emergency-details dd { overflow-wrap: anywhere; }
+
+.emergency-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  margin-top: .45rem;
+  padding: .3rem .55rem;
+  border: 1px solid #d9a39d;
+  border-radius: .45rem;
+  background: #fdecea;
+  color: #7a2323;
+  font-size: .8125rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.emergency-indicator::before {
+  content: "!";
+  display: inline-grid;
+  place-items: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: #8c2525;
+  color: #fff;
+  font-size: .75rem;
+}
+
+.emergency-form {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e2b4ae;
+}
+
+.emergency-history { margin-top: .5rem; }
+.emergency-history > summary {
+  cursor: pointer;
+  color: var(--heatshield-deep-teal);
+  font-weight: 700;
+  padding: .35rem 0;
+}
+.emergency-history > summary:focus-visible { outline: 3px solid #965500; outline-offset: 3px; }
+.emergency-history-list { display: grid; gap: 1rem; margin-top: 1rem; }
+.emergency-history-item {
+  padding: 1rem;
+  border: 1px solid var(--heatshield-border);
+  border-radius: .75rem;
+  background: #fffdf8;
+}
+.emergency-history-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .75rem;
+}
+.emergency-status {
+  display: inline-block;
+  padding: .3rem .55rem;
+  border-radius: .45rem;
+  font-size: .8125rem;
+  font-weight: 700;
+}
+.emergency-status-open { color: #7a2323; background: #fde7e5; }
+.emergency-status-escalated { color: #694200; background: #fff0cf; }
+.emergency-status-dismissed { color: #245c39; background: #e4f2e7; }
+
+@media (max-width: 575.98px) {
+  .emergency-banner { padding: 1rem; gap: .75rem; }
+  .emergency-banner-icon { width: 2.1rem; height: 2.1rem; font-size: 1.15rem; }
+}

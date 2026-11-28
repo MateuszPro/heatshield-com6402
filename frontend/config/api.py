@@ -23,6 +23,7 @@ REQUEST_FIELDS = (
     "created_at",
     "updated_at",
 )
+EMERGENCY_STATUSES = ("open", "escalated", "dismissed")
 
 
 class APIError(Exception):
@@ -107,20 +108,112 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
     return _decode_json(body)
 
 
+def _invalid_api_response():
+    return APIError(
+        "invalid_api_response", "Unexpected response from the Flask API.", 502
+    )
+
+
+def _validated_emergency(flag, history=False):
+    """Validate one emergency flag; request responses omit notes."""
+    if not isinstance(flag, dict):
+        raise _invalid_api_response()
+    status = flag.get("status")
+    closed = status in ("escalated", "dismissed")
+    if (
+        type(flag.get("id")) is not int
+        or flag["id"] <= 0
+        or status not in EMERGENCY_STATUSES
+        or not isinstance(flag.get("groups"), list)
+        or not flag["groups"]
+        or any(not isinstance(group, str) or not group.strip() for group in flag["groups"])
+        or type(flag.get("raised_for_revision")) is not int
+        or flag["raised_for_revision"] < 1
+        or not isinstance(flag.get("raised_at"), str)
+        or not flag["raised_at"]
+    ):
+        raise _invalid_api_response()
+
+    if closed:
+        if (
+            not isinstance(flag.get("closed_by"), str)
+            or not flag["closed_by"]
+            or not isinstance(flag.get("closed_at"), str)
+            or not flag["closed_at"]
+            or type(flag.get("closed_for_revision")) is not int
+            or flag["closed_for_revision"] < 1
+        ):
+            raise _invalid_api_response()
+    elif any(flag.get(field) is not None for field in (
+        "closed_by", "closed_at", "closed_for_revision",
+    )):
+        raise _invalid_api_response()
+
+    if history:
+        note = flag.get("note")
+        if status != "open" and (not isinstance(note, str) or not note.strip()):
+            raise _invalid_api_response()
+        if note is not None and not isinstance(note, str):
+            raise _invalid_api_response()
+    return flag
+
+
 def _validated_request(record):
     if not isinstance(record, dict) or type(record.get("id")) is not int:
-        raise APIError(
-            "invalid_api_response", "Unexpected response from the Flask API.", 502
-        )
+        raise _invalid_api_response()
     if any(not isinstance(record.get(field), str) for field in REQUEST_FIELDS):
-        raise APIError(
-            "invalid_api_response", "Unexpected response from the Flask API.", 502
-        )
+        raise _invalid_api_response()
     if record.get("description") is not None and not isinstance(record["description"], str):
-        raise APIError(
-            "invalid_api_response", "Unexpected response from the Flask API.", 502
-        )
+        raise _invalid_api_response()
+
+    # Both fields are optional together for compatibility with the currently
+    # merged backend. If the backend provides either, the full pair is required.
+    has_emergency = "emergency" in record
+    has_revision = "description_revision" in record
+    if has_emergency != has_revision:
+        raise _invalid_api_response()
+    if has_revision:
+        if type(record["description_revision"]) is not int or record["description_revision"] < 1:
+            raise _invalid_api_response()
+        if record["emergency"] is not None:
+            _validated_emergency(record["emergency"])
     return record
+
+
+def fetch_emergency_flags(user, request_id):
+    """Return the request's emergency flags, preserving newest-first order."""
+    payload = request_json(user, f"/api/requests/{request_id}/emergency-flags")
+    if (
+        not isinstance(payload, dict)
+        or type(payload.get("count")) is not int
+        or payload["count"] < 0
+        or not isinstance(payload.get("results"), list)
+        or payload["count"] != len(payload["results"])
+    ):
+        raise _invalid_api_response()
+    return [_validated_emergency(flag, history=True) for flag in payload["results"]]
+
+
+def close_emergency_flag(
+    user, flag_id, outcome, note, expected_request_updated_at,
+):
+    """Close one emergency flag using only the agreed request fields."""
+    if outcome not in ("escalated", "dismissed"):
+        raise ValueError("Unknown emergency outcome.")
+    payload = request_json(
+        user,
+        f"/api/emergency-flags/{flag_id}/close",
+        method="POST",
+        payload={
+            "outcome": outcome,
+            "note": note,
+            "expected_request_updated_at": expected_request_updated_at,
+        },
+    )
+    flag = _validated_emergency(payload)
+    if flag["id"] != flag_id or flag["status"] != outcome:
+        raise _invalid_api_response()
+    return flag
 
 
 def fetch_requests(user, params=None):

@@ -12,19 +12,21 @@ from django.core.paginator import Paginator
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .ai_review import suggestion_context
 from .api import APIError, APIUnavailable, RequestNotFound
 from .api import close_cooling_centre, create_booking, create_support_request
+from .api import close_emergency_flag, fetch_emergency_flags
 from .api import fetch_active_booking_request_ids, fetch_active_bookings, fetch_reassignment_bookings
 from .api import fetch_request, fetch_requests, reassign_booking, update_request_status
 from .api_tokens import EDITORS_GROUP, VIEWERS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP, CENTRE_MANAGERS_GROUP
 from .api import archive_centre, create_centre, fetch_centre, reopen_centre, update_centre
 from .flask_client import FlaskAPIError, get_cooling_centres
 from .forms import (
-    BookingForm, CloseCentreForm, ReassignmentForm, SupportRequestForm,
-    CATEGORIES, PRIORITIES, CentreForm, CentreConfirmationForm,
+    BookingForm, CloseCentreForm, EmergencyCloseForm, ReassignmentForm,
+    SupportRequestForm, CATEGORIES, PRIORITIES, CentreForm, CentreConfirmationForm,
 )
 
 
@@ -34,10 +36,23 @@ STATUSES = (
     ("resolved", "Resolved"),
     ("cancelled", "Cancelled"),
 )
+EMERGENCY_FILTERS = (("open", "Emergency review required"),)
+# Staff-facing labels for the fixed backend group keys. Unknown keys fall back
+# to a readable form so a newer backend does not show raw identifiers.
+EMERGENCY_GROUP_LABELS = {
+    "unresponsive": "Unresponsive or not responding",
+    "seizure": "Seizure or fit",
+    "breathing": "Breathing difficulty",
+    "confusion": "Confusion or disorientation",
+    "heatstroke": "Heatstroke signs",
+    "chest_pain": "Chest pain",
+    "explicit_emergency": "Explicit emergency",
+}
 FILTER_FIELDS = {
     "category": CATEGORIES,
     "status": STATUSES,
     "priority": PRIORITIES,
+    "emergency": EMERGENCY_FILTERS,
 }
 ALLOWED_FORM_FIELDS = {"q", "area", *FILTER_FIELDS, "csrfmiddlewaretoken"}
 
@@ -461,6 +476,122 @@ def _uk_timestamp(value):
     return parsed.astimezone(ZoneInfo("Europe/London"))
 
 
+def _emergency_supported(records):
+    return any("emergency" in record for record in records)
+
+
+def _emergency_open(record):
+    emergency = record.get("emergency")
+    return emergency if emergency and emergency.get("status") == "open" else None
+
+
+def _annotate_emergency_flag(flag, current_revision):
+    flag["raised_display"] = _uk_timestamp(flag["raised_at"])
+    flag["closed_display"] = (
+        _uk_timestamp(flag["closed_at"]) if flag.get("closed_at") else None
+    )
+    flag["group_labels"] = [
+        EMERGENCY_GROUP_LABELS.get(group, group.replace("_", " ").capitalize())
+        for group in flag["groups"]
+    ]
+    raised_revision = flag["raised_for_revision"]
+    closed_revision = flag.get("closed_for_revision")
+    flag["raised_revision_mismatch"] = (
+        current_revision is not None and raised_revision != current_revision
+    )
+    flag["closed_revision_mismatch"] = (
+        closed_revision is not None
+        and current_revision is not None
+        and closed_revision != current_revision
+    )
+    if flag["closed_revision_mismatch"]:
+        flag["revision_message"] = (
+            f"This decision covers description version {closed_revision}; "
+            f"the current description is version {current_revision}."
+        )
+    elif flag["raised_revision_mismatch"]:
+        flag["revision_message"] = (
+            f"This flag was raised for description version {raised_revision}; "
+            f"the current description is version {current_revision}."
+        )
+    else:
+        flag["revision_message"] = ""
+    return flag
+
+
+def _emergency_context(request, record, can_edit):
+    """Build emergency visibility, history and decision form for one request."""
+    supported = "emergency" in record
+    current_revision = record.get("description_revision")
+    emergency = record.get("emergency")
+    if emergency is not None:
+        _annotate_emergency_flag(emergency, current_revision)
+    open_flag = _emergency_open(record)
+    context = {
+        "emergency_supported": supported,
+        "emergency": emergency,
+        "emergency_open": open_flag,
+        "description_revision": current_revision,
+        "emergency_history": [],
+        "emergency_history_state": "unsupported",
+        "emergency_history_error": "",
+        "emergency_form": None,
+    }
+    if supported:
+        try:
+            history = fetch_emergency_flags(request.user, record["id"])
+        except APIError as error:
+            context["emergency_history_state"] = "unavailable"
+            if error.status in (401, 403):
+                context["emergency_history_error"] = (
+                    "Emergency review history is not available for your account."
+                )
+            else:
+                context["emergency_history_error"] = (
+                    "Emergency review history is temporarily unavailable. "
+                    "Refresh before deciding whether a flag exists."
+                )
+        else:
+            context["emergency_history"] = [
+                _annotate_emergency_flag(flag, current_revision) for flag in history
+            ]
+            context["emergency_history_state"] = "available" if history else "empty"
+        if open_flag and can_edit:
+            context["emergency_form"] = EmergencyCloseForm(initial={
+                "flag_id": open_flag["id"],
+                "expected_request_updated_at": record["updated_at"],
+            })
+    return context
+
+
+def _emergency_error_message(error):
+    return {
+        "flag_not_open": (
+            "Another staff member has already reviewed this emergency flag. "
+            "The latest request information will be reloaded."
+        ),
+        "flag_not_found": "This emergency flag no longer exists. Refresh the request.",
+        "request_changed": (
+            "The request changed after you opened it. Review the latest request "
+            "information before recording an emergency decision."
+        ),
+        "request_not_found": "The support request no longer exists.",
+        "emergency_review_required": (
+            "Review and close the open emergency flag before changing this request."
+        ),
+        "invalid_request": "Check the emergency decision and staff note.",
+        "forbidden": (
+            "Your staff account is not authorised to record emergency decisions."
+        ),
+        "unauthenticated": (
+            "Emergency review authentication failed. Sign in again or contact an administrator."
+        ),
+    }.get(
+        error.code,
+        "The emergency decision could not be recorded. Refresh and try again.",
+    )
+
+
 def _require_request_access(user):
     if not user.groups.filter(
         name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
@@ -479,12 +610,19 @@ def request_list(request):
     locations = []
     areas = []
     view_key = ""
+    emergency_supported = False
+    emergency_filter_available = False
 
     try:
         if request.method == "POST":
             filters, errors = _filters_from_form(request.POST)
             if not errors:
                 records = fetch_requests(request.user)
+                emergency_supported = _emergency_supported(records)
+                # With no records the backend's support cannot be inferred, but
+                # the result is provably empty. Keep the filter usable without
+                # calling an endpoint an older backend may not provide.
+                emergency_filter_available = emergency_supported or not records
                 locations = _known_locations(records, ("town_city", "area"))
                 areas = _known_locations(records, ("area",))
                 if filters.get("q"):
@@ -500,6 +638,12 @@ def request_list(request):
                     if area is None:
                         errors.append("Choose a known area from the list.")
                         filters.pop("area")
+                if filters.get("emergency") and not emergency_filter_available:
+                    errors.append(
+                        "Emergency review filtering is not available with the "
+                        "connected backend."
+                    )
+                    filters.pop("emergency")
                 if errors:
                     records = []
                 else:
@@ -507,7 +651,7 @@ def request_list(request):
                         filters["q"] = location
                     if "area" in filters:
                         filters["area"] = area
-                    if filters:
+                    if filters and records:
                         records = fetch_requests(request.user, filters)
                     view_key = _remember_filters(request, filters)
         else:
@@ -532,9 +676,18 @@ def request_list(request):
                     filters = {}
             if not errors:
                 records = fetch_requests(request.user)
+                emergency_supported = _emergency_supported(records)
+                emergency_filter_available = emergency_supported or not records
                 locations = _known_locations(records, ("town_city", "area"))
                 areas = _known_locations(records, ("area",))
-                if status_values:
+                if filters.get("emergency") and not emergency_filter_available:
+                    errors.append(
+                        "Emergency review filtering is not available with the "
+                        "connected backend."
+                    )
+                    filters.pop("emergency", None)
+                    records = []
+                elif status_values:
                     filters["status"] = status_values[0]
                     view_key = _remember_filters(request, filters)
                     records = [
@@ -542,7 +695,7 @@ def request_list(request):
                         if record["status"] == status_values[0]
                     ]
                 elif view_values:
-                    if filters:
+                    if filters and records:
                         records = fetch_requests(request.user, filters)
     except APIError as error:
         api_error = error
@@ -551,6 +704,7 @@ def request_list(request):
         records = []
         locations = []
         areas = []
+        emergency_filter_available = False
 
     if not locations:
         locations = _known_locations(records, ("town_city", "area"))
@@ -576,6 +730,9 @@ def request_list(request):
             "areas": areas,
             "errors": errors,
             "has_filters": bool(filters),
+            "emergency_supported": emergency_supported,
+            "emergency_filter_available": emergency_filter_available,
+            "emergency_filters": EMERGENCY_FILTERS,
             "field_errors": api_error.fields if api_error else {},
             "can_create": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
         },
@@ -628,6 +785,7 @@ def request_create(request):
 
 
 @staff_member_required(login_url="login")
+@never_cache
 def request_detail(request, request_id):
     _require_request_access(request.user)
     try:
@@ -659,6 +817,7 @@ def request_detail(request, request_id):
     record = _display_request(record)
     record["created_display"] = _uk_timestamp(record["created_at"])
     record["updated_display"] = _uk_timestamp(record["updated_at"])
+    can_edit = request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists()
     booking_context = {}
     if request.user.groups.filter(name__in=(VIEWERS_GROUP, EDITORS_GROUP)).exists():
         booking_context["can_view_bookings"] = True
@@ -676,57 +835,145 @@ def request_detail(request, request_id):
     ai_context = suggestion_context(
         request, record, bookings_available, has_active_booking
     )
+    emergency_context = _emergency_context(request, record, can_edit)
+    context = {
+        "record": record,
+        "can_edit": can_edit,
+        "categories": CATEGORIES,
+        "statuses": STATUSES,
+        **booking_context,
+        **ai_context,
+        **emergency_context,
+    }
+
     if request.method == "POST":
+        if request.POST.get("action") == "close_emergency":
+            if not can_edit:
+                raise PermissionDenied("Support request editor access is required.")
+            submitted = EmergencyCloseForm(request.POST)
+            if not submitted.is_valid():
+                context["emergency_form"] = submitted
+                context["error"] = "Check the emergency decision and staff note."
+                return render(
+                    request, "config/request_detail.html", context, status=400,
+                )
+            open_flag = emergency_context["emergency_open"]
+            if not open_flag or submitted.cleaned_data["flag_id"] != open_flag["id"]:
+                messages.warning(
+                    request,
+                    "This emergency flag has already been reviewed or is no longer open. "
+                    "The latest request information will be reloaded.",
+                )
+                return redirect("request-detail", request_id=request_id)
+            try:
+                closed = close_emergency_flag(
+                    request.user,
+                    submitted.cleaned_data["flag_id"],
+                    submitted.cleaned_data["outcome"],
+                    submitted.cleaned_data["note"],
+                    submitted.cleaned_data["expected_request_updated_at"],
+                )
+            except APIError as error:
+                if error.status == 400:
+                    context["emergency_form"] = submitted
+                    context["error"] = _emergency_error_message(error)
+                    context["field_errors"] = error.fields
+                    return render(
+                        request, "config/request_detail.html", context, status=400,
+                    )
+                if error.code == "request_changed":
+                    # Show the current request, keep the staff note and let the
+                    # editor decide again. Nothing is retried automatically and
+                    # the refreshed version is only sent by a new submission.
+                    try:
+                        latest = _display_request(fetch_request(request.user, request_id))
+                    except (RequestNotFound, APIError):
+                        messages.error(request, _emergency_error_message(error))
+                        return redirect("request-detail", request_id=request_id)
+                    latest["created_display"] = _uk_timestamp(latest["created_at"])
+                    latest["updated_display"] = _uk_timestamp(latest["updated_at"])
+                    refreshed = _emergency_context(request, latest, can_edit)
+                    refreshed_flag = refreshed["emergency_open"]
+                    if (
+                        not refreshed_flag
+                        or refreshed_flag["id"] != submitted.cleaned_data["flag_id"]
+                    ):
+                        messages.warning(
+                            request,
+                            "The emergency flag you reviewed is no longer open. "
+                            "Your staff note and decision were not saved. Review the "
+                            "latest request and any replacement emergency flag before "
+                            "deciding again.",
+                        )
+                        return redirect("request-detail", request_id=request_id)
+                    context.update({"record": latest, **refreshed})
+                    context["emergency_form"] = EmergencyCloseForm(initial={
+                        "flag_id": refreshed_flag["id"],
+                        "outcome": submitted.cleaned_data["outcome"],
+                        "note": submitted.cleaned_data["note"],
+                        "expected_request_updated_at": latest["updated_at"],
+                    })
+                    context["error"] = (
+                        "The request changed while you were reviewing it. Your staff "
+                        "note has been kept. Review the updated request and emergency "
+                        "history, then submit the decision again."
+                    )
+                    return render(
+                        request, "config/request_detail.html", context, status=409,
+                    )
+                if isinstance(error, APIUnavailable) or error.status >= 500:
+                    messages.warning(
+                        request,
+                        "The emergency decision could not be confirmed. Reload the "
+                        "request and check the flag and history before retrying; do "
+                        "not assume the decision was saved.",
+                    )
+                else:
+                    messages.error(request, _emergency_error_message(error))
+                return redirect("request-detail", request_id=request_id)
+            messages.success(
+                request,
+                f"Emergency review recorded as {closed['status']}. HeatShield has "
+                "not contacted emergency services or carried out any external action.",
+            )
+            return redirect("request-detail", request_id=request_id)
+
         status = request.POST.get("status", "")
         if status not in {choice[0] for choice in STATUSES}:
+            context.update({"error": "Choose a valid status.", "status_invalid": True})
             return render(
-                request,
-                "config/request_detail.html",
-                {
-                    "record": record,
-                    "error": "Choose a valid status.",
-                    "status_invalid": True,
-                    "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
-                    "categories": CATEGORIES,
-                    "statuses": STATUSES,
-                    **booking_context,
-                    **ai_context,
-                },
-                status=400,
+                request, "config/request_detail.html", context, status=400,
+            )
+        if emergency_context["emergency_open"] and status in ("resolved", "cancelled"):
+            context.update({
+                "error": (
+                    "Review and close the open emergency flag before resolving or "
+                    "cancelling this request."
+                ),
+                "status_invalid": True,
+            })
+            return render(
+                request, "config/request_detail.html", context, status=409,
             )
         try:
             update_request_status(request.user, request_id, status)
         except APIError as error:
+            context.update({
+                "error": (
+                    _emergency_error_message(error)
+                    if error.code == "emergency_review_required"
+                    else error.message
+                ),
+                "field_errors": error.fields,
+            })
             return render(
-                request,
-                "config/request_detail.html",
-                {
-                    "record": record,
-                    "error": error.message,
-                    "field_errors": error.fields,
-                    "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
-                    "categories": CATEGORIES,
-                    "statuses": STATUSES,
-                    **booking_context,
-                    **ai_context,
-                },
+                request, "config/request_detail.html", context,
                 status=_status_for_api_error(error),
             )
         messages.success(request, "Support request status updated.")
         return redirect("request-detail", request_id=request_id)
 
-    return render(
-        request,
-        "config/request_detail.html",
-        {
-            "record": record,
-            "can_edit": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
-            "categories": CATEGORIES,
-            "statuses": STATUSES,
-            **booking_context,
-            **ai_context,
-        },
-    )
+    return render(request, "config/request_detail.html", context)
 
 
 _CENTRE_EDIT_SALT = "heatshield.centre-edit"
