@@ -107,11 +107,15 @@ does not provide the emergency endpoints.
   with the existing location, category, status and priority filters and is
   retained by the existing opaque filter view. If it returns no results, the
   selection stays visible with "Clear filters" and "Show all requests", so the
-  filter can always be removed.
-- The detail page shows the warning, matched groups, raised time, raised
-  description version and an accessible warning when the description has since
-  changed. The wording is fixed to the agreed proposal and states that
-  HeatShield does not contact emergency services or give medical advice.
+  filter can always be removed. When the database has no requests at all, the
+  filter is still available and produces the ordinary empty state locally,
+  without calling an emergency endpoint an older backend may not provide.
+- The detail page shows the warning, matched groups as readable staff labels
+  (for example "Explicit emergency" rather than `explicit_emergency`), raised
+  time, raised description version and an accessible warning when the
+  description has since changed. The wording is fixed to the agreed proposal
+  and states that HeatShield does not contact emergency services or give
+  medical advice.
 - Emergency history is progressively disclosed. It shows reviewer identity,
   decision time, description revision and note, with a warning when a decision
   covers an older description version. Notes are rendered as escaped text and
@@ -139,12 +143,17 @@ does not provide the emergency endpoints.
   repeatedly call unsupported endpoints. No production mock responses or new
   feature flag were added.
 
-The browser checks in this change use a separate local mocked API; they are not
-integrated Flask–Django evidence. Full verification remains pending Andre’s
-US10c backend and `hs_0005` migration.
+The original browser checks in this change used a separate local mocked API. An
+additional independent pre-merge check ran this branch against PR #38
+(`fe92b97`) with `hs_0005` on isolated disposable databases. It covered the real
+open-flag list and filter, readable group labels in the banner and history,
+revision/note history, viewer restrictions and the empty-database filter, with
+no horizontal overflow at 1440/768/390/320 or console errors. This is not
+post-merge evidence: full integrated verification against `main` remains
+pending until #38 is merged.
 
-Automated verification for this frontend change: 36 new tests in
-`config.tests_emergency`, plus the complete Django suite (184 passed) and the
+Automated verification for this frontend change: 38 new tests in
+`config.tests_emergency`, plus the complete Django suite (186 passed) and the
 unchanged backend suite (1,579 passed); `manage.py check` and `pip check` pass.
 The branch was refreshed onto the merged US09, US10b and structured
 opening-hours work before this run. The mocked browser checks covered 1440, 768,

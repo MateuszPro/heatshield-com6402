@@ -77,7 +77,7 @@
               {% endfor %}
             </select>
           </div>
-          {% if emergency_supported or filters.emergency %}
+          {% if emergency_filter_available or filters.emergency %}
           <div class="col-12 col-sm-6 col-xl-2">
             <label class="form-label" for="emergency-filter">Emergency review</label>
             <select class="form-select" id="emergency-filter" name="emergency">

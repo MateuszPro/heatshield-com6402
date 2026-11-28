@@ -127,6 +127,19 @@ class RequestListEmergencyTests(InterfaceTestBase):
         self.assertContains(page, "Clear filters")
         self.assertContains(page, "Show all requests")
 
+    def test_filter_is_available_when_no_requests_exist(self):
+        with patch("config.views.fetch_requests", return_value=[]) as fetch:
+            page = self.client.post(self.list_url, {"emergency": "open"})
+
+        self.assertEqual(page.status_code, 200)
+        # The filter is applied locally; no unsupported endpoint is called.
+        self.assertEqual(fetch.call_count, 1)
+        self.assertContains(page, 'id="emergency-filter"')
+        self.assertContains(page, 'value="open" selected')
+        self.assertContains(page, "No support requests match these filters")
+        self.assertContains(page, "Clear filters")
+        self.assertNotContains(page, "not available with the connected backend")
+
     def test_missing_emergency_fields_are_a_compatibility_state(self):
         legacy = {
             key: value for key, value in record().items()
@@ -159,7 +172,7 @@ class RequestDetailEmergencyTests(InterfaceTestBase):
 
         self.assertContains(page, "Possible emergency – urgent staff review required.")
         self.assertContains(page, "HeatShield does not contact emergency services and gives no medical advice.")
-        self.assertContains(page, "unresponsive, breathing")
+        self.assertContains(page, "Unresponsive or not responding, Breathing difficulty")
         self.assertContains(page, "Raised for description version")
         self.assertContains(page, "This flag was raised for description version 2; the current description is version 3.")
         self.assertContains(page, "This decision covers description version 1; the current description is version 3.")
@@ -167,6 +180,11 @@ class RequestDetailEmergencyTests(InterfaceTestBase):
         self.assertContains(page, "77")
         self.assertContains(page, "Record emergency review")
         self.assertContains(page, "emergency-note-help")
+
+    def test_group_keys_are_presented_as_readable_labels(self):
+        page = self.get_detail(record(emergency=emergency_flag()), [emergency_flag()])
+        self.assertContains(page, "Unresponsive or not responding, Breathing difficulty")
+        self.assertNotContains(page, "unresponsive, breathing")
 
     def test_emergency_is_visible_when_ai_is_disabled(self):
         page = self.get_detail(record(emergency=emergency_flag()), [emergency_flag()])

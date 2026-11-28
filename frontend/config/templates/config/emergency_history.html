@@ -20,7 +20,7 @@
               </div>
               <dl class="row details-list mb-0">
                 <dt class="col-sm-4">Matched indicators</dt>
-                <dd class="col-sm-8">{{ flag.groups|join:", " }}</dd>
+                <dd class="col-sm-8">{{ flag.group_labels|join:", " }}</dd>
                 <dt class="col-sm-4">Raised</dt>
                 <dd class="col-sm-8">{{ flag.raised_display|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
                 <dt class="col-sm-4">Raised for description version</dt>

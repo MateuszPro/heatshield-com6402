@@ -42,7 +42,7 @@
           </div>
           <dl class="row details-list emergency-details mb-3">
             <dt class="col-sm-4">Flagged indicators</dt>
-            <dd class="col-sm-8">{{ emergency_open.groups|join:", " }}</dd>
+            <dd class="col-sm-8">{{ emergency_open.group_labels|join:", " }}</dd>
             <dt class="col-sm-4">Flag raised</dt>
             <dd class="col-sm-8">{{ emergency_open.raised_display|timezone:"Europe/London"|date:"j F Y, H:i"|default:"Unavailable" }}</dd>
             <dt class="col-sm-4">Raised for description version</dt>

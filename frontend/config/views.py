@@ -34,6 +34,17 @@ STATUSES = (
     ("cancelled", "Cancelled"),
 )
 EMERGENCY_FILTERS = (("open", "Emergency review required"),)
+# Staff-facing labels for the fixed backend group keys. Unknown keys fall back
+# to a readable form so a newer backend does not show raw identifiers.
+EMERGENCY_GROUP_LABELS = {
+    "unresponsive": "Unresponsive or not responding",
+    "seizure": "Seizure or fit",
+    "breathing": "Breathing difficulty",
+    "confusion": "Confusion or disorientation",
+    "heatstroke": "Heatstroke signs",
+    "chest_pain": "Chest pain",
+    "explicit_emergency": "Explicit emergency",
+}
 FILTER_FIELDS = {
     "category": CATEGORIES,
     "status": STATUSES,
@@ -467,6 +478,10 @@ def _annotate_emergency_flag(flag, current_revision):
     flag["closed_display"] = (
         _uk_timestamp(flag["closed_at"]) if flag.get("closed_at") else None
     )
+    flag["group_labels"] = [
+        EMERGENCY_GROUP_LABELS.get(group, group.replace("_", " ").capitalize())
+        for group in flag["groups"]
+    ]
     raised_revision = flag["raised_for_revision"]
     closed_revision = flag.get("closed_for_revision")
     flag["raised_revision_mismatch"] = (
@@ -584,6 +599,7 @@ def request_list(request):
     areas = []
     view_key = ""
     emergency_supported = False
+    emergency_filter_available = False
 
     try:
         if request.method == "POST":
@@ -591,6 +607,10 @@ def request_list(request):
             if not errors:
                 records = fetch_requests(request.user)
                 emergency_supported = _emergency_supported(records)
+                # With no records the backend's support cannot be inferred, but
+                # the result is provably empty. Keep the filter usable without
+                # calling an endpoint an older backend may not provide.
+                emergency_filter_available = emergency_supported or not records
                 locations = _known_locations(records, ("town_city", "area"))
                 areas = _known_locations(records, ("area",))
                 if filters.get("q"):
@@ -606,7 +626,7 @@ def request_list(request):
                     if area is None:
                         errors.append("Choose a known area from the list.")
                         filters.pop("area")
-                if filters.get("emergency") and not emergency_supported:
+                if filters.get("emergency") and not emergency_filter_available:
                     errors.append(
                         "Emergency review filtering is not available with the "
                         "connected backend."
@@ -619,7 +639,7 @@ def request_list(request):
                         filters["q"] = location
                     if "area" in filters:
                         filters["area"] = area
-                    if filters:
+                    if filters and records:
                         records = fetch_requests(request.user, filters)
                     view_key = _remember_filters(request, filters)
         else:
@@ -645,9 +665,10 @@ def request_list(request):
             if not errors:
                 records = fetch_requests(request.user)
                 emergency_supported = _emergency_supported(records)
+                emergency_filter_available = emergency_supported or not records
                 locations = _known_locations(records, ("town_city", "area"))
                 areas = _known_locations(records, ("area",))
-                if filters.get("emergency") and not emergency_supported:
+                if filters.get("emergency") and not emergency_filter_available:
                     errors.append(
                         "Emergency review filtering is not available with the "
                         "connected backend."
@@ -662,7 +683,7 @@ def request_list(request):
                         if record["status"] == status_values[0]
                     ]
                 elif view_values:
-                    if filters:
+                    if filters and records:
                         records = fetch_requests(request.user, filters)
     except APIError as error:
         api_error = error
@@ -671,6 +692,7 @@ def request_list(request):
         records = []
         locations = []
         areas = []
+        emergency_filter_available = False
 
     if not locations:
         locations = _known_locations(records, ("town_city", "area"))
@@ -697,6 +719,7 @@ def request_list(request):
             "errors": errors,
             "has_filters": bool(filters),
             "emergency_supported": emergency_supported,
+            "emergency_filter_available": emergency_filter_available,
             "emergency_filters": EMERGENCY_FILTERS,
             "field_errors": api_error.fields if api_error else {},
             "can_create": request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists(),
