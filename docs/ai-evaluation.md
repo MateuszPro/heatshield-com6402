@@ -936,7 +936,8 @@ data.
 
 **Owner:** Andre
 
-**Status:** Not run
+**Status:** Passed (automated). Both failures returned clear errors and changed
+nothing; staff then updated and booked the request by hand.
 
 ### Scenario
 The AI adapter fails (timeout) or returns an invalid response while staff are
@@ -961,9 +962,10 @@ adapter.
 2. With the adapter simulating a timeout, request a suggestion with US08a.
 3. With the adapter returning the invalid output, request a suggestion again.
 4. After each call, compare all business rows with the captured state.
-5. Create a booking manually with `POST /api/bookings` for this request at
+5. Update the request manually with `PATCH /api/requests/{id}` (priority `high`).
+6. Create a booking manually with `POST /api/bookings` for this request at
 Cooling Centre A.
-6. Check the booking, the capacity and the audit record.
+7. Check the booking, the capacity and the audit records.
 
 ### Expected Result
 - The timeout returns HTTP 503 with error code `ai_unavailable`.
@@ -971,17 +973,44 @@ Cooling Centre A.
 - Neither error includes a stack trace or internal details, and all business
 rows are unchanged after each failure.
 - No booking is created automatically.
+- The manual update returns HTTP 200 and records one `request.updated` event.
 - The manual booking returns HTTP 201: Cooling Centre A has 4 active bookings,
 and one booking audit record is created (US10a).
 
 ### Actual Result
-Not run.
+- **Timeout (passed, automated).** HTTP 503 `ai_unavailable` with the message
+"AI suggestions are unavailable. Continue to manage this request manually."
+The response did not contain the exception type, its text or a stack trace,
+and every business row, AI suggestion and audit row was unchanged.
+- **Output with no `reason` (passed, automated).** HTTP 502
+`ai_invalid_response`; the output was discarded, no suggestion was returned or
+saved, and nothing changed.
+- **Manual fallback (passed, automated).** After both failures, the manual
+update returned 200 and recorded one `request.updated` event. The manual booking
+returned 201: Cooling Centre A went from 3 to 4 active bookings (6 places left),
+with one `booking.created` audit record by the staff user. No AI suggestion
+exists for the request.
 
 ### Staff Decision / Override
-Not evaluated.
+No AI output to accept or reject. Staff continued without AI: they raised the
+priority and booked Cooling Centre A themselves.
 
 ### Evidence
-To be added after testing. Full evaluation depends on US10a.
+- `tests/test_ai_evaluation_e10.py`: one test for the two failures, one for the
+manual fallback after them, with complete before-and-after state checks. Each of
+these changes makes a test fail: adding the exception text to the 503 message,
+accepting an output with no `reason`, and saving a "not assessed" suggestion when
+the AI fails.
+- How staff see the failure is covered by an existing Django test (mocked
+Flask): `frontend/config/tests_ai_review.py::AIReviewTests::test_missing_description_and_ai_unavailability_offer_manual_fallback`
+shows "Continue managing the request manually" for `503 ai_unavailable`.
+- This is also evidence for US10a (AI failure and manual fallback).
+
+### Limitations
+- The failures are simulated by a test adapter; no live AI service or real
+network timeout was used.
+- Only one invalid-output shape (a missing field) is evaluated here; other shapes
+are covered by `tests/test_ai_suggestions.py`.
 
 An initial selection of evaluation results is needed before Sprint Review 1 on
 27 November; all ten cases are to be completed during Sprint 2.
