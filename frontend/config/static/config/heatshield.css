@@ -243,6 +243,14 @@ body {
 }
 .resolution-ring-empty { --resolution: 0%; }
 .dashboard-metric-detail { margin: 0; color: var(--heatshield-slate); font-size: .875rem; line-height: 1.4; }
+.dashboard-report-scroll { max-height: 24rem; overflow: auto; }
+.dashboard-report-scroll thead th { position: sticky; top: 0; }
+@media (max-width: 575.98px) {
+  .dashboard-report-table.table > :not(caption) > * > * { padding-inline: .4rem; }
+  .dashboard-report-table.table thead th { white-space: normal; overflow-wrap: normal; }
+  .dashboard-report-table td { overflow-wrap: normal; }
+  .dashboard-report-table th[scope="row"] { min-width: 7rem; }
+}
 .dashboard-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: auto; }
 .feature-icon {
   display: inline-grid;

@@ -14,6 +14,7 @@ from io import StringIO
 from flask import Blueprint, Response, jsonify, request
 
 from ..auth import require_permission
+from .responses import error_response
 from ..services.report_service import (
     BOOKING_STATUSES,
     REQUEST_CATEGORIES,
@@ -25,9 +26,18 @@ from ..services.report_service import (
 reports_bp = Blueprint("reports", __name__)
 
 
-@reports_bp.after_request
+@reports_bp.after_app_request
 def prevent_report_caching(response):
     """Apply the download policy to successful and rejected report requests."""
+    if request.blueprint != reports_bp.name and not (
+        request.url_rule is None
+        and request.path.rstrip("/")
+        in (
+            "/api/reports/demand",
+            "/api/reports/occupancy",
+        )
+    ):
+        return response
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
@@ -73,3 +83,21 @@ def report_summary():
         mimetype="text/csv",
         headers={"Content-Disposition": 'attachment; filename="heatshield-summary.csv"'},
     )
+
+
+def _dashboard_report(generate):
+    if request.args:
+        return error_response("This report accepts no query parameters.")
+    return jsonify(generate())
+
+
+@reports_bp.get("/api/reports/demand")
+@require_permission("requests:read")
+def report_demand():
+    return _dashboard_report(ReportService().demand)
+
+
+@reports_bp.get("/api/reports/occupancy")
+@require_permission("bookings:read")
+def report_occupancy():
+    return _dashboard_report(ReportService().occupancy)

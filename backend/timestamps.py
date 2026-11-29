@@ -16,6 +16,14 @@ def utc_now():
     return _format_utc(datetime.now(timezone.utc))
 
 
+def parse_utc(value):
+    """Read an ISO timestamp, interpreting historical naive values as UTC."""
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def next_version(previous):
     """Return a UTC millisecond version strictly later than the stored timestamp.
 
@@ -25,10 +33,7 @@ def next_version(previous):
     """
     now = datetime.now(timezone.utc)
     now = now.replace(microsecond=now.microsecond // 1000 * 1000)
-    stored = datetime.fromisoformat(previous)
-    if stored.tzinfo is None:
-        stored = stored.replace(tzinfo=timezone.utc)
-    stored = stored.astimezone(timezone.utc)
+    stored = parse_utc(previous)
     if now <= stored:
         now = stored.replace(microsecond=stored.microsecond // 1000 * 1000) + timedelta(
             milliseconds=1

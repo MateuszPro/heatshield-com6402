@@ -1,12 +1,13 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static tz %}
 
 {% block title %}Staff Dashboard · HeatShield{% endblock %}
 
 {% block header_label %}Staff dashboard{% endblock %}
-{% block header_title %}{% if can_view_requests %}Support request overview{% else %}Cooling-space bookings{% endif %}{% endblock %}
-{% block header_description %}{% if can_view_requests %}Review the current support-request workload and keep our community safe and cool.{% else %}Manage cooling-space availability and bookings.{% endif %}{% endblock %}
+{% block header_title %}{% if can_view_requests %}Support request overview{% elif can_view_bookings %}Cooling-space bookings{% else %}Staff dashboard{% endif %}{% endblock %}
+{% block header_description %}{% if can_view_requests %}Review the current support-request workload and keep our community safe and cool.{% elif can_view_bookings %}Manage cooling-space availability and bookings.{% endif %}{% endblock %}
 {% block header_actions %}
+    {% if can_view_requests %}<a class="btn btn-outline-primary" href="{% url 'home' %}">Refresh dashboard</a>{% endif %}
     {% if can_create %}
         <a class="btn btn-primary" href="{% url 'request-create' %}">New support request</a>
     {% endif %}
@@ -17,7 +18,7 @@
     <div class="card request-card">
         <div class="card-body p-4">
             <p class="mb-3">{{ dashboard_error }}</p>
-            <a class="btn btn-primary" href="{% url 'centres' %}">Cooling centres</a>
+            {% if can_view_bookings %}<a class="btn btn-primary" href="{% url 'centres' %}">Cooling centres</a>{% endif %}
         </div>
     </div>
 {% elif dashboard_error %}
@@ -25,6 +26,7 @@
 {% endif %}
 
 {% if request_counts %}
+    <p class="small text-secondary">Demand snapshot <time datetime="{{ demand.generated_at }}">{{ demand.snapshot|utc|date:"j M Y, H:i:s" }} UTC</time></p>
     <div class="row g-3">
         <section class="col-12 col-md-6" aria-labelledby="outstanding-heading">
             <div class="card request-card h-100">
@@ -103,6 +105,80 @@
             No support requests have been created yet.
         </div>
     {% endif %}
+{% endif %}
+
+{% if demand %}
+    <div class="row g-3 mt-1">
+        <section class="col-12 col-lg-7" aria-labelledby="area-demand-heading">
+            <div class="card request-card h-100"><div class="card-body">
+                <h2 class="h5" id="area-demand-heading">Demand by area</h2>
+                <p class="text-secondary small">Outstanding requests first. Areas are grouped within their town or city.</p>
+                {% if demand.areas %}
+                    <div class="table-responsive dashboard-report-scroll" role="region" aria-label="All areas" tabindex="0">
+                        <table class="table dashboard-report-table mb-0 align-middle" aria-labelledby="area-demand-heading">
+                            <thead><tr><th scope="col">Area and town or city</th><th scope="col" class="text-end">Outstanding</th><th scope="col" class="text-end">All statuses</th></tr></thead>
+                            <tbody>{% for row in demand.areas %}<tr>
+                                <th scope="row">{{ row.area|default_if_none:'Area not recorded' }}<span class="d-block text-secondary small fw-normal">{{ row.town_city|default_if_none:'Town or city not recorded' }}</span></th>
+                                <td class="text-end fw-bold">{{ row.outstanding }}</td><td class="text-end">{{ row.total }}</td>
+                            </tr>{% endfor %}</tbody>
+                        </table>
+                    </div>
+                {% else %}<p class="mb-0">There are no areas to report.</p>{% endif %}
+            </div></div>
+        </section>
+        <section class="col-12 col-lg-5" aria-labelledby="category-demand-heading">
+            <div class="card request-card h-100"><div class="card-body">
+                <h2 class="h5" id="category-demand-heading">Demand by category</h2>
+                <div class="table-responsive" role="region" aria-label="All categories" tabindex="0">
+                    <table class="table dashboard-report-table mb-0 align-middle" aria-labelledby="category-demand-heading">
+                        <thead><tr><th scope="col">Category</th><th scope="col" class="text-end">Outstanding</th><th scope="col" class="text-end">All statuses</th></tr></thead>
+                        <tbody>{% for row in demand.category_rows %}<tr>
+                            <th scope="row">{{ row.label }}</th><td class="text-end fw-bold">{{ row.outstanding }}</td><td class="text-end">{{ row.total }}</td>
+                        </tr>{% endfor %}</tbody>
+                    </table>
+                </div>
+            </div></div>
+        </section>
+        <section class="col-12" aria-labelledby="request-age-heading">
+            <div class="card request-card"><div class="card-body">
+                <h2 class="h5" id="request-age-heading">Age of outstanding requests</h2>
+                <p class="text-secondary small">Time since request creation for open and in-progress requests. Time to first response or delivery of help is not recorded.</p>
+                <dl class="row g-2 mb-0">
+                    <div class="col-6 col-md-3"><dt>Average age</dt><dd>{{ demand.mean_label }}</dd></div>
+                    <div class="col-6 col-md-3"><dt>Oldest outstanding request</dt><dd>{{ demand.oldest_label }}</dd></div>
+                    <div class="col-6 col-md-3"><dt>Requests sampled</dt><dd>{{ demand.age.sample_count }}</dd></div>
+                    <div class="col-6 col-md-3"><dt>Excluded timestamps</dt><dd>{{ demand.age.excluded_count }}</dd></div>
+                </dl>
+                {% if demand.age.excluded_count %}<p class="small text-secondary mb-0">Excluded requests have a missing, invalid or future creation time.</p>{% endif %}
+            </div></div>
+        </section>
+    </div>
+{% endif %}
+
+{% if can_view_requests and can_view_bookings %}
+    <section class="card request-card mt-3" aria-labelledby="occupancy-heading"><div class="card-body">
+        <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-2">
+            <h2 class="h5 mb-0" id="occupancy-heading">Cooling-centre occupancy</h2>
+            <a href="{% url 'centres' %}">View cooling centres</a>
+        </div>
+        {% if occupancy_error %}
+            <p class="alert alert-warning mb-0" role="alert">{{ occupancy_error }}</p>
+        {% else %}
+            <p class="small text-secondary">Occupancy snapshot <time datetime="{{ occupancy.generated_at }}">{{ occupancy.snapshot|utc|date:"j M Y, H:i:s" }} UTC</time>. Flagged active bookings still occupy a place.</p>
+            {% if occupancy.centres %}
+                <div class="table-responsive dashboard-report-scroll" role="region" aria-label="Current centre occupancy table" tabindex="0">
+                    <table class="table dashboard-report-table mb-0 align-middle" aria-labelledby="occupancy-heading">
+                        <thead><tr><th scope="col">Centre</th><th scope="col">Status</th><th scope="col" class="text-end">Capacity</th><th scope="col" class="text-end">Active bookings</th><th scope="col" class="text-end">Available</th><th scope="col" class="text-end">Occupancy</th></tr></thead>
+                        <tbody>{% for row in occupancy.centres %}<tr>
+                            <th scope="row">{{ row.name }}</th><td>{% if row.is_open %}Open{% else %}Closed{% endif %}</td>
+                            <td class="text-end">{{ row.capacity }}</td><td class="text-end">{{ row.active_bookings }}</td><td class="text-end">{{ row.available_places }}</td>
+                            <td class="text-end">{% if row.occupancy_percent is None %}Not available{% else %}{{ row.occupancy_percent|floatformat:"-1" }}%{% endif %}{% if row.over_capacity %}<strong class="d-block">Over capacity</strong>{% endif %}</td>
+                        </tr>{% endfor %}</tbody>
+                    </table>
+                </div>
+            {% else %}<p class="mb-0">There are no current cooling centres.</p>{% endif %}
+        {% endif %}
+    </div></section>
 {% endif %}
 
 {% if request.user.is_superuser %}

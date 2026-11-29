@@ -27,11 +27,13 @@ def issue_api_token(user):
     return _sign_token(user, _staff_permissions(user))
 
 
-def issue_booking_token(user):
+def issue_booking_token(user, *, read_only=False):
     """Require booking-read access and issue only booking permissions."""
     permissions = _staff_permissions(user)
     if "bookings:read" not in permissions:
         raise PermissionDenied("Booking access has not been granted.")
+    if read_only:
+        return _sign_token(user, ["bookings:read"])
 
     booking_permissions = [
         permission for permission in permissions
@@ -40,11 +42,13 @@ def issue_booking_token(user):
     return _sign_token(user, booking_permissions)
 
 
-def issue_request_token(user):
+def issue_request_token(user, *, read_only=False):
     """Require request-read access and issue only request permissions."""
     permissions = _staff_permissions(user)
     if "requests:read" not in permissions:
         raise PermissionDenied("Support request access has not been granted.")
+    if read_only:
+        return _sign_token(user, ["requests:read"])
     return _sign_token(
         user,
         [permission for permission in permissions

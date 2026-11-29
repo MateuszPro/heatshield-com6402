@@ -5,6 +5,7 @@ from secrets import token_urlsafe
 from zoneinfo import ZoneInfo
 
 from backend.centre_location import LOCATION_FIELDS
+from backend.report_metrics import occupancy_percent
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core import signing
@@ -18,6 +19,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .ai_review import suggestion_context
+from .dashboard_reports import fetch_demand, fetch_occupancy
 from .request_location import detail_location_url, location_context, report_lookup_outcome, request_location_action
 from .centre_maps import render_location_preview, render_workspace_map
 from .api import APIError, APIUnavailable, RequestNotFound
@@ -74,65 +76,57 @@ def _remember_filters(request, filters):
     return key
 
 
+def _dashboard_error(error, subject):
+    if error.code == "invalid_api_response":
+        return f"{subject} could not be verified. Refresh and try again."
+    if error.status == 403:
+        return f"Access to {subject.lower()} was denied."
+    if error.status == 401:
+        return "Staff authentication failed. Please sign in again."
+    return f"{subject} are temporarily unavailable. Refresh and try again."
+
+
+@never_cache
 @staff_member_required(login_url="login")
 def home(request):
-    can_create = request.user.groups.filter(name=REQUEST_EDITORS_GROUP).exists()
-    can_view_requests = request.user.groups.filter(
-        name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
-    ).exists()
+    groups = set(request.user.groups.values_list("name", flat=True))
+    can_view_requests = bool(groups & {REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP})
+    can_view_bookings = bool(groups & {VIEWERS_GROUP, EDITORS_GROUP})
+    context = {
+        "can_view_requests": can_view_requests,
+        "can_view_bookings": can_view_bookings,
+        "can_create": REQUEST_EDITORS_GROUP in groups,
+    }
     if not can_view_requests:
-        return render(
-            request,
-            "home.html",
-            {
-                "can_view_requests": False,
-                "dashboard_error": (
-                    "You have cooling-centre access but not support-request access. "
-                    "Use Cooling centres to manage availability and bookings."
-                ),
-            },
-            status=403,
+        context["dashboard_error"] = (
+            "You have cooling-centre access but not support-request access. "
+            "Use Cooling centres to manage availability and bookings."
+            if can_view_bookings else "Support request access has not been granted."
         )
+        return render(request, "home.html", context, status=403)
 
+    status = 200
     try:
-        records = fetch_requests(request.user)
+        demand = fetch_demand(request.user)
+        context["demand"] = demand
+        context["request_counts"] = {key: value for key, value in demand["kpis"].items() if key != "cancelled"}
     except APIError as error:
-        return render(
-            request,
-            "home.html",
-            {
-                "can_view_requests": True,
-                "can_create": can_create,
-                "dashboard_error": (
-                    "Support request totals are temporarily unavailable. "
-                    "Refresh and try again."
-                ),
-            },
-            status=_status_for_api_error(error),
-        )
+        status = 503 if error.status == 503 else _status_for_api_error(error)
+        context["dashboard_error"] = _dashboard_error(error, "Support request totals")
+    except PermissionDenied:
+        context.update(can_view_requests=False, can_create=False,
+                       dashboard_error="Support request access has not been granted.")
+        return render(request, "home.html", context, status=403)
 
-    statuses = Counter(record["status"] for record in records)
-    outstanding = statuses["open"] + statuses["in_progress"]
-    completed = statuses["resolved"]
-    non_cancelled = len(records) - statuses["cancelled"]
-    return render(
-        request,
-        "home.html",
-        {
-            "can_view_requests": True,
-            "can_create": can_create,
-            "request_counts": {
-                "open": statuses["open"],
-                "in_progress": statuses["in_progress"],
-                "outstanding": outstanding,
-                "completed": completed,
-                "total": len(records),
-                "non_cancelled": non_cancelled,
-                "open_percent": round(statuses["open"] * 100 / outstanding) if outstanding else 0,
-                "resolution_percent": round(completed * 100 / non_cancelled) if non_cancelled else None,
-            },
-        },
-    )
+    if can_view_bookings:
+        try:
+            context["occupancy"] = fetch_occupancy(request.user)
+        except APIError as error:
+            context["occupancy_error"] = _dashboard_error(error, "Cooling-centre figures")
+        except PermissionDenied:
+            # The user's booking grant can be revoked between the two reads.
+            context["can_view_bookings"] = False
+    return render(request, "home.html", context, status=status)
 
 
 @staff_member_required(login_url="login")
@@ -316,16 +310,7 @@ def cooling_centres(request):
     occupancy_error = None
     try:
         counts = Counter(booking["centre_id"] for booking in fetch_active_bookings(request.user))
-        centres = [
-            {
-                **centre,
-                "active_count": counts[centre["id"]],
-                "can_archive": not centre["is_open"] and centre.get("is_archived") is False and counts[centre["id"]] == 0,
-                "occupancy_percent": min(100, round(counts[centre["id"]] * 100 / centre["capacity"]))
-                if centre["capacity"] else 0,
-            }
-            for centre in centres
-        ]
+        centres = [_centre_with_occupancy(centre, counts[centre["id"]]) for centre in centres]
     except APIError:
         occupancy_error = "Active booking counts are temporarily unavailable."
 
@@ -377,6 +362,18 @@ def cooling_centres(request):
          "reassignment_form": reassignment_form},
         status=status,
     )
+
+
+def _centre_with_occupancy(centre, active):
+    percent = occupancy_percent(active, centre["capacity"])
+    return {
+        **centre,
+        "active_count": active,
+        "can_archive": not centre["is_open"] and centre.get("is_archived") is False and active == 0,
+        "occupancy_percent": percent,
+        "occupancy_gauge": min(100, percent) if percent is not None else None,
+        "over_capacity": active > centre["capacity"],
+    }
 
 
 def _annotate_reassignment_bookings(bookings, centres):

@@ -29,6 +29,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import translation
 
 from . import ai_review_api
 from .flask_client import FlaskAPIError, get_cooling_centres
@@ -645,6 +646,8 @@ class RequestInterfaceIntegrationTests(TestCase):
         self.assertEqual(dashboard.context["request_counts"]["open_percent"], 33)
         self.assertContains(dashboard, 'style="width: 33%"')
         self.assertContains(dashboard, "In progress: <strong>2</strong>")
+        self.assertEqual([urlsplit(req.full_url).path for req in self.requests], ["/api/reports/demand"])
+        self.assertNotContains(dashboard, 'id="occupancy-heading"')
 
     def test_dashboard_counts_refresh_after_status_change(self):
         self.client.force_login(self.editor)
@@ -1092,6 +1095,62 @@ class BookingInterfaceIntegrationTests(TestCase):
                     id=4, name="Centre Destination", capacity=capacity, is_open=True,
                 ))
 
+    def test_dashboard_refreshes_demand_and_occupancy_from_real_flask_mutations(self):
+        self.client.force_login(self.ai_booker)
+
+        def dashboard():
+            self.outgoing.clear()
+            page = self.client.get("/")
+            self.assertEqual(page.status_code, 200)
+            grants = {"/api/reports/demand": "requests:read", "/api/reports/occupancy": "bookings:read"}
+            self.assertCountEqual([urlsplit(req.full_url).path for req in self.outgoing], grants)
+            for req in self.outgoing:
+                claims = jwt.decode(
+                    req.get_header("Authorization").removeprefix("Bearer "),
+                    settings.HEATSHIELD_API_JWT_SECRET,
+                    algorithms=["HS256"], issuer="heatshield-django", audience="heatshield-flask",
+                )
+                self.assertEqual(claims["permissions"], [grants[urlsplit(req.full_url).path]])
+                self.assertNotContains(page, req.get_header("Authorization").removeprefix("Bearer "))
+            self.assertContains(page, "Centre A")
+            self.assertNotContains(page, "Casey Example")
+            return page
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            before = dashboard()
+            self.assertEqual(before.context["request_counts"]["outstanding"], 3)
+            first_centre = before.context["occupancy"]["centres"][0]
+            self.assertEqual((first_centre["active_bookings"], first_centre["available_places"]), (0, 1))
+
+            booking = self.client.post("/centres/", {"request_id": self.records[0]["id"], "centre_id": 1})
+            self.assertEqual(booking.status_code, 302)
+            updated = self.flask.test_client().patch(
+                f"/api/requests/{self.records[2]['id']}",
+                headers={"Authorization": f"Bearer {issue_request_token(self.request_creator)}"},
+                json={"area": "Fictional Reed Quarter", "category": "practical_assistance", "status": "resolved"},
+            )
+            self.assertEqual(updated.status_code, 200)
+            after = dashboard()
+            self.assertContains(after, "Fictional Reed Quarter")
+            self.assertEqual(after.context["request_counts"]["outstanding"], 2)
+            self.assertEqual(after.context["request_counts"]["completed"], 2)
+            row = next(row for row in after.context["demand"]["areas"] if row["area"] == "Fictional Reed Quarter")
+            self.assertEqual((row["total"], row["outstanding"]), (1, 0))
+            self.assertEqual(after.context["demand"]["age"]["sample_count"], 2)
+            first_centre = after.context["occupancy"]["centres"][0]
+            self.assertEqual(
+                (first_centre["active_bookings"], first_centre["available_places"], first_centre["occupancy_percent"]),
+                (1, 0, 100),
+            )
+            removed = self.flask.test_client().delete(
+                f"/api/requests/{self.records[2]['id']}",
+                headers={"Authorization": f"Bearer {issue_request_token(self.request_creator)}"},
+            )
+            self.assertEqual(removed.status_code, 204)
+            final = dashboard()
+            self.assertNotContains(final, "Fictional Reed Quarter")
+            self.assertEqual(final.context["request_counts"]["total"], 3)
+
     def test_booking_details_and_occupancy_include_closed_centre(self):
         from backend.heatshield_api.db import get_session, transaction
         from backend.heatshield_api.models import CoolingCentre
@@ -1173,6 +1232,65 @@ class BookingInterfaceIntegrationTests(TestCase):
             page = self.client.get("/centres/")
         self.assertContains(page, "Occupancy unavailable at Centre Full: capacity is zero")
         self.assertNotContains(page, 'aria-label="Occupancy at Centre Full"')
+
+    def test_occupancy_matches_dashboard_and_centre_gauge_in_decimal_comma_locale(self):
+        from backend.heatshield_api.db import get_session, transaction
+        from backend.heatshield_api.models import Booking, CoolingCentre
+
+        self.viewer.groups.add(Group.objects.get(name="HeatShield Request Viewers"))
+        self.client.force_login(self.viewer)
+        with self.flask.app_context():
+            session = get_session()
+            with transaction(session):
+                centre = session.get(CoolingCentre, 1)
+                centre.is_open = False
+                for booking_id in (1, 2):
+                    session.add(Booking(
+                        id=booking_id, centre_id=1, request_id=self.records[booking_id - 1]["id"],
+                        status="active", needs_reassignment=True,
+                        created_at="2026-01-01T12:00:00Z", updated_at="2026-01-01T12:00:00Z",
+                    ))
+
+        for active, capacity, percent, gauge, label in (
+            (1, 3, 33.3, "33.3", "33,3%"),
+            (2, 3, 66.7, "66.7", "66,7%"),
+            (2, 2, 100, "100", "100%"),
+            (2, 1, 200, "100", "200%"),
+            (0, 0, None, None, None),
+            (1, 0, None, None, None),
+        ):
+            with self.subTest(active=active, capacity=capacity):
+                # Lowering capacity below existing bookings models inconsistent historical data.
+                with self.flask.app_context():
+                    session = get_session()
+                    with transaction(session):
+                        session.get(CoolingCentre, 1).capacity = capacity
+                        for booking_id in (1, 2):
+                            booking = session.get(Booking, booking_id)
+                            booking.status = "active" if booking_id <= active else "cancelled"
+                            booking.needs_reassignment = booking_id <= active
+                with translation.override("de"), patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+                    home = self.client.get("/")
+                    centres = self.client.get("/centres/")
+                report = home.context["occupancy"]["centres"][0]
+                card = centres.context["centres"][0]
+                self.assertEqual((report["id"], card["id"]), (1, 1))
+                self.assertEqual((report["active_bookings"], card["active_count"]), (active, active))
+                self.assertEqual((report["occupancy_percent"], card["occupancy_percent"]), (percent, percent))
+                row_html = home.content.decode().split('<th scope="row">Centre A</th>')[1].split('</tr>')[0]
+                card_html = centres.content.decode().split('<article id="centre-1"')[1].split('</article>')[0]
+                for html in (row_html, card_html):
+                    self.assertEqual("Over capacity" in html, active > capacity)
+                if percent is None:
+                    self.assertIn("Not available", row_html)
+                    self.assertIn("Occupancy unavailable at Centre A: capacity is zero", card_html)
+                    self.assertNotIn('role="progressbar"', card_html)
+                else:
+                    self.assertIn(label, row_html)
+                    self.assertIn(f"<strong>{label}</strong>", card_html)
+                    self.assertIn(f'aria-valuenow="{gauge}" aria-valuemin="0" aria-valuemax="100"', card_html)
+                    self.assertIn(f'aria-valuetext="{label} occupied', card_html)
+                    self.assertIn(f'style="--occupancy: {gauge}%"', card_html)
 
     def test_booking_viewer_can_read_booking_but_error_is_not_empty_state(self):
         self.viewer.groups.add(Group.objects.get(name="HeatShield Request Viewers"))

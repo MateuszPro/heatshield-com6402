@@ -296,6 +296,8 @@ def test_real_success_responses_match_every_documented_operation(
     call("/api/centres/{centre_id}/closure-impact", identifiers={"centre_id": first["id"]})
     call("/api/reports/summary")
     call("/api/reports/summary", query_string={"format": "csv"})
+    call("/api/reports/demand", headers=staff_headers(app, "fictional-request-viewer", ["requests:read"]))
+    call("/api/reports/occupancy", headers=staff_headers(app, "fictional-booking-viewer", ["bookings:read"]))
     call(
         "/api/bookings/{booking_id}/reassign", "post",
         identifiers={"booking_id": booking["id"]}, json={"new_centre_id": second["id"]},
@@ -353,6 +355,9 @@ def test_observed_error_bodies_match_documented_statuses(
     denied = app.test_client().get(path, headers={"Authorization": f"Bearer {token}"})
     assert_response(specification, path, "get", denied, 403)
     assert_response(specification, path, "post", authorised_client.post(path, json={}), 400)
+    for aggregate in ("/api/reports/demand", "/api/reports/occupancy"):
+        rejected = authorised_client.get(aggregate, query_string={"format": "csv"})
+        assert_response(specification, aggregate, "get", rejected, 400)
 
     detail = "/api/requests/{request_id}"
     assert_response(specification, detail, "get", authorised_client.get("/api/requests/999"), 404)
