@@ -54,13 +54,22 @@ class RequestNotFound(APIError):
 def _decode_json(body):
     try:
         return json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (ValueError, RecursionError) as error:
         raise APIError(
             "invalid_api_response", "Unexpected response from the Flask API.", 502
         ) from error
 
 
-def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None, expected_status=None, *, timeout=None, lookup_outcome=False):
+def _read_response(stream, byte_limit):
+    if byte_limit is None:
+        return stream.read()
+    body = stream.read(byte_limit + 1)
+    if len(body) > byte_limit:
+        raise _invalid_api_response()
+    return body
+
+
+def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None, expected_status=None, *, timeout=None, lookup_outcome=False, response_byte_limit=None, explicit_empty_body=False):
     try:
         url, direct_http = _api_endpoint(settings.HEATSHIELD_FLASK_API_URL, path)
     except ValueError as error:
@@ -74,6 +83,8 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
     except ImproperlyConfigured as error:
         raise APIUnavailable("Flask API authentication is not configured.") from error
     headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
+    if explicit_empty_body:
+        headers["Content-Length"] = "0"
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
@@ -85,14 +96,14 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
     opener = build_opener(*handlers)
     try:
         with opener.open(outgoing, timeout=settings.HEATSHIELD_API_TIMEOUT if timeout is None else timeout) as response:
-            body = response.read()
+            body = _read_response(response, response_byte_limit)
             actual_status = getattr(response, "status", None)
             if lookup_outcome:
                 outcome = getattr(response, "headers", {}).get("X-HeatShield-Location-Lookup")
     except HTTPError as error:
         try:
             with closing(error):
-                error_body = error.read()
+                error_body = _read_response(error, response_byte_limit)
         except (URLError, TimeoutError, OSError, HTTPException) as transport_error:
             raise APIUnavailable() from transport_error
         try:

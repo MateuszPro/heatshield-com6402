@@ -43,6 +43,334 @@
     }
   ],
   "paths": {
+    "/api/centres/{centre_id}/closure-impact": {
+      "get": {
+        "operationId": "simulateClosureImpact",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Compare advisory reassignment plans for one cooling centre",
+        "description": "Requires both read grants. The source state determines the mode. Each plan covers all affected active bookings. The service accepts a bodyless GET with no query parameters and derives all inputs internally. No business records are written. Rounded geographical values remain sensitive.",
+        "x-required-permissions": [
+          "bookings:read",
+          "requests:read"
+        ],
+        "parameters": [
+          {
+            "name": "centre_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PathId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Complete advisory results from one snapshot. Example values and timings are fictional.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosureImpact"
+                },
+                "example": {
+                  "policy_version": "closure-impact-v1",
+                  "snapshot_at": "2026-06-01T09:00:00.000Z",
+                  "generated_at": "2026-06-01T09:00:00.010Z",
+                  "advisory_only": true,
+                  "mode": "existing_closure",
+                  "source": {
+                    "id": 4,
+                    "name": "Fictional Orchard Hall",
+                    "is_open": false,
+                    "position": null
+                  },
+                  "impact": {
+                    "affected": 1,
+                    "eligible": 1,
+                    "ineligible": 0,
+                    "has_open_alternative": true,
+                    "available_places": 2
+                  },
+                  "bookings": [
+                    {
+                      "booking_id": 21,
+                      "request_id": 101,
+                      "priority": "urgent",
+                      "flagged": true,
+                      "ineligibility": null
+                    }
+                  ],
+                  "destinations": [
+                    {
+                      "id": 5,
+                      "name": "Fictional Willow Centre",
+                      "position": null,
+                      "capacity": 2,
+                      "active": 0,
+                      "available": 2
+                    }
+                  ],
+                  "plans": {
+                    "ssap_v1": {
+                      "allocated": 1,
+                      "unallocated": 0,
+                      "allocated_by_priority": {
+                        "urgent": 1,
+                        "high": 0,
+                        "medium": 0,
+                        "low": 0
+                      },
+                      "known_count": 0,
+                      "unknown_count": 1,
+                      "approx_known_total_m": 0,
+                      "capacity_violations": 0,
+                      "elapsed_us": 40,
+                      "projections": [
+                        {
+                          "centre_id": 5,
+                          "incoming": 1,
+                          "projected_active": 1,
+                          "projected_available": 1
+                        }
+                      ],
+                      "outcomes": [
+                        {
+                          "booking_id": 21,
+                          "destination_id": 5,
+                          "approx_distance_m": null,
+                          "distance_state": "both_missing",
+                          "reason": "recommended"
+                        }
+                      ],
+                      "graph": {
+                        "vertices": 4,
+                        "forward_edges": 3,
+                        "residual_edges": 6,
+                        "maximum_flow": 1,
+                        "augmentations": 1
+                      }
+                    },
+                    "greedy_v1": {
+                      "allocated": 1,
+                      "unallocated": 0,
+                      "allocated_by_priority": {
+                        "urgent": 1,
+                        "high": 0,
+                        "medium": 0,
+                        "low": 0
+                      },
+                      "known_count": 0,
+                      "unknown_count": 1,
+                      "approx_known_total_m": 0,
+                      "capacity_violations": 0,
+                      "elapsed_us": 40,
+                      "projections": [
+                        {
+                          "centre_id": 5,
+                          "incoming": 1,
+                          "projected_active": 1,
+                          "projected_available": 1
+                        }
+                      ],
+                      "outcomes": [
+                        {
+                          "booking_id": 21,
+                          "destination_id": 5,
+                          "approx_distance_m": null,
+                          "distance_state": "both_missing",
+                          "reason": "recommended"
+                        }
+                      ],
+                      "graph": null
+                    }
+                  },
+                  "limitations": [
+                    "snapshot_only",
+                    "straight_line_distance",
+                    "manual_location_review"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request: malformed ID, request parameters or unsupported body framing.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: invalid or expired bearer token.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "forbidden: both read grants are required.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "centre_not_found: unknown centre.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "centre_archived or simulation_limit_exceeded: operation conflicts with current source state or the supported operating envelope.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error: generic private failure.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "internal_error",
+                    "message": "An internal error occurred."
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "auth_unavailable, database_unavailable, simulation_busy or simulation_timeout: temporary failure.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "auth_unavailable": {
+                    "value": {
+                      "error": {
+                        "code": "auth_unavailable",
+                        "message": "Authentication is not configured."
+                      }
+                    }
+                  },
+                  "database_unavailable": {
+                    "value": {
+                      "error": {
+                        "code": "database_unavailable",
+                        "message": "Database temporarily unavailable. Please try again."
+                      }
+                    }
+                  },
+                  "simulation_busy": {
+                    "value": {
+                      "error": {
+                        "code": "simulation_busy",
+                        "message": "Another simulation is in progress."
+                      }
+                    }
+                  },
+                  "simulation_timeout": {
+                    "value": {
+                      "error": {
+                        "code": "simulation_timeout",
+                        "message": "The simulation exceeded its time budget."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "getHealth",
@@ -5011,6 +5339,459 @@
       }
     },
     "schemas": {
+      "ClosureCentrePosition": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "latitude",
+          "longitude"
+        ],
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          }
+        },
+        "nullable": true
+      },
+      "ClosureBooking": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "booking_id",
+          "request_id",
+          "priority",
+          "flagged",
+          "ineligibility"
+        ],
+        "properties": {
+          "booking_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "request_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "urgent",
+              "high",
+              "medium",
+              "low",
+              null
+            ],
+            "nullable": true
+          },
+          "flagged": {
+            "type": "boolean"
+          },
+          "ineligibility": {
+            "type": "string",
+            "enum": [
+              "request_unavailable",
+              "not_cooling_space",
+              "request_not_bookable",
+              "not_flagged",
+              null
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "ClosureDestination": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "position",
+          "capacity",
+          "active",
+          "available"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "position": {
+            "$ref": "#/components/schemas/ClosureCentrePosition"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "ClosureProjection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "centre_id",
+          "incoming",
+          "projected_active",
+          "projected_available"
+        ],
+        "properties": {
+          "centre_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "incoming": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "projected_active": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "projected_available": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ClosureOutcome": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "booking_id",
+          "destination_id",
+          "approx_distance_m",
+          "distance_state",
+          "reason"
+        ],
+        "properties": {
+          "booking_id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "destination_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "nullable": true
+          },
+          "approx_distance_m": {
+            "type": "integer",
+            "minimum": 0,
+            "multipleOf": 100,
+            "maximum": 20100000,
+            "nullable": true,
+            "description": "Public nearest 100 metres, half up. Zero denotes a known distance below 50 internal metres."
+          },
+          "distance_state": {
+            "type": "string",
+            "enum": [
+              "known",
+              "resident_missing",
+              "destination_missing",
+              "both_missing",
+              "not_assigned"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "recommended",
+              "no_feasible_destination",
+              "insufficient_capacity",
+              "ineligible"
+            ]
+          }
+        }
+      },
+      "ClosurePlan": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "allocated",
+          "unallocated",
+          "allocated_by_priority",
+          "known_count",
+          "unknown_count",
+          "approx_known_total_m",
+          "capacity_violations",
+          "elapsed_us",
+          "projections",
+          "outcomes",
+          "graph"
+        ],
+        "properties": {
+          "allocated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unallocated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "allocated_by_priority": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "urgent",
+              "high",
+              "medium",
+              "low"
+            ],
+            "properties": {
+              "urgent": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "high": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "medium": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "low": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "known_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unknown_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "approx_known_total_m": {
+            "type": "integer",
+            "minimum": 0,
+            "multipleOf": 100,
+            "description": "Independently rounded sum of known distances. May differ from the sum of rounded rows."
+          },
+          "capacity_violations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 0
+          },
+          "elapsed_us": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "projections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosureProjection"
+            },
+            "maxItems": 32
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosureOutcome"
+            },
+            "maxItems": 128
+          },
+          "graph": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "vertices",
+              "forward_edges",
+              "residual_edges",
+              "maximum_flow",
+              "augmentations"
+            ],
+            "properties": {
+              "vertices": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "forward_edges": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "residual_edges": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "maximum_flow": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "augmentations": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "nullable": true,
+            "description": "Null for greedy. Counts include reverse records only in residual_edges."
+          }
+        }
+      },
+      "ClosureImpact": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy_version",
+          "snapshot_at",
+          "generated_at",
+          "advisory_only",
+          "mode",
+          "source",
+          "impact",
+          "bookings",
+          "destinations",
+          "plans",
+          "limitations"
+        ],
+        "properties": {
+          "policy_version": {
+            "type": "string",
+            "enum": [
+              "closure-impact-v1"
+            ]
+          },
+          "snapshot_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "advisory_only": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "prospective_closure",
+              "existing_closure"
+            ]
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "position",
+              "is_open"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/RecordId"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "position": {
+                "$ref": "#/components/schemas/ClosureCentrePosition"
+              },
+              "is_open": {
+                "type": "boolean"
+              }
+            }
+          },
+          "impact": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "affected",
+              "eligible",
+              "ineligible",
+              "has_open_alternative",
+              "available_places"
+            ],
+            "properties": {
+              "affected": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "eligible": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ineligible": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "has_open_alternative": {
+                "type": "boolean"
+              },
+              "available_places": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "bookings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosureBooking"
+            },
+            "maxItems": 128
+          },
+          "destinations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClosureDestination"
+            },
+            "maxItems": 32
+          },
+          "plans": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ssap_v1",
+              "greedy_v1"
+            ],
+            "properties": {
+              "ssap_v1": {
+                "$ref": "#/components/schemas/ClosurePlan"
+              },
+              "greedy_v1": {
+                "$ref": "#/components/schemas/ClosurePlan"
+              }
+            }
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "snapshot_only",
+                "straight_line_distance",
+                "manual_location_review"
+              ]
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "uniqueItems": true
+          }
+        }
+      },
       "RecordId": {
         "type": "integer",
         "format": "int64",

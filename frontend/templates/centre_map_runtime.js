@@ -4,10 +4,16 @@
     const status = document.getElementById("status");
     const canvas = document.getElementById("map");
     const preview = canvas.dataset?.mode === "preview";
+    const basemap = canvas.dataset?.mode === "basemap";
     let failed = false;
     function unavailable() {
+        if (failed) return;
         failed = true;
         canvas.hidden = true;
+        if (basemap) {
+            parent.postMessage({type: "heatshield:basemap-unavailable"}, read("parent-origin"));
+            return;
+        }
         status.textContent = preview
             ? "Interactive map unavailable. Use the Google Maps link on the page."
             : "Interactive map unavailable. Use the centre list for locations and directions.";
@@ -17,6 +23,14 @@
     window.initCentreMap = async () => {
         try {
             const config = read("configuration");
+            if (basemap) {
+                await window.mountAllocationBasemap(canvas, config.mapId, read("catalogue-bounds"), view => {
+                    if (failed) return;
+                    if (view.type === "heatshield:basemap-view") window.clearTimeout(timeout);
+                    parent.postMessage(view, read("parent-origin"));
+                });
+                return;
+            }
             const points = read("markers");
             const {Map, InfoWindow} = await google.maps.importLibrary("maps");
             const {AdvancedMarkerElement} = await google.maps.importLibrary("marker");

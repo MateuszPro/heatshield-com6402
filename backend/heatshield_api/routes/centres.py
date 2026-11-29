@@ -1,11 +1,18 @@
 """HTTP parsing, staff permissions and responses for centre lifecycle operations."""
 
+from time import monotonic
+
 from flask import Blueprint, jsonify, request
 
 from ..auth import require_permission
 from ..centre_validation import clean_archive_filter
 from ..errors import ApplicationError
 from ..services.centre_service import CentreService
+from ..services.closure_impact_service import (
+    ClosureImpactService,
+    MAX_RESPONSE_BYTES,
+    WORK_SECONDS,
+)
 from ..services.geocoding import GeocodingService
 from .responses import error_response
 from .validation import is_valid_id, parse_path_id
@@ -51,6 +58,50 @@ def list_centres():
 @require_permission("bookings:read")
 def get_centre(centre_id):
     return jsonify(CentreService().get_centre(_centre_id(centre_id))), 200
+
+
+@centres_bp.after_app_request
+def protect_closure_impact_response(response):
+    # Method errors can occur before Flask assigns an endpoint or blueprint.
+    if request.endpoint == "centres.closure_impact" or (
+        request.url_rule is None
+        and request.path.startswith("/api/centres/")
+        and request.path.rstrip("/").endswith("/closure-impact")
+    ):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@centres_bp.get("/api/centres/<centre_id>/closure-impact")
+@require_permission("bookings:read", "requests:read")
+def closure_impact(centre_id):
+    parsed = _centre_id(centre_id)
+    # Werkzeug's parsed length can fold malformed values into zero. Check
+    # the gateway's raw field without probing a potentially blocking stream.
+    length = request.environ.get("CONTENT_LENGTH", "")
+    if (
+        request.query_string
+        or "HTTP_TRANSFER_ENCODING" in request.environ
+        or not isinstance(length, str)
+        or length.strip("0") != ""
+        or (not length and request.environ.get("wsgi.input_terminated"))
+    ):
+        raise ApplicationError(
+            "invalid_request", "Supply only a centre ID and an empty GET.", 400
+        )
+    started = monotonic()
+    response = jsonify(ClosureImpactService().simulate(parsed))
+    if response.calculate_content_length() > MAX_RESPONSE_BYTES:
+        raise ApplicationError(
+            "simulation_limit_exceeded",
+            "The complete simulation exceeds the response limit.",
+            409,
+        )
+    if monotonic() - started >= WORK_SECONDS:
+        raise ApplicationError(
+            "simulation_timeout", "The simulation exceeded its time budget.", 503
+        )
+    return response
 
 
 @centres_bp.post("/api/centres/location/lookup")

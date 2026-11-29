@@ -20,6 +20,7 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | GET | `/api/centres` | List current centres, or archived history with `archived=true` | `bookings:read` |
 | POST | `/api/centres` | Create an open centre | `centres:write` |
 | GET | `/api/centres/{id}` | Read current or archived centre details | `bookings:read` |
+| GET | `/api/centres/{id}/closure-impact` | Simulate closure and compare two advisory plans | Both `bookings:read` and `requests:read` |
 | PATCH | `/api/centres/{id}` | Partially update centre metadata and capacity | `centres:write` |
 | POST | `/api/centres/{id}/reopen` | Reopen a closed, unarchived centre | `centres:write` |
 | DELETE | `/api/centres/{id}` | Archive an eligible closed centre | `centres:write` |
@@ -222,6 +223,20 @@ are partial updates with last-write-wins behaviour for the same changed field;
 there is no centre version token. Reload before editing when another staff member
 may have changed the record. Failed or uncertain writes are not automatically
 retried.
+
+### Closure impact
+
+Request `GET /api/centres/{centre_id}/closure-impact` with a staff bearer token carrying both read grants. The ID follows the existing positive SQLite ID grammar. Send no query parameters and no body. An explicit WSGI content length must consist entirely of ASCII zero digits. An absent or empty WSGI length is also accepted unless the gateway signals a terminated input stream, in which case send `Content-Length: 0`. Flask rejects transfer encoding, malformed lengths and non-empty bodies before simulation without reading the stream.
+
+The response contains the source, observed and generated UTC timestamps, policy version, affected bookings, eligible destinations and two complete plans, `ssap_v1` and `greedy_v1`. Open sources produce `prospective_closure`. Closed sources produce `existing_closure`. All successful plans are advisory. No mutation or follow-up write is implicit. The machine-readable contract contains the complete field definitions and a reconciled fictional example. [OpenAPI contract](openapi.json)
+
+Every active booking still assigned to the source is affected. An eligible booking has an undeleted, bookable cooling-space request. On an existing closure its flag must also be set. An open source can contain a previously flagged booking. Each plan returns one outcome per affected booking and one capacity projection per eligible destination, including destinations with zero incoming bookings. Total unallocated includes ineligible bookings. A missing or deleted request has a null priority. Missing destinations and exhausted places have distinct reasons. Empty results return 200.
+
+Only centre objects contain coordinate pairs. Per-recommendation `approx_distance_m` and aggregate `approx_known_total_m` disclose **nearest 100 metres, half up**. A known zero discloses a value below 50 internal metres, including coincident positions. An unknown distance is null and identifies the missing resident position, destination position or both. A zero known count gives an empty sum of zero and no meaningful mean. The aggregate is rounded after summing the private integer distances. For example, two fictional 49 m values disclose 0 and 0 individually, and 100 m together. A disclosed value of 100 m represents integer values from 50 through 149 m. To reconcile a total, intersect its rounding interval with the sum of the individual intervals, clamped at zero and the distance bound. Rounded distances remain sensitive.
+
+HTTP 400 indicates malformed input, 401 invalid authentication and 403 a missing read grant. Unknown centres produce 404. Archived centres and unsupported complete problem sizes produce 409 with `centre_archived` and `simulation_limit_exceeded` respectively. `simulation_busy`, `simulation_timeout`, `database_unavailable` and unavailable authentication produce 503. Unexpected failures receive a generic 500. Protected responses carry `Cache-Control: no-store` and the existing request identifier. Recalculation is an explicit staff action.
+
+The supported envelope combines up to 128 affected bookings, 32 eligible destinations, 2,048 feasible pairs and a structural work bound of 400,000. Passing each population cap alone is insufficient. The JSON ceiling is 512 KiB. See the measured profiles and concurrent booking results in the [algorithm evaluation](closure-impact-evaluation.md).
 
 ### Centre locations
 

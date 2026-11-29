@@ -189,6 +189,20 @@ booking/reassignment panels, occupancy indicators and shared visual design are
 preserved. Browser demonstration and the complete regression suites remain
 separate verification activities.
 
+## Closure impact workspace
+
+From **Cooling centres**, select the closure impact action on a current centre. Access requires one booking-read group and one request-read group, including the corresponding editor groups. The selected source determines whether staff are exploring a prospective closure or reviewing an existing closure. Recalculate explicitly to read fresh data.
+
+The impact cards and priority coverage use every affected active booking as their population. The separate eligible-coverage figure shows how many of the eligible bookings could receive places. The priority-flow diagram and its textual table include the unallocated outcome. The detailed rows distinguish ineligibility, exhausted capacity and an unavailable operational destination. Unknown distances require manual location suitability assessment. A known value under 50 m can include coincident positions.
+
+Select **Optimised** or **Greedy** to inspect each complete plan from the same read. The comparison uses measured solver times, visible counts and rounded geographical values. Displayed totals are rounded independently of individual distances. Percentage comparisons require a comparable known booking population and a difference visible at the published precision. The expandable technical details explain each algorithm and its counters. The responsive tables and both plans are available without JavaScript. Local detail filters enhance navigation without changing the headline population.
+
+**Geographical allocation flows** uses the existing Google Maps browser configuration. Staff can pan and zoom the basemap. The HeatShield layer marks stored centre positions, draws arrows towards the proposed destinations and labels their incoming counts. Thicker arrows indicate more proposed bookings. The arrows describe centre-to-centre allocations. Booking distances use resident-to-destination positions and are approximate straight-line measures. The centre key includes destinations without a stored position. The schematic remains available when the interactive map cannot load or JavaScript is disabled.
+
+Switching plans updates HeatShield's layer from the two plans in the same snapshot. The basemap opens at a general area obtained from the ordinary centre directory. HeatShield keeps the selected centres, booking counts and distance information on the staff page. Google receives ordinary map service requests for the visible area as staff pan and zoom. The separate centre map and centre-card previews continue to use the configuration described below.
+
+Use the authorised request link to inspect the booking and the existing reassignment section to make a fresh manual decision. Prospective closure alone does not flag a booking. Reopened centres can retain earlier flags. If a centre fills or closes, a booking is moved or cancelled, or a request changes, revisit the live records and recalculate as needed. Read-only staff can inspect the full analysis. Booking editors can submit a move through the existing form.
+
 ## Centre locations and maps
 
 Enter the street address and postcode, then choose **Find location**. The

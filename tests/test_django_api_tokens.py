@@ -85,6 +85,20 @@ def test_booking_only_staff_cannot_issue_request_token():
         api_tokens.issue_request_token(FakeUser())
 
 
+def test_simulation_token_contains_only_both_read_grants():
+    user = FakeUser(groups=(api_tokens.EDITORS_GROUP, api_tokens.REQUEST_EDITORS_GROUP))
+    assert decode_token(api_tokens.issue_closure_impact_token(user))["permissions"] == [
+        "bookings:read", "requests:read",
+    ]
+
+
+@pytest.mark.parametrize("group", [api_tokens.CENTRE_MANAGERS_GROUP, api_tokens.VIEWERS_GROUP,
+                                    api_tokens.REQUEST_EDITORS_GROUP])
+def test_simulation_token_denies_single_domain_access(group):
+    with pytest.raises(PermissionDenied):
+        api_tokens.issue_closure_impact_token(FakeUser(groups=(group,)))
+
+
 @pytest.fixture(params=["issue_booking_token", "issue_api_token"])
 def issue_token(request):
     """Run shared authentication guarantees against both public issuers."""

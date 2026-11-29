@@ -16,7 +16,7 @@ from backend.timestamps import next_version, utc_now
 from ..db import get_session, transaction
 from ..models import Booking, CoolingCentre, SupportRequest
 from ..representations import booking_response
-from ..request_values import OPEN_REQUEST_STATUSES
+from ..request_values import cooling_booking_ineligibility
 from .audit_service import record_audit_event
 
 
@@ -40,13 +40,14 @@ class BookingService:
             raise BookingError(
                 "request_not_found", "Support request does not exist.", 404
             )
-        if support_request.category != "cooling_space":
+        reason = cooling_booking_ineligibility(support_request.category, support_request.status)
+        if reason == "not_cooling_space":
             raise BookingError(
                 "request_not_cooling_space",
                 "This request is not for cooling-space assistance.",
                 409,
             )
-        if support_request.status not in OPEN_REQUEST_STATUSES:
+        if reason == "request_not_bookable":
             raise BookingError(
                 "request_not_bookable",
                 "Only open or in-progress support requests can be booked.",
