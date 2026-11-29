@@ -463,8 +463,9 @@ columns to a populated database does not require deleting its records.
 | `hs_0005` | US10c emergency flags and support-request `description_revision` |
 | `hs_0006` | Checked nullable archival timestamp on cooling centres |
 | `hs_0007` | Optional centre address, postcode, paired WGS84 coordinates and location source |
+| `hs_0008` | Optional current support postcode and private postcode-derived coordinates on requests |
 
-The current head is `hs_0007`, directly following `hs_0006`. Upgrading an existing
+The current head is `hs_0008`, directly following `hs_0007`. Upgrading an existing
 database remains an explicit operator action. `hs_0005` raises open emergency
 flags for current requests whose descriptions match its frozen word patterns.
 `hs_0006` preserves those flags and staff decisions.
@@ -473,6 +474,13 @@ flags for current requests whose descriptions match its frozen word patterns.
 columns. All historical centres start with unknown locations. No postcode lookup
 is part of the upgrade. Rehearse on the backup copy using the procedure below
 and verify both historical data and the registered head before upgrading a shared database.
+
+`hs_0008` appends three nullable fields to support requests in one transaction.
+Existing requests retain their town/city, area and versions. The new postcode
+and coordinate fields start empty. The migration performs no lookup. Editors can
+save the town/city, area and optional postcode together on an editable request.
+Flask looks up a supplied postcode and can save it even if lookup fails. See the
+[staff workflow](docs/frontend.md#current-support-location).
 
 A local test database created with an earlier, unpublished `hs_0007` already
 reports the same revision. Alembic will skip the updated checks on that file.
@@ -570,6 +578,7 @@ and foreign keys before writing only a revision marker:
 | Emergency flags and `description_revision` (US10c) | `hs_0005` |
 | Emergency flags, description revision and checked centre archival column | `hs_0006` |
 | Archival schema plus five checked geographical fields on cooling centres | `hs_0007` |
+| Centre location schema plus three checked geographical fields on support requests | `hs_0008` |
 
 Each definition is frozen independently of current ORM metadata. Table count
 alone is not sufficient. Registration rechecks the schema and

@@ -168,6 +168,33 @@ def test_centre_patch_distinguishes_removal_and_replacement_preconditions(specif
     assert not validator.is_valid({**clear, "lookup_receipt": "unused", "expected_location": reviewed})
 
 
+def test_request_location_actions_require_a_version_and_exclude_untrusted_fields(specification, valid_payload):
+    schemas = specification["components"]["schemas"]
+    creation = OAS30Validator(expanded_schema(specification, schemas["CreateRequest"]))
+    assert creation.is_valid({**valid_payload, "postcode": "bl3 5ab"})
+    assert not creation.is_valid({**valid_payload, "postcode": "bl3 5ab", "lookup_postcode": False})
+
+    validator = OAS30Validator(expanded_schema(specification, schemas["UpdateRequestLocation"]))
+    version = {"expected_request_updated_at": "2026-01-01T00:00:00.000Z"}
+    locality = {"town_city": "Bolton", "area": "Fictional Ward"}
+    for action in ("set", "retry_lookup", "remove"):
+        fields = locality if action == "set" else {}
+        valid = {**version, "action": action, **fields}
+        assert validator.is_valid(valid)
+        assert not validator.is_valid({"action": action, **fields})
+        for extra in ({"latitude": 0}, {"longitude": 0}, {"status": "resolved"}, {"lookup_postcode": True}):
+            assert not validator.is_valid({**valid, **extra})
+        if action == "set":
+            for key in locality:
+                assert not validator.is_valid({k: v for k, v in valid.items() if k != key})
+                assert not validator.is_valid({**valid, key: ""})
+            for postcode in ("bl3 5ab", "", None):
+                assert validator.is_valid({**valid, "postcode": postcode})
+        else:
+            for extra in ({"postcode": "BL3 5AB"}, locality):
+                assert not validator.is_valid({**valid, **extra})
+
+
 def test_real_success_responses_match_every_documented_operation(
     app, authorised_client, valid_payload, specification, monkeypatch
 ):
@@ -190,6 +217,23 @@ def test_real_success_responses_match_every_documented_operation(
     assert source["description"] == "Fictional resident needs a quiet seat."
     candidate = call("/api/requests", "post", json={**valid_payload, "area": "Fictional Ward"}, status=201)
     identifiers = {"request_id": source["id"]}
+    location_path = "/api/requests/{request_id}/location"
+    location = call(location_path, identifiers=identifiers)
+    assert (location["town_city"], location["area"], location["position_status"]) == (
+        source["town_city"], source["area"], "missing"
+    )
+    # Both location resources exercise the real Flask boundary with a fictional provider.
+    monkeypatch.setattr(
+        "backend.heatshield_api.services.geocoding.GeocodingService.coordinates",
+        lambda *args: (53.50, -2.43),
+    )
+    saved = call(location_path, "patch", identifiers=identifiers, json={
+        "action": "set", "town_city": source["town_city"], "area": "Fictional District",
+        "postcode": "bl3 5ab", "expected_request_updated_at": source["updated_at"],
+    })
+    assert (saved["town_city"], saved["area"], saved["postcode"], saved["position_status"]) == (
+        source["town_city"], "Fictional District", "BL3 5AB", "approximate"
+    )
     # US10c: emergency wording raises an open flag, so the list and detail
     # responses below also validate a non-null `emergency` object.
     urgent = call("/api/requests", "post", json={
@@ -268,12 +312,7 @@ def test_real_success_responses_match_every_documented_operation(
     call("/api/requests/{request_id}", "delete", identifiers=identifiers, status=204)
     # Exercise the new centre operations with their independently granted permission.
     centre_manager = staff_headers(app, "fictional-contract-manager", ["centres:write"])
-    # Only the external provider is simulated. The authenticated receipt and
-    # subsequent location confirmation go through the real Flask boundary.
-    monkeypatch.setattr(
-        "backend.heatshield_api.services.geocoding.GeocodingService.coordinates",
-        lambda *args: (53.50, -2.43),
-    )
+    # The authenticated receipt and subsequent confirmation use the real Flask boundary.
     proposed = call("/api/centres/location/lookup", "post", headers=centre_manager,
                     json={"postcode": "bl35ab"})
     assert proposed["postcode"] == "BL3 5AB"

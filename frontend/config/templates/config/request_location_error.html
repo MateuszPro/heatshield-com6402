@@ -1,0 +1,11 @@
+{% extends "config/base.html" %}
+{% block title %}Support location · HeatShield{% endblock %}
+{% block header_label %}Support requests{% endblock %}
+{% block header_title %}Support location{% endblock %}
+{% block header_description %}{% endblock %}
+{% block content %}
+  <div class="alert alert-warning" role="alert">
+    {% for message in location_messages %}<p class="mb-0">{{ message }}</p>{% endfor %}
+  </div>
+  <a class="btn btn-outline-primary" href="{{ detail_url }}">Review current support location</a>
+{% endblock %}

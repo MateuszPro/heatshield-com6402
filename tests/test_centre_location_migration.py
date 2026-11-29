@@ -46,9 +46,9 @@ def archival_database(tmp_path):
     return path
 
 
-def test_location_follows_archival_and_is_the_only_head(tmp_path):
+def test_centre_location_follows_archival_and_precedes_request_location(tmp_path):
     scripts = ScriptDirectory.from_config(migration_config(tmp_path / "unused.sqlite3"))
-    assert scripts.get_heads() == [REVISION]
+    assert scripts.get_revision("hs_0008").down_revision == REVISION
     assert scripts.get_revision(REVISION).down_revision == PREVIOUS
 
 
@@ -119,9 +119,12 @@ def test_location_registration_and_schema_equivalence(archival_database, app, db
         db.execute("DROP TABLE alembic_version")
     adopt(path)
     assert query(path, "SELECT version_num FROM alembic_version") == [(PREVIOUS,)]
+    command.upgrade(migration_config(path), REVISION)
+    assert query(path, "SELECT version_num FROM alembic_version") == [(REVISION,)]
     command.upgrade(migration_config(path), "head")
     adopt(db_path)
-    assert query(db_path, "SELECT version_num FROM alembic_version") == [(REVISION,)]
+    head = ScriptDirectory.from_config(migration_config(path)).get_current_head()
+    assert query(db_path, "SELECT version_num FROM alembic_version") == [(head,)]
     assert snapshot(path)["schema"] == snapshot(db_path)["schema"]
     before = path.read_bytes()
     create_app({"TESTING": True, "DATABASE": str(path)}).extensions[

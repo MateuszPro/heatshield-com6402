@@ -12,6 +12,8 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | GET | `/api/requests/{id}` | Read one request | `requests:read` |
 | PATCH | `/api/requests/{id}` | Update a request | `requests:write` |
 | DELETE | `/api/requests/{id}` | Soft-delete a request | `requests:write` |
+| GET | `/api/requests/{id}/location` | Read the current support postcode and position status | `requests:read` |
+| PATCH | `/api/requests/{id}/location` | Set, retry lookup or remove the support location | `requests:write` |
 | GET | `/api/requests/{id}/duplicate-candidates` | List possible duplicates | `requests:read` |
 | GET | `/api/requests/{id}/duplicate-reviews` | Read duplicate-review history | `requests:read` |
 | POST | `/api/requests/{id}/duplicate-reviews` | Record a staff duplicate decision | `requests:write` |
@@ -82,11 +84,12 @@ Without a declared length or the server's `wsgi.input_terminated` indication, We
 | --- | --- |
 | `resident_name` | Required nonblank text, maximum 100 characters |
 | `phone_number` | Required text, 7–15 digits, optional leading `+` and allowed spaces/brackets/hyphens |
-| `town_city` | Required nonblank text, maximum 100 characters |
-| `area` | Required nonblank text, maximum 100 characters |
+| `town_city` | Town or city where support is needed. Required nonblank text, maximum 100 characters. |
+| `area` | Staff-entered area within the support locality. Required nonblank text, maximum 100 characters. |
 | `category` | `cooling_space`, `welfare_visit`, `practical_assistance` |
 | `priority` | Optional: `low`, `medium` (default), `high`, `urgent` |
 | `description` | Optional text or `null`, trimmed, maximum 2,000 characters |
+| `postcode` | Optional full UK unit postcode for the current support location. A supplied postcode is automatically looked up. Blank or null on creation means unknown. |
 
 The server supplies `id`, `status` (`open` at creation), `created_at` and `updated_at`. The supported status values are `open`, `in_progress`, `resolved` and `cancelled`.
 
@@ -107,6 +110,49 @@ Creation returns HTTP 201 with a `Location` header. `PATCH /api/requests/{id}` a
 `GET /api/requests` accepts `q`, `area`, `category`, `status` and `priority`. `q` searches town/city and area, not resident names or telephone numbers. Normal request reads exclude soft-deleted rows. `DELETE /api/requests/{id}` sets a server-controlled `deleted_at` marker, records a staff-attributed audit event and returns HTTP 204 with no response body. It does not delete booking or duplicate-review history.
 
 A request with an active booking cannot be deleted, changed from `cooling_space`, or marked `resolved`/`cancelled`; the API returns HTTP 409 `active_booking_conflict`. Cancel its booking first. Request creation does not produce an audit event; genuine request updates and deletion do.
+
+### Current support location
+
+Ordinary creation, list and detail representations retain the town/city and area.
+Only the authorised location resource returns the resident postcode.
+`GET /api/requests/{id}/location` returns `town_city`, `area`, `postcode`
+(canonical text or null), `position_status` (`missing`, `postcode_only` or
+`approximate`) and `request_updated_at`. Numerical coordinates stay inside Flask. All responses
+from this resource, including errors, carry `Cache-Control: no-store`.
+
+Send the exact version displayed to staff as `expected_request_updated_at`
+on each location PATCH. The three accepted actions are:
+
+| Action | Other inputs | Result |
+| --- | --- | --- |
+| `set` | Required `town_city` and `area`, optional `postcode` | Save the reviewed locality in one operation. Omitting the postcode preserves it. Supplying a new or unresolved postcode triggers lookup. A different postcode invalidates the old pair even if lookup fails. |
+| `retry_lookup` | None | Look up a recorded postcode without coordinates. An existing valid pair is a no-op. |
+| `remove` | None | Clear the postcode and both coordinates. The town/city and area are retained. |
+
+Only open or in-progress requests accept changes. A stale version returns
+409 `request_changed`, and a current version for a closed request returns
+409 `request_closed`. The location remains readable after resolution or
+cancellation. The ordinary request PATCH also rejects changes to the town/city
+or area of an already closed request. Repeating an effective no-op preserves the
+version and audit history.
+Location edits use the standard nonblank text rules for town/city and area.
+Flask preserves the staff-entered names regardless of the provider response.
+Use `remove` to clear an existing postcode. A blank or null postcode on `set`
+is accepted only when no postcode is recorded. Clients cannot submit coordinates
+or opt out of automatic lookup.
+
+A completed create or set with an attempted lookup returns the normal 201 or
+200 and an `X-HeatShield-Location-Lookup` header containing `resolved`,
+`not_found`, `unavailable` or `invalid_response`. An unsuccessful lookup
+can still save a valid new postcode. A save that reuses an existing position
+omits the lookup header. Compare the returned request version with the submitted
+version to recognise a no-op. After a failed explicit retry, Flask rechecks the
+request in a fresh read transaction. A deleted request returns 404 `request_not_found` and a
+changed version returns 409 `request_changed`. An unchanged, editable request
+returns the original provider error as 404
+`postcode_not_found`, 502 `geocoding_invalid_response` or 503
+`geocoding_unavailable`. On transport failure, reload the record before
+attempting another write.
 
 ## Cooling centres and bookings
 

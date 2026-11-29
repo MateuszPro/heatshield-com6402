@@ -225,15 +225,24 @@ relationships, indexes, triggers, sequence and user version must survive the
 transaction. Recovery uses a verified backup because dropping these columns
 would discard locations entered after the upgrade.
 
+`hs_0008` verifies the frozen `hs_0007` schema and adds nullable `postcode`,
+`latitude` and `longitude` to `support_requests` in place. Existing rows
+retain their original versions and NULL location fields. The postcode uses
+the established canonical grammar. SQLite requires a complete numeric pair
+within inclusive WGS84 bounds and a postcode whenever coordinates exist.
+The upgrade checks the schema, integrity, foreign keys, autoincrement sequence
+and user version inside the revision transaction. Automatic downgrade is
+refused because it would discard saved support locations.
+
 Alembic upgrades run before Flask is started, and future schema changes have
 separate reviewed revisions. `render_as_batch=True` supports SQLite migration
 operations that need a table-copy procedure.
 
 An existing SQLAlchemy database without migration metadata can be registered
 only after a full schema/integrity check using `scripts.stamp_current_schema`.
-It recognises the exact frozen `hs_0001` through `hs_0007`
+It recognises the exact frozen `hs_0001` through `hs_0008`
 schemas and registers each at its own revision. These definitions are independent
-of current ORM metadata; a recognised current schema is registered at `hs_0007`.
+of current ORM metadata; a recognised current schema is registered at `hs_0008`.
 Registration adds only migration metadata; it does not convert hours or add
 indexes or constraints. It first checks a consistent read-only snapshot,
 then rechecks the schema, integrity and foreign keys under the same
