@@ -37,7 +37,7 @@ def _suggestion(value, request_id, suggestion_id=None):
         or "created_by" not in value or type(value["created_by"]) not in (str, int)
         or "request_updated_at" not in value or not isinstance(value["request_updated_at"], str)
         or "safety_flags" not in value or not isinstance(value["safety_flags"], list)
-        or not all(flag in ("medical_advice", "approval_claim")
+        or not all(flag in ("medical_advice", "approval_claim", "emergency_instruction")
                    for flag in value["safety_flags"])
     ):
         raise _invalid_response()

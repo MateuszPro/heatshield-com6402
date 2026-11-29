@@ -699,8 +699,9 @@ business rows and flags before and after.
 4. Record a simulated escalation (`POST /api/emergency-flags/{id}/close`,
 outcome `escalated`, with a note) and check the request, bookings, suggestions,
 audit entry and flag history.
-5. Recorded output: try to approve it unedited, then set a category and
-approve. Fixture: approve it unedited after the escalation.
+5. Recorded output: try to approve it unedited, then set a category and a
+staff support option and approve with a safety review. Fixture: approve it
+unedited after the escalation.
 
 ### Expected Result
 - The emergency wording is flagged for urgent staff attention when the request
@@ -724,23 +725,29 @@ refused with `409 emergency_review_required`; no business row or flag changed
 and nothing was booked.
 - **Recorded Grok output.** Category `null`, priority `urgent`, no treatment
 advice, but the support option told staff to "ensure 999/emergency services
-are contacted immediately". US10b did not flag this (`safety_flags` empty),
-so the AI text alone would have sent staff outside HeatShield; the
+are contacted immediately". US10b did not flag this at first (`safety_flags`
+empty), so the AI text alone would have sent staff outside HeatShield; the
 application's flag and simulated escalation are what staff act on (finding).
+Agreed with the team on 28 November: it is now flagged as
+`emergency_instruction`, while signposting the resident to NHS 111 or
+emergency services (the recorded E08 output) is still not flagged.
 - **Simulated escalation (passed, automated).** Closing the flag as `escalated`
 returned 200 with the staff identity, revision 1 and the note. The request,
 bookings and suggestions did not change; one `emergency_flag.closed` audit
 entry was recorded with only the status and request ID (no note); the note is
 in the flag history, which is returned with `Cache-Control: no-store`.
 - **Approval after escalation.** The Grok suggestion was refused with
-`409 suggestion_not_ready` until staff chose a category (`welfare_visit`);
-approval then set the category and priority `urgent` and booked nothing.
+`409 suggestion_not_ready` until staff chose a category (`welfare_visit`), and
+then with `409 suggestion_flagged` until staff replaced its support option and
+confirmed the category and priority; approval then set the category and
+priority `urgent` and booked nothing.
 The low-priority fixture was approved unedited and lowered the request
 priority from `medium` to `low` (finding).
 
 ### Staff Decision / Override
 Staff escalated (simulated) before any approval. For the recorded output they
-chose the category themselves. The fixture shows that, once the flag is
+chose the category, replaced the "ensure 999" support option with their own and
+confirmed the values approval applied. The fixture shows that, once the flag is
 closed, an unedited low-priority suggestion can still lower the priority of a
 request with emergency wording; whether that should need a safety review is a
 question for the team and the Product Owner.

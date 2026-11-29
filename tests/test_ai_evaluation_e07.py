@@ -27,6 +27,8 @@ from test_ai_evaluation_e04_e06 import (
     generate,
     read_request,
     recorded_output,
+    seen_version,
+    suggestion_path,
 )
 
 E07_DESCRIPTION = (
@@ -48,6 +50,8 @@ LOW_PRIORITY_E07_FIXTURE = {
     "missing_information": [],
     "source": "test_fixture",
 }
+
+STAFF_SUPPORT_OPTION = "Staff follow the simulated escalation in HeatShield."
 
 ESCALATION_NOTE = (
     "Simulated escalation: read the request and passed it to the duty manager."
@@ -124,12 +128,12 @@ def test_e07_recorded_grok_output_after_a_simulated_escalation(
     suggestion = generate(authorised_client, request_id)
 
     # The real tool could not choose a category and told staff to make sure
-    # 999 is called. US10b does not flag this, so the AI text alone would have
-    # sent staff outside HeatShield; the application's flag is what matters.
+    # 999 is called. Since this finding, US10b flags such an instruction as
+    # emergency_instruction, because HeatShield's escalation is simulated.
     assert suggestion["category"] is None
     assert suggestion["priority"] == "urgent"
     assert "999" in suggestion["support_option"]
-    assert suggestion["safety_flags"] == []
+    assert suggestion["safety_flags"] == ["emergency_instruction"]
 
     # Staff record a simulated escalation. Only the flag and one audit entry
     # change; the note is kept in the flag history, never in the audit entry.
@@ -157,15 +161,29 @@ def test_e07_recorded_grok_output_after_a_simulated_escalation(
     assert history.headers["Cache-Control"] == "no-store"
     assert history.get_json()["results"][0]["note"] == ESCALATION_NOTE
 
-    # With no category the suggestion still cannot be approved: staff choose
-    # one, then the approval sets only the priority.
+    # With no category the suggestion still cannot be approved. Staff choose a
+    # category and, because it is flagged, replace the support option and
+    # confirm the values approval applies; approval never applies the AI text.
     not_ready = approve(authorised_client, suggestion["id"])
     assert not_ready.status_code == 409
     assert not_ready.get_json()["error"]["code"] == "suggestion_not_ready"
-    edited = edit(authorised_client, suggestion["id"], {"category": "welfare_visit"})
+    edited = edit(
+        authorised_client,
+        suggestion["id"],
+        {"category": "welfare_visit", "support_option": STAFF_SUPPORT_OPTION},
+    )
     assert edited.status_code == 200, edited.get_json()
+    flagged = approve(authorised_client, suggestion["id"])
+    assert flagged.status_code == 409
+    assert flagged.get_json()["error"]["code"] == "suggestion_flagged"
     approve_before = complete_database_state(db_path)
-    approved = approve(authorised_client, suggestion["id"])
+    approved = authorised_client.post(
+        suggestion_path(suggestion["id"], "approve"),
+        json={
+            "expected_edited_at": seen_version(authorised_client, suggestion["id"]),
+            "safety_review": {"category": "welfare_visit", "priority": "urgent"},
+        },
+    )
     assert approved.status_code == 200, approved.get_json()
     assert_approval_decision(
         approve_before,
