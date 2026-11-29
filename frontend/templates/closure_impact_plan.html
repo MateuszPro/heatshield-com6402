@@ -1,0 +1,109 @@
+{% load static l10n %}
+{% localize off %}
+<section id="plan-{{ plan.key }}" data-plan="{{ plan.key }}" class="ci-plan" aria-labelledby="title-{{ plan.key }}" tabindex="-1">
+    <div class="ci-section-head"><h2 id="title-{{ plan.key }}">{{ plan.label }} plan</h2>
+        <nav aria-label="{{ plan.label }} plan sections"><a href="#geo-{{ plan.key }}">Geography</a><a href="#rows-{{ plan.key }}">Bookings</a><a href="#technical-{{ plan.key }}">Diagnostics</a></nav>
+    </div>
+    <div class="ci-impact-grid">
+        <div class="card request-card ci-coverage-card"><div class="card-body">
+            <h3>Recommended reassignments</h3>
+            <p class="ci-headline">{{ plan.allocated }} <span>of {{ simulation.impact.affected }} affected</span></p>
+            <progress max="100" value="{{ plan.affected_percent|default_if_none:0 }}" aria-label="Affected booking coverage"></progress>
+            <p class="ci-small">{% if plan.affected_percent != None %}{{ plan.affected_percent }}% of all affected bookings{% else %}Affected coverage not applicable{% endif %}{% if plan.eligible_percent != None %} · {{ plan.eligible_percent }}% of eligible{% endif %}</p>
+        </div></div>
+        <div class="card request-card"><div class="card-body"><h3>Alternative places</h3><p class="ci-stat">{{ simulation.impact.available_places }}</p><p class="ci-small">Across {{ plan.centres|length }} eligible centre{{ plan.centres|length|pluralize }}</p></div></div>
+        <div class="card request-card"><div class="card-body"><h3>Unallocated bookings</h3><p class="ci-stat">{{ plan.unallocated }}</p><p class="ci-small">{{ plan.unplaced }} eligible without a place · {{ simulation.impact.ineligible }} ineligible</p></div></div>
+        <div class="card request-card"><div class="card-body"><h3>Eligible bookings</h3><p class="ci-stat">{{ simulation.impact.eligible }}</p><p class="ci-small">Of {{ simulation.impact.affected }} active at the source</p></div></div>
+        <div class="card request-card"><div class="card-body"><h3>Known distance total</h3><p class="ci-stat ci-distance">{{ plan.distance }}</p><p class="ci-small">{{ plan.known_count }} known · {{ plan.unknown_count }} unknown</p></div></div>
+    </div>
+    {% if not simulation.impact.affected %}<p class="alert alert-info">There are no active bookings at this centre.</p>
+    {% elif not simulation.impact.eligible %}<p class="alert alert-warning">No affected booking meets the simulation rules. Review the booking explanations below.</p>
+    {% elif not plan.centres %}<p class="alert alert-warning">{% if simulation.impact.has_open_alternative %}Open alternatives have no free places.{% else %}No open alternative centre is available.{% endif %}</p>{% endif %}
+    <div class="ci-analysis-grid">
+        <section class="card request-card ci-card"><div class="card-body">
+            <h3>Allocation flows</h3>
+            <p class="ci-small">Band width represents the number of affected bookings from each priority to each outcome.</p>
+            {% if plan.sankey.links %}
+            <div class="ci-chart-scroll" role="region" aria-label="Allocation flow diagram" tabindex="0">
+                <svg class="ci-sankey" viewBox="0 0 725 {{ plan.sankey.height }}" role="img" aria-labelledby="flow-title-{{ plan.key }} flow-desc-{{ plan.key }}">
+                    <title id="flow-title-{{ plan.key }}">{{ plan.label }} allocation flows</title>
+                    <desc id="flow-desc-{{ plan.key }}">Flows for {{ simulation.impact.affected }} affected bookings. The following table gives every priority and outcome count.</desc>
+                    {% for edge in plan.sankey.links %}<path class="ci-band ci-{{ edge.priority }}" d="{{ edge.path }}" stroke-width="{{ edge.thickness }}" fill="none"><title>{{ edge.priority|title }} to {{ edge.destination }} · {{ edge.count }}</title></path>{% endfor %}
+                    {% for node in plan.sankey.left %}<rect x="122" y="{{ node.y }}" width="8" height="{{ node.height }}" class="ci-node ci-{{ node.key }}"></rect><text x="114" y="{{ node.mid }}" text-anchor="end">{{ node.label }} · {{ node.count }}</text>{% endfor %}
+                    {% for node in plan.sankey.right %}<rect x="435" y="{{ node.y }}" width="8" height="{{ node.height }}" class="ci-target"></rect><text x="451" y="{{ node.mid }}"><title>{{ node.label }}</title>{{ node.short }} · {{ node.count }}</text>{% endfor %}
+                </svg>
+            </div>
+            <details><summary>Flow counts by priority and outcome</summary>
+                <div class="ci-table-scroll" role="region" aria-label="Flow counts" tabindex="0"><table class="table mb-0"><caption>All affected bookings in the {{ plan.label|lower }} plan</caption>
+                    <thead><tr><th scope="col">Priority</th>{% for node in plan.sankey.right %}<th scope="col">{{ node.label }}{% if node.key %} #{{ node.key }}{% endif %}</th>{% endfor %}<th scope="col">Affected</th></tr></thead>
+                    <tbody>{% for row in plan.sankey.matrix %}<tr><th scope="row">{{ row.label }}</th>{% for cell in row.cells %}<td>{{ cell }}</td>{% endfor %}<td>{{ row.count }}</td></tr>{% endfor %}</tbody>
+                    <tfoot><tr><th scope="row">Total</th>{% for node in plan.sankey.right %}<td>{{ node.count }}</td>{% endfor %}<td>{{ simulation.impact.affected }}</td></tr></tfoot>
+                </table></div>
+            </details>
+            {% else %}<p>No affected bookings to plot.</p>{% endif %}
+        </div></section>
+        <section class="card request-card ci-card"><div class="card-body">
+            <h3>Priority coverage</h3><p class="ci-small">Recommended out of affected</p>
+            <ul class="ci-priorities">{% for row in plan.coverage %}<li>
+                <div>{% include "config/request_badges.html" with item=row badge_type="priority" only %}<strong>{{ row.allocated }} / {{ row.affected }}</strong></div>
+                <progress max="100" value="{{ row.percent }}" aria-label="{{ row.priority|title }} coverage"></progress>
+                {% if row.unallocated %}<small>{{ row.unallocated }} unallocated</small>{% endif %}
+            </li>{% endfor %}</ul>
+        </div></section>
+    </div>
+    <section class="card request-card ci-card" id="geo-{{ plan.key }}" tabindex="-1"><div class="card-body">
+        <div class="ci-section-head"><h3>Geographical allocation flows</h3><a href="{% url 'centre-map' %}" referrerpolicy="no-referrer">Open current centre map</a></div>
+        <p class="ci-small">Arrows show proposed booking counts between centres. Individual distances use the resident’s support position and are approximate straight-line measures.</p>
+        {% include "closure_impact_geography.html" %}
+    </div></section>
+    <section class="card request-card ci-card"><div class="card-body">
+        <h3>Projected destination capacity</h3><p class="ci-small">Each proposed incoming booking would occupy one place.</p>
+        {% if plan.centres %}<p class="ci-legend"><span><i class="ci-key-current"></i>Current occupancy</span><span><i class="ci-key-incoming"></i>Proposed incoming</span><span><i class="ci-key-free"></i>Remaining</span></p>
+        <div class="ci-table-scroll" role="region" aria-label="Destination capacity projections" tabindex="0"><table class="table align-middle ci-capacity">
+            <caption class="visually-hidden">Current and projected places at every eligible destination</caption>
+            <thead><tr><th scope="col">Destination</th><th scope="col">Capacity</th><th scope="col">Active</th><th scope="col">Free now</th><th scope="col">Proposed incoming</th><th scope="col">Projected active</th><th scope="col">Projected free</th></tr></thead>
+            <tbody>{% for c in plan.centres %}<tr><th scope="row">{{ c.name }} <small>#{{ c.id }}</small><svg viewBox="0 0 100 5" preserveAspectRatio="none" aria-hidden="true" class="ci-cap-bar">
+                <rect width="100" height="5" class="ci-free"></rect><rect width="{{ c.current_percent }}" height="5" class="ci-current"></rect><rect x="{{ c.current_percent }}" width="{{ c.incoming_percent }}" height="5" class="ci-incoming"></rect>
+            </svg></th><td>{{ c.capacity }}</td><td>{{ c.active }}</td><td>{{ c.available }}</td><td>+{{ c.incoming }}</td><td>{{ c.projected_active }}</td><td>{{ c.projected_available }}</td></tr>{% endfor %}</tbody>
+        </table></div>{% else %}<p>No eligible alternatives to project.</p>{% endif %}
+    </div></section>
+    <section class="card request-card ci-card" id="rows-{{ plan.key }}" tabindex="-1"><div class="card-body">
+        <h3>Booking recommendations</h3>
+        <p class="ci-small">{% if simulation.source.is_open %}Closing this centre would affect the bookings below. Only bookings already flagged can enter the current manual workflow.{% else %}Review the flagged bookings against live availability before choosing a destination.{% endif %}</p>
+        {% if plan.rows %}
+        <div data-filters class="ci-filters" hidden>
+            <label>Outcome<select class="form-select form-select-sm" data-filter="outcome"><option value="">All outcomes</option><option value="allocated">Allocated</option><option value="unallocated">Unallocated</option></select></label>
+            <label>Priority<select class="form-select form-select-sm" data-filter="priority"><option value="">All priorities</option>{% for p in plan.coverage %}<option value="{{ p.priority }}">{{ p.priority|title }}</option>{% endfor %}</select></label>
+            <label>Destination<select class="form-select form-select-sm" data-filter="destination"><option value="">All destinations</option>{% for c in plan.centres %}<option value="{{ c.id }}">{{ c.name }} · #{{ c.id }}</option>{% endfor %}</select></label>
+            <span role="status" data-visible-count></span>
+        </div>
+        <div class="ci-table-scroll" role="region" aria-label="Detailed booking recommendations" tabindex="0"><table class="table align-middle ci-recommendations">
+            <caption class="visually-hidden">{{ plan.label }} recommendations and non-allocation explanations</caption>
+            <thead><tr><th scope="col">Booking / request</th><th scope="col">Priority</th><th scope="col">Recommendation</th><th scope="col">Distance</th><th scope="col">Assessment</th></tr></thead>
+            <tbody>{% for row in plan.rows %}<tr data-booking-row data-outcome="{% if row.allocated %}allocated{% else %}unallocated{% endif %}" data-priority="{{ row.priority }}" data-destination="{{ row.destination.id }}">
+                <th scope="row">Booking #{{ row.booking_id }}<small>{% if row.request_available %}<a href="{% url 'request-detail' row.request_id %}#bookings-heading">Request #{{ row.request_id }}</a>{% else %}Request #{{ row.request_id }}{% endif %}</small></th>
+                <td>{% include "config/request_badges.html" with item=row badge_type="priority" only %}</td><td>{% if row.destination %}{{ row.destination.name }} <small>#{{ row.destination.id }}</small>{% else %}Unallocated{% endif %}</td><td>{{ row.distance }}</td>
+                <td>{{ row.explanation }}{% if row.review %} <strong>Review location suitability.</strong>{% endif %}
+                    {% if row.manual %}<small>Currently flagged.{% if can_move %} <a href="{% url 'centres' %}#reassignment-heading">Manual reassignment</a>{% endif %}</small>{% endif %}
+                </td></tr>{% endfor %}</tbody>
+        </table></div>
+        <p class="ci-small">Distances are privacy-rounded before conversion to miles and are approximate. Independently rounded totals can differ from the sum of displayed journeys. “Under 0.04 mi” includes values rounded to zero and coincident positions.</p>
+        {% else %}<p>No affected bookings to inspect.</p>{% endif %}
+    </div></section>
+    <section class="card request-card ci-card" id="technical-{{ plan.key }}" tabindex="-1"><div class="card-body">
+        <details><summary>Technical algorithm inspector · {{ plan.label }}</summary>
+            <dl class="ci-diagnostics">
+                <div><dt>Algorithm</dt><dd>{% if plan.graph %}Successive shortest augmenting path{% else %}Priority-first nearest available{% endif %}</dd></div>
+                <div><dt>Policy</dt><dd>{{ simulation.policy_version }}</dd></div><div><dt>Solver time</dt><dd>{{ plan.elapsed_us }} µs</dd></div>
+                <div><dt>Known / unknown assignments</dt><dd>{{ plan.known_count }} / {{ plan.unknown_count }}</dd></div><div><dt>Approximate mean known distance</dt><dd>{{ plan.mean }}</dd></div>
+                <div><dt>Capacity violations after reconciliation</dt><dd>{{ plan.capacity_violations }}</dd></div>
+                {% if plan.graph %}<div><dt>Constructed vertices</dt><dd>{{ plan.graph.vertices }}</dd></div><div><dt>Forward / residual edge records</dt><dd>{{ plan.graph.forward_edges }} / {{ plan.graph.residual_edges }}</dd></div>
+                <div><dt>Maximum flow / augmentations</dt><dd>{{ plan.graph.maximum_flow }} / {{ plan.graph.augmentations }}</dd></div>{% endif %}
+            </dl>
+            {% if plan.graph %}<p>Maximum flow comes first, then urgent, high and medium coverage, then fewer unknown distances and finally the smallest total known distance. Integer costs preserve this order. Reverse edges permit reconsideration of earlier assignments. Each forward edge has two residual records including its reverse.</p>
+            {% else %}<p>Bookings are considered in priority and booking-ID order. Each takes the nearest available known destination, falling back to an unknown distance when needed. Centre IDs resolve ties.</p>{% endif %}
+            <p class="mb-0">Capacity and availability reflect the snapshot. Equally prioritised residents with recorded locations or shorter journeys can receive preference in the optimised plan. Both plans require staff judgement.</p>
+        </details>
+    </div></section>
+</section>
+{% endlocalize %}

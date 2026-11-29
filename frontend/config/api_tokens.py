@@ -52,6 +52,14 @@ def issue_request_token(user):
     )
 
 
+def issue_closure_impact_token(user):
+    """Issue the two read grants for a closure simulation."""
+    required = ["bookings:read", "requests:read"]
+    if not set(required).issubset(_staff_permissions(user)):
+        raise PermissionDenied("Booking and support request access are required.")
+    return _sign_token(user, required)
+
+
 def issue_centre_token(user):
     """Issue only centre-write access after checking the explicit staff group."""
     permissions = _staff_permissions(user)

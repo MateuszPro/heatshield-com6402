@@ -29,8 +29,11 @@ def access_error(code, message, status):
     }), status
 
 
-def require_permission(permission):
-    """Allow access only with a valid token and permission."""
+def require_permission(permission, *additional):
+    """Verify the token once and require every declared permission."""
+    required = (permission, *additional)
+    if any(not isinstance(value, str) or not value.strip() for value in required):
+        raise ValueError("A protected route requires named permissions.")
 
     def decorator(view_function):
 
@@ -106,7 +109,7 @@ def require_permission(permission):
                 )
 
             # Reject staff who lack the required permission.
-            if permission not in permissions:
+            if not all(value in permissions for value in required):
                 return access_error(
                     "forbidden",
                     "You do not have permission for this action.",
@@ -120,6 +123,7 @@ def require_permission(permission):
             enforce_request_body_limit()
             return view_function(*args, **kwargs)
 
+        protected_view.required_permissions = required
         return protected_view
 
     return decorator

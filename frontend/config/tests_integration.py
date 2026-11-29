@@ -1120,6 +1120,27 @@ class BookingInterfaceIntegrationTests(TestCase):
         self.assertContains(centres, "Closed")
         self.assertContains(centres, "Availability is zero because this centre is closed.")
 
+    def test_closure_simulation_uses_one_scoped_call_then_existing_manual_form(self):
+        self.add_destination_centre(capacity=2)
+        self.book_and_close_source_centre()
+        self.outgoing.clear()
+        self.client.force_login(self.editor)
+        with patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport):
+            page = self.client.get("/centres/1/closure-impact/")
+            self.assertContains(page, "Centre Destination")
+            self.assertNotContains(page, "07700 900123")
+            self.assertIn("no-store", page.headers["Cache-Control"])
+            self.assertEqual(len(self.outgoing), 1)
+            token = self.outgoing[0].get_header("Authorization").split()[1]
+            claims = jwt.decode(token, settings.HEATSHIELD_API_JWT_SECRET,
+                                algorithms=["HS256"], audience="heatshield-flask")
+            self.assertEqual(set(claims["permissions"]), {"requests:read", "bookings:read"})
+            self.assertContains(page, "/centres/#reassignment-heading")
+            moved = self.client.post("/centres/", {"action": "reassign_booking", "booking_id": 1,
+                                                   "new_centre_id": 4})
+            self.assertRedirects(moved, "/centres/", fetch_redirect_response=False)
+        self.assertTrue(any(request.full_url.endswith("/api/bookings/1/reassign") for request in self.outgoing))
+
     def test_booking_count_error_is_not_shown_as_zero(self):
         self.client.force_login(self.viewer)
         with (

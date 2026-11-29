@@ -7,8 +7,9 @@
 <style>html,body{margin:0;height:100%;font:1rem system-ui,sans-serif;color:#183b3a}body{display:flex;flex-direction:column}#status{padding:.5rem;margin:0}#map{flex:1}.marker{padding:.35rem .55rem;border:2px solid white;border-radius:.6rem;color:white;background:#146956}.marker.full{color:#442e00;background:#f7b84d}.marker.closed{background:#555e60}</style>
 </head><body>
 <noscript><style>#map,#status{display:none}</style><p>Use the location links on the page to view the map or get directions.</p></noscript>
-<p id="status" role="status">Loading map…</p><div id="map" data-mode="{{ mode }}" aria-label="Cooling centre locations"></div>
-{{ markers|json_script:"markers" }}{{ configuration|json_script:"configuration" }}{% if parent_origin %}{{ parent_origin|json_script:"parent-origin" }}{% endif %}
+<p id="status" role="status"{% if mode == "basemap" %} hidden{% endif %}>Loading map…</p><div id="map" data-mode="{{ mode }}" aria-label="Cooling centre locations"></div>
+{% if mode == "basemap" %}{{ bounds|json_script:"catalogue-bounds" }}{% else %}{{ markers|json_script:"markers" }}{% endif %}{{ configuration|json_script:"configuration" }}{% if parent_origin %}{{ parent_origin|json_script:"parent-origin" }}{% endif %}
 <script nonce="{{ nonce }}">
+{% if mode == "basemap" %}{% include "allocation_basemap_runtime.js" %}{% endif %}
 {% include "centre_map_runtime.js" %}
 </script></body></html>

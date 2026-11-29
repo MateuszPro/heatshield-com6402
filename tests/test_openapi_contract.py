@@ -2,7 +2,6 @@
 # Examples and real responses use fictional data in the shared temporary database.
 # Business-rule tests remain in their existing suites; these checks detect schema drift.
 
-import inspect
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -111,13 +110,8 @@ def test_documented_operations_match_routes_permissions_and_path_parameters(app,
         if rule.endpoint == "static" or rule.endpoint.startswith("documentation."):
             continue
         path = re.sub(r"<(?:(?:[^:<>]+):)?([^<>]+)>", r"{\1}", rule.rule)
-        permissions = []
         view = app.view_functions[rule.endpoint]
-        while hasattr(view, "__wrapped__"):
-            closure = inspect.getclosurevars(view).nonlocals
-            if "permission" in closure:
-                permissions.append(closure["permission"])
-            view = view.__wrapped__
+        permissions = getattr(view, "required_permissions", ())
         for method in rule.methods - {"HEAD", "OPTIONS"}:
             method = method.lower()
             actual.add((path, method))
@@ -299,6 +293,7 @@ def test_real_success_responses_match_every_documented_operation(
     call("/api/bookings")
     call("/api/bookings/{booking_id}", identifiers={"booking_id": booking["id"]})
     call("/api/centres/{centre_id}/close", "post", identifiers={"centre_id": first["id"]})
+    call("/api/centres/{centre_id}/closure-impact", identifiers={"centre_id": first["id"]})
     call("/api/reports/summary")
     call("/api/reports/summary", query_string={"format": "csv"})
     call(

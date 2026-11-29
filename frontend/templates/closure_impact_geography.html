@@ -1,0 +1,45 @@
+{% load l10n %}{% localize off %}
+<div class="ci-geo-layout">
+    <figure class="ci-geo-figure">
+        <div class="ci-basemap-slot">
+        {% if plan.geography.markers %}
+        <div class="ci-chart-scroll" tabindex="0" role="region" aria-label="Geographical allocation diagram">
+            <svg class="ci-geography" viewBox="0 0 720 330" role="img" aria-labelledby="geo-title-{{ plan.key }} geo-desc-{{ plan.key }}">
+                <title id="geo-title-{{ plan.key }}">Centre positions and {{ plan.label|lower }} allocations</title>
+                <desc id="geo-desc-{{ plan.key }}">North is up. Dots mark stored centre positions. Thin leaders separate their labels. Destination labels give the proposed incoming count. The centre list provides all details.</desc>
+                <defs>
+                    <pattern id="grid-{{ plan.key }}" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="13" cy="13" r="1" class="ci-grid-point"></circle></pattern>
+                    <marker id="arrow-{{ plan.key }}" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0 L10 5 L0 10 L3 5 Z" class="ci-arrow"></path></marker>
+                </defs>
+                <rect width="720" height="330" fill="url(#grid-{{ plan.key }})"></rect>
+                <g aria-hidden="true" class="ci-north"><path d="M685 25 L690 13 L695 25 L690 22 Z"></path><text x="673" y="24">N</text></g>
+                {% for edge in plan.geography.connections %}<path d="{{ edge.path }}" fill="none" class="ci-connection" stroke-width="{{ edge.width }}" marker-end="url(#arrow-{{ plan.key }})"><title>{{ edge.count }} proposed to {{ edge.name }}</title></path>{% endfor %}
+                {% for point in plan.geography.markers %}
+                    <path d="M {{ point.x }} {{ point.y }} L {{ point.anchor_x }} {{ point.anchor_y }}" class="ci-leader" fill="none"></path>
+                    <circle cx="{{ point.anchor_x }}" cy="{{ point.anchor_y }}" r="3" class="ci-coordinate"></circle>
+                {% endfor %}
+                {% for point in plan.geography.markers %}
+                <g data-flow-key="{{ point.key }}" data-lat="{{ point.position.latitude }}" data-lng="{{ point.position.longitude }}" data-incoming="{{ point.incoming }}" transform="translate({{ point.x }} {{ point.y }})" class="ci-map-label {% if point.source %}ci-source-label{% elif point.incoming %}ci-incoming-label{% endif %}">
+                    <title>{{ point.name }}{% if point.source %} · selected source{% else %} · {{ point.incoming }} proposed, {{ point.available }} places available{% endif %}</title>
+                    <rect x="-27" y="-12" width="54" height="24" rx="{% if point.source %}3{% else %}12{% endif %}"></rect>
+                    <text y="1" text-anchor="middle">{% if point.source %}Source{% else %}{{ point.key }} +{{ point.incoming }}{% endif %}</text>
+                </g>{% endfor %}
+            </svg>
+        </div>
+        {% else %}<p class="ci-geo-empty">No stored centre positions are available for this diagram.</p>{% endif %}
+        </div>
+        {% if plan.geography.markers %}<figcaption class="ci-small">Dots mark centre positions. Leader lines separate labels. Thicker arrows indicate more proposed bookings. Centre-to-centre flows do not represent travel routes.</figcaption>{% endif %}
+        <div class="ci-flow-actions" hidden>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-focus-map>Focus interactive map</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-toggle-map>Show schematic</button>
+        </div>
+        <p class="ci-small" data-map-notice role="status" hidden></p>
+        {% if not simulation.source.position and plan.geography.markers %}<p class="ci-small">Source position unavailable. Located destinations are shown without connecting arrows.</p>{% endif %}
+    </figure>
+    <div class="ci-geo-key">
+        <h4>Centre key</h4>
+        <div><span class="ci-source-symbol" aria-hidden="true">S</span><div><strong>{{ simulation.source.name }}</strong><small>Selected source{% if not simulation.source.position %} · position unavailable{% endif %}</small></div></div>
+        {% for c in plan.centres %}<div><span class="ci-dest-symbol" aria-hidden="true">{{ c.key }}</span><div><strong>{{ c.name }}</strong><small>{{ c.available }} free now · +{{ c.incoming }} proposed{% if not c.position %} · position unavailable{% endif %}</small></div></div>{% empty %}<p class="ci-small">No eligible destinations.</p>{% endfor %}
+    </div>
+</div>
+{% endlocalize %}

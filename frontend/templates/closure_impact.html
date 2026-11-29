@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load static tz l10n %}
+{% block title %}Closure impact · HeatShield{% endblock %}
+{% block header_label %}Cooling centres{% endblock %}
+{% block header_title %}Closure impact simulator{% endblock %}
+{% block header_description %}{% if simulation %}<span class="text-break">{{ simulation.source.name }} · Centre #{{ simulation.source.id }}</span>{% else %}Review cooling-space reassignment options.{% endif %}{% endblock %}
+{% block header_actions %}<a class="btn btn-outline-primary" href="{% url 'centres' %}">Choose centre</a>{% endblock %}
+{% block content %}
+{% localize off %}
+<div class="closure-impact">
+{% if error %}
+    <div class="alert alert-warning" role="alert"><h2 class="h5">Simulation unavailable</h2><p class="mb-0">{{ error }}</p></div>
+    {% if sign_in %}<a class="btn btn-primary" href="{% url 'login' %}">Sign in</a>{% endif %}
+{% else %}
+    <section class="card request-card mb-3" aria-label="Simulation controls">
+        <div class="card-body ci-controls">
+            <div class="ci-source">
+                <span class="feature-icon feature-icon-teal" aria-hidden="true"><svg><use href="{% static 'config/icons.svg' %}#building"></use></svg></span>
+                <div><h2 class="h5 mb-1">{% if simulation.source.is_open %}Prospective closure{% else %}Existing closure{% endif %}</h2>
+                    <span class="request-badge {% if simulation.source.is_open %}centre-status-open{% else %}centre-status-closed{% endif %}">{% if simulation.source.is_open %}Source open{% else %}Source closed{% endif %}</span>
+                </div>
+            </div>
+            <div class="ci-stamp"><span>Snapshot <time datetime="{{ simulation.snapshot_at }}">{{ snapshot_time|timezone:"Europe/London"|date:"j M Y, H:i:s T" }}</time></span>
+                <span>Generated <time datetime="{{ simulation.generated_at }}">{{ generation_time|timezone:"Europe/London"|date:"H:i:s T" }}</time></span></div>
+            <form method="get" action="{% url 'closure-impact' centre_id %}" data-refresh>
+                <button class="btn btn-primary" type="submit">Recalculate</button><span class="visually-hidden" role="status" data-refresh-status></span>
+            </form>
+        </div>
+        <p class="ci-advisory">Advisory simulation. Bookings, available places and audit history have not changed. Review live availability before a manual move.</p>
+    </section>
+    <nav class="ci-plan-choice" aria-label="Allocation plans">
+        <strong>Inspect plan</strong>
+        {% for plan in panels %}<a class="btn btn-outline-primary btn-sm" href="#plan-{{ plan.key }}" data-plan-choice="{{ plan.key }}" aria-controls="plan-{{ plan.key }}">{{ plan.label }}</a>{% endfor %}
+        <a class="ci-compare-link" href="#plan-comparison">Compare algorithms</a>
+    </nav>
+    {% for plan in panels %}{% include "closure_impact_plan.html" %}{% endfor %}
+    {% if basemap_enabled %}<div class="ci-basemap-host" data-allocation-basemap="{% url 'allocation-basemap' %}" hidden></div>{% endif %}
+    <section class="card request-card ci-card" id="plan-comparison" aria-labelledby="comparison-title" tabindex="-1">
+        <div class="card-body">
+            <h2 id="comparison-title">Algorithm comparison</h2>
+            <p class="text-secondary">Both plans use the same bookings, capacity and distance information. Bar lengths compare the two values within each row.</p>
+            <div class="ci-table-scroll" role="region" aria-label="Comparison metrics" tabindex="0"><table class="table align-middle">
+                <caption class="visually-hidden">Optimised and greedy allocation metrics</caption>
+                <thead><tr><th scope="col">Measure</th><th scope="col">Optimised</th><th scope="col">Greedy</th></tr></thead>
+                <tbody>{% for item in comparison %}<tr><th scope="row">{{ item.label }}</th>
+                    <td>{{ item.left }}<meter min="0" max="100" value="{{ item.left_width }}" aria-hidden="true"></meter></td>
+                    <td>{{ item.right }}<meter class="ci-greedy" min="0" max="100" value="{{ item.right_width }}" aria-hidden="true"></meter></td>
+                </tr>{% endfor %}</tbody>
+            </table></div>
+            <p>{{ distance_comparison }}</p>
+            <details><summary>Destination utilisation by plan</summary>
+                <div class="ci-table-scroll" role="region" aria-label="Projected occupancy comparison" tabindex="0"><table class="table">
+                    <caption>Projected occupied places, including current bookings</caption>
+                    <thead><tr><th scope="col">Centre</th><th scope="col">Optimised</th><th scope="col">Greedy</th></tr></thead>
+                    <tbody>{% for row in utilisation %}<tr><th scope="row">{{ row.name }} · #{{ row.id }}</th><td>{{ row.left }} of {{ row.capacity }}</td><td>{{ row.right }} of {{ row.capacity }}</td></tr>{% empty %}<tr><td colspan="3">No eligible alternatives.</td></tr>{% endfor %}</tbody>
+                </table></div>
+            </details>
+        </div>
+    </section>
+    <script defer src="{% static 'config/closure-impact.js' %}"></script>
+    {% if basemap_enabled %}<script defer src="{% static 'config/allocation-flow-map.js' %}?v=2"></script>{% endif %}
+{% endif %}
+</div>
+{% endlocalize %}
+{% endblock %}

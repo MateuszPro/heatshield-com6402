@@ -4,7 +4,7 @@ from django import forms
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
-from django.urls import reverse
+from django.urls import Resolver404, resolve, reverse
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.http import require_POST
 
@@ -14,17 +14,26 @@ from .forms import SupportPostcodeField
 
 
 def private_location_responses(get_response):
-    """Cover responses generated before a location view runs, including CSRF denials."""
+    """Apply the location and simulation policies to the final Django response."""
 
     def middleware(request):
         response = get_response(request)
         match = request.resolver_match
+        if match is None and request.path_info.endswith("/closure-impact/"):
+            # A middleware redirect or error can arrive before Django resolves the URL.
+            try:
+                match = resolve(request.path_info, getattr(request, "urlconf", None))
+            except Resolver404:
+                return response
         if match and match.url_name in {
             "request-create",
             "request-detail",
             "request-location-action",
+            "closure-impact",
         }:
             add_never_cache_headers(response)
+            if match.url_name == "closure-impact":
+                response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     return middleware

@@ -84,6 +84,9 @@
                                 {% elif not centre.is_open %}
                                     <p class="centre-note">Availability is zero because this centre is closed.</p>
                                 {% endif %}
+                                {% if can_view_requests and not centre.is_archived %}
+                                    <a class="btn btn-outline-primary btn-sm align-self-start mt-3" href="{% url 'closure-impact' centre.id %}">{% if centre.is_open %}Simulate closure impact{% else %}Review closure impact{% endif %}<span class="visually-hidden"> for {{ centre.name }}</span></a>
+                                {% endif %}
                                 {% if can_manage_centres and not centre.is_archived %}
                                     <div class="d-flex flex-wrap gap-2 mt-3">
                                         <a class="btn btn-outline-primary" href="{% url 'centre-edit' centre.id %}">Edit centre</a>

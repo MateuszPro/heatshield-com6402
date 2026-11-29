@@ -982,3 +982,134 @@ body.login-view footer { display: none; }
   .emergency-banner { padding: 1rem; gap: .75rem; }
   .emergency-banner-icon { width: 2.1rem; height: 2.1rem; font-size: 1.15rem; }
 }
+
+/* Closure impact uses the existing dashboard surfaces, palette and keyboard affordances. */
+.closure-impact { color: var(--heatshield-ink); font-variant-numeric: tabular-nums; }
+.closure-impact [hidden] { display: none !important; }
+.closure-impact :is(h2,h3,h4) { color: var(--heatshield-deep-teal); font-weight: 700; }
+.closure-impact h2 { font-size: 1.45rem; }
+.closure-impact h3 { font-size: 1.2rem; }
+.closure-impact h4 { font-size: 1rem; }
+.closure-impact :is(h2,h3,h4,p):last-child { margin-bottom: 0; }
+.closure-impact .ci-controls, .closure-impact .ci-section-head,
+.closure-impact .ci-plan-choice, .closure-impact .ci-source {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.1rem;
+}
+.closure-impact .ci-controls { padding: 1.15rem 1.35rem; }
+.closure-impact .ci-source { margin-right: auto; }
+.closure-impact .ci-stamp { display: grid; gap: .1rem; }
+.closure-impact .ci-stamp, .closure-impact .ci-small, .closure-impact figcaption,
+.closure-impact small { color: var(--heatshield-slate); font-size: .85rem; line-height: 1.45; }
+.closure-impact .ci-stamp time { font-weight: 600; }
+.closure-impact .ci-advisory { margin: 0; padding: .7rem 1.35rem; background: #f3f7f5; border-top: 1px solid var(--heatshield-border); border-radius: 0 0 .75rem .75rem; font-size: .9rem; }
+.closure-impact .ci-plan-choice { padding: .7rem 0; margin-bottom: .75rem; }
+.closure-impact .ci-plan-choice a[aria-current="true"] { color: white; background: var(--heatshield-primary-teal); }
+.closure-impact .ci-compare-link { margin-inline-start: auto; }
+.closure-impact .ci-section-head { justify-content: space-between; margin-bottom: .75rem; }
+.closure-impact .ci-section-head :is(h2,h3) { margin: 0; }
+.closure-impact .ci-section-head nav { display: flex; flex-wrap: wrap; gap: .4rem 1rem; font-size: .9rem; }
+.closure-impact .ci-impact-grid { display: grid; grid-template-columns: 1.22fr 1fr 1fr; gap: .8rem; margin-bottom: 1rem; }
+.closure-impact .ci-impact-grid .card-body { padding: 1rem 1.2rem; }
+.closure-impact .ci-impact-grid h3 { font-size: .95rem; margin-bottom: .3rem; }
+.closure-impact .ci-coverage-card { grid-row: span 2; background: linear-gradient(150deg, white 25%, #e8f1ed); }
+.closure-impact .ci-coverage-card .card-body { display: flex; flex-direction: column; justify-content: center; gap: .7rem; }
+.closure-impact .ci-headline, .closure-impact .ci-stat { margin: 0; font-weight: 700; color: var(--heatshield-deep-teal); line-height: 1.1; overflow-wrap: anywhere; }
+.closure-impact .ci-headline { font-size: clamp(2.6rem, 6vw, 4.5rem); letter-spacing: -.055em; }
+.closure-impact .ci-headline span { font-size: 1rem; letter-spacing: normal; color: var(--heatshield-slate); }
+.closure-impact .ci-stat { font-size: 1.85rem; margin-bottom: .25rem; }
+.closure-impact .ci-distance { font-size: 1.4rem; }
+.closure-impact .ci-analysis-grid, .closure-impact .ci-geo-layout { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(14rem, 1fr); gap: 1rem; }
+.closure-impact .ci-card { min-width: 0; margin-bottom: 1rem; }
+.closure-impact .ci-card > .card-body { padding: clamp(1rem, 2.4vw, 1.5rem); }
+.closure-impact .ci-table-scroll, .closure-impact .ci-chart-scroll { overflow: auto; max-width: 100%; }
+.closure-impact .ci-chart-scroll { max-height: 27rem; }
+.closure-impact .ci-sankey { width: 100%; min-width: 34rem; display: block; }
+.closure-impact .ci-sankey text { fill: var(--heatshield-ink); font-size: 15px; dominant-baseline: middle; }
+.closure-impact .ci-band { stroke: currentColor; opacity: .53; }
+.closure-impact .ci-node, .closure-impact .ci-target { fill: currentColor; }
+.closure-impact .ci-urgent { color: #8c2525; }
+.closure-impact .ci-high { color: #916116; }
+.closure-impact .ci-medium { color: #28737c; }
+.closure-impact .ci-low { color: #667b73; }
+.closure-impact .ci-unavailable { color: var(--heatshield-slate); }
+.closure-impact .ci-target { color: var(--heatshield-deep-teal); }
+.closure-impact .ci-priorities { list-style: none; padding: 0; margin: 1rem 0 0; }
+.closure-impact .ci-priorities li + li { margin-top: .8rem; }
+.closure-impact .ci-priorities li > div { display: flex; justify-content: space-between; align-items: center; }
+.closure-impact progress, .closure-impact meter { accent-color: var(--heatshield-primary-teal); width: 100%; height: .55rem; display: block; margin-top: .35rem; }
+.closure-impact .ci-geo-figure { min-width: 0; margin: 0; }
+.closure-impact:has(.ci-basemap-host) { position: relative; }
+.closure-impact .ci-basemap-slot[data-map-sized] { height: clamp(20rem, 44vw, 26.25rem); }
+.closure-impact .ci-basemap-slot[data-map-live] > *,
+.closure-impact .ci-basemap-slot[data-map-recovering] > * { visibility: hidden; }
+.closure-impact .ci-basemap-host {
+  position: absolute; top: 0; left: 0; z-index: 1; overflow: hidden;
+  border-radius: .6rem; opacity: 0; pointer-events: none;
+}
+.closure-impact .ci-basemap-host[data-live],
+.closure-impact .ci-basemap-host[data-map-recovering] { opacity: 1; pointer-events: auto; }
+.closure-impact .ci-basemap-host iframe, .closure-impact .ci-flow-overlay {
+  display: block; position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+}
+.closure-impact .ci-flow-overlay {
+  pointer-events: none;
+  /* Leave the provider's camera controls, logo and attribution unobstructed. */
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9rem), calc(100% - 3.75rem) calc(100% - 9rem),
+                     calc(100% - 3.75rem) calc(100% - 2rem), 0 calc(100% - 2rem));
+}
+.closure-impact .ci-flow-overlay .ci-flow-dot { fill: white; stroke: var(--heatshield-deep-teal); stroke-width: 2; }
+.closure-impact .ci-flow-overlay .ci-flow-source-dot { fill: var(--heatshield-deep-teal); stroke: white; }
+.closure-impact .ci-flow-overlay .ci-map-label text { font-size: 12px; }
+.closure-impact .ci-flow-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+.closure-impact .ci-geo-figure .ci-chart-scroll, .closure-impact .ci-geo-empty { background: #f1f5f1; border: 1px solid var(--heatshield-border); border-radius: .6rem; }
+.closure-impact .ci-geo-empty { padding: 1.25rem; }
+.closure-impact .ci-geography { width: 100%; min-width: 32rem; display: block; }
+.closure-impact .ci-geo-figure figcaption { padding-top: .5rem; }
+.closure-impact .ci-grid-point { fill: #ccd8d1; }
+.closure-impact .ci-arrow, .closure-impact .ci-coordinate, .closure-impact .ci-north { fill: var(--heatshield-deep-teal); }
+.closure-impact .ci-north text { font-size: 11px; font-weight: 700; }
+.closure-impact .ci-connection { stroke: var(--heatshield-primary-teal); opacity: .86; }
+.closure-impact .ci-leader { stroke: var(--heatshield-slate); stroke-width: 1; stroke-dasharray: 2 3; }
+.closure-impact .ci-map-label rect { fill: white; stroke: var(--heatshield-primary-teal); stroke-width: 1.6; }
+.closure-impact .ci-map-label text { fill: var(--heatshield-deep-teal); dominant-baseline: middle; font-size: 10.5px; font-weight: 700; }
+.closure-impact .ci-source-label rect { fill: var(--heatshield-deep-teal); stroke: var(--heatshield-deep-teal); }
+.closure-impact .ci-source-label text { fill: white; }
+.closure-impact .ci-incoming-label rect { fill: #e6f0e8; }
+.closure-impact .ci-geo-key { max-height: 23rem; overflow: auto; padding: .75rem; background: var(--heatshield-ivory); border-radius: .6rem; }
+.closure-impact .ci-geo-key > div { display: flex; align-items: flex-start; gap: .5rem; padding: .5rem 0; overflow-wrap: anywhere; }
+.closure-impact .ci-geo-key > div + div { border-top: 1px solid var(--heatshield-border); }
+.closure-impact .ci-geo-key small, .closure-impact .ci-recommendations small { display: block; }
+.closure-impact .ci-source-symbol, .closure-impact .ci-dest-symbol { flex: none; padding: .15rem .4rem; min-width: 2rem; text-align: center; font-size: .8rem; font-weight: 700; border: 1px solid var(--heatshield-primary-teal); }
+.closure-impact .ci-source-symbol { background: var(--heatshield-deep-teal); color: white; border-radius: .2rem; }
+.closure-impact .ci-dest-symbol { background: white; border-radius: 1rem; }
+.closure-impact .ci-legend, .closure-impact .ci-filters { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; align-items: end; font-size: .875rem; }
+.closure-impact .ci-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.closure-impact .ci-legend i { display: inline-block; width: .8rem; height: .65rem; border-radius: .15rem; }
+.closure-impact .ci-current, .closure-impact .ci-key-current { fill: var(--heatshield-primary-teal); background: var(--heatshield-primary-teal); }
+.closure-impact .ci-incoming, .closure-impact .ci-key-incoming { fill: var(--heatshield-amber); background: var(--heatshield-amber); }
+.closure-impact .ci-free, .closure-impact .ci-key-free { fill: #dfe8e2; background: #dfe8e2; }
+.closure-impact .ci-cap-bar { display: block; margin-top: .3rem; height: .5rem; width: min(12rem, 100%); min-width: 5rem; border-radius: 1rem; }
+.closure-impact .ci-capacity, .closure-impact .ci-recommendations { min-width: 38rem; }
+.closure-impact .ci-filters { margin: .8rem 0; padding: .75rem; background: var(--heatshield-ivory); border-radius: .5rem; }
+.closure-impact .ci-filters label { min-width: 7rem; max-width: 100%; font-weight: 600; }
+.closure-impact .ci-filters select { margin-top: .2rem; }
+.closure-impact .ci-filters [role="status"] { align-self: center; }
+.closure-impact .ci-diagnostics { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .75rem; margin: 1rem 0; }
+.closure-impact .ci-diagnostics div { background: var(--heatshield-ivory); padding: .65rem; border-radius: .4rem; }
+.closure-impact .ci-diagnostics dt { font-size: .8rem; color: var(--heatshield-slate); }
+.closure-impact .ci-diagnostics dd { margin: .15rem 0 0; font-weight: 600; }
+.closure-impact summary { color: var(--heatshield-primary-teal); font-weight: 650; cursor: pointer; }
+.closure-impact details[open] > summary { margin-bottom: .8rem; }
+.closure-impact meter { width: min(12rem, 100%); }
+.closure-impact meter::-webkit-meter-optimum-value { background: var(--heatshield-primary-teal); }
+.closure-impact meter.ci-greedy::-webkit-meter-optimum-value { background: #986418; }
+.closure-impact :where(.ci-section-head, .ci-card, .ci-plan, .ci-table-scroll, .ci-chart-scroll):focus-visible { outline: 3px solid #965500; outline-offset: 2px; }
+@media (max-width: 767.98px) {
+  .closure-impact .ci-impact-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .closure-impact .ci-coverage-card { grid-row: auto; grid-column: 1 / -1; }
+  .closure-impact .ci-analysis-grid, .closure-impact .ci-geo-layout { grid-template-columns: minmax(0,1fr); }
+  .closure-impact .ci-analysis-grid { gap: 0; }
+  .closure-impact .ci-geo-key { max-height: none; }
+  .closure-impact .ci-section-head, .closure-impact .ci-plan-choice { gap: .65rem; }
+  .closure-impact .ci-compare-link { margin-inline-start: 0; }
+}

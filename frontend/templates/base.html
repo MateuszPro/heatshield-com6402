@@ -10,7 +10,7 @@
           rel="stylesheet"
           integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
           crossorigin="anonymous">
-    <link href="{% static 'config/heatshield.css' %}?v=11" rel="stylesheet">
+    <link href="{% static 'config/heatshield.css' %}?v=14" rel="stylesheet">
   </head>
   <body{% block body_class %}{% endblock %}>
     <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -31,7 +31,7 @@
               {% if can_view_requests or request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' or request.resolver_match.url_name == 'request-create' %}
                 <a class="workspace-link" href="{% url 'request-list' %}"{% if request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' or request.resolver_match.url_name == 'request-create' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#requests"></use></svg>Support requests</a>
               {% endif %}
-              <a class="workspace-link" href="{% url 'centres' %}"{% if request.resolver_match.url_name == 'centres' or request.resolver_match.url_name == 'centre-create' or request.resolver_match.url_name == 'centre-edit' or request.resolver_match.url_name == 'centre-reopen' or request.resolver_match.url_name == 'centre-archive' or request.resolver_match.url_name == 'centre-map' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#pin"></use></svg>Cooling centres</a>
+              <a class="workspace-link" href="{% url 'centres' %}"{% if request.resolver_match.url_name == 'centres' or request.resolver_match.url_name == 'centre-create' or request.resolver_match.url_name == 'centre-edit' or request.resolver_match.url_name == 'centre-reopen' or request.resolver_match.url_name == 'centre-archive' or request.resolver_match.url_name == 'centre-map' or request.resolver_match.url_name == 'closure-impact' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#pin"></use></svg>Cooling centres</a>
             </div>
             <div class="dropdown staff-menu">
               <button class="staff-toggle dropdown-toggle" type="button" data-bs-toggle="dropdown"

@@ -51,8 +51,7 @@ def summary_csv(summary):
 
 
 @reports_bp.get("/api/reports/summary")
-@require_permission("requests:read")
-@require_permission("bookings:read")
+@require_permission("requests:read", "bookings:read")
 def report_summary():
     """Require both resource permissions before generating JSON or CSV."""
     output_format = request.args.get("format", "json")
