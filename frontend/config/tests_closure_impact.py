@@ -375,9 +375,7 @@ class WorkspaceTests(TestCase):
         data = example()
         for key, metres in (("ssap_v1", 56_100), ("greedy_v1", 70_000)):
             plan = data["plans"][key]
-            plan["outcomes"][0].update(
-                distance_state="known", approx_distance_m=metres
-            )
+            plan["outcomes"][0].update(distance_state="known", approx_distance_m=metres)
             plan.update(known_count=1, unknown_count=0, approx_known_total_m=metres)
         fetch.return_value = data
         result = self.client.get(self.url)
@@ -390,7 +388,8 @@ class WorkspaceTests(TestCase):
             self.assertEqual(panel["rows"][0]["distance"], expected)
             self.assertContains(result, expected, count=4)
         comparison = next(
-            row for row in result.context["comparison"]
+            row
+            for row in result.context["comparison"]
             if row["label"] == "Approximate known total"
         )
         self.assertEqual(comparison["left"], "≈ 34.86 mi")
