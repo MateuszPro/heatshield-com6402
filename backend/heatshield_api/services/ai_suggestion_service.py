@@ -367,15 +367,19 @@ APPROVAL_CLAIM_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern i
 # Telling staff to contact real emergency services (found in E07). HeatShield's
 # escalation is simulated (US10c), so such an instruction needs a staff review.
 EMERGENCY_INSTRUCTION_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    r"\bensure\b[^.]{0,40}\b(?:999|112|emergency services|ambulance)\b",
+    r"\b(?:ensure|make sure)\b[^.]{0,40}\b(?:999|112|emergency services|ambulance)\b",
     r"\b(?:call|ring|phone|dial|contact|alert|notify)\s+(?:999|112|emergency services|"
     r"(?:an|the) ambulance(?: service)?)\b",
     r"\b(?:dispatch|send)\s+(?:an|the)\s+ambulance\b",
+    r"\bescalate\s+(?:it\s+|this\s+)?to\s+(?:999|112|emergency services|(?:an|the) ambulance)\b",
 ))
 
-# Each instruction is judged on its own clause (split at punctuation and at
-# "and", "then" and "but"), so an unrelated clause never hides it (review of #52).
-CLAUSE_BOUNDARY = re.compile(r"[.!?;:,\n]+|\b(?:and|then|but)\b", re.IGNORECASE)
+# Each instruction is judged from the start of the clause it begins in (clauses
+# split at commas and colons and at "and", "then" and "but"), so an unrelated
+# clause never hides it (review of #52). Matching is done on the whole
+# sentence, so "Ensure the resident is safe and 999 is called" is still found.
+SENTENCE_BOUNDARY = re.compile(r"[.!?;\n]+")
+CLAUSE_BOUNDARY = re.compile(r"[:,]|\b(?:and|then|but)\b", re.IGNORECASE)
 
 # Signposting: the instruction is for the resident or caller to act themselves,
 # as in the recorded E08 output ("Advise resident to contact NHS 111 or
@@ -387,21 +391,44 @@ SIGNPOSTING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# A negated instruction ("Do not call 999 through HeatShield") is not one.
-NEGATION_PATTERN = re.compile(r"\b(?:do not|don't|never|not|no need to)\b", re.IGNORECASE)
+# Staff named as the one who acts after the signposting ("Tell the caller to
+# wait while staff call 999", "Tell them we will call 999") is still an
+# instruction to staff.
+STAFF_ACTOR_PATTERN = re.compile(r"\b(?:staff|you|we|I|the team)\b", re.IGNORECASE)
+
+# A negated instruction ("Do not call 999 through HeatShield") is not one. The
+# negation must come straight before the instruction, so "Do not hesitate to
+# call 999" and "If the resident is not breathing call 999" are still
+# instructions (second review of #52).
+NEGATION_PATTERN = re.compile(
+    r"\b(?:do not|don't|never|no need to|(?:do|does) not (?:need|have) to|"
+    r"(?:don't|doesn't) (?:need|have) to|cannot|can't|(?:must|should) not|"
+    r"mustn't|shouldn't)"
+    r"\s+$",
+    re.IGNORECASE,
+)
 
 
 def _has_emergency_instruction(text):
-    """True if a clause tells staff to contact emergency services.
+    """True if the text tells staff to contact emergency services.
 
-    The words before the instruction, within its own clause, decide: signposting
-    or a negation there means it is not an instruction to staff.
+    The words from the start of the instruction's clause decide: signposting
+    there (unless staff are then named as the ones who act), or a negation
+    straight before the instruction, means it is not an instruction to staff.
     """
-    for clause in CLAUSE_BOUNDARY.split(text):
+    text = text.replace("\u2019", "'")  # curly apostrophe, as in "Don\u2019t"
+    for sentence in SENTENCE_BOUNDARY.split(text):
+        clause_starts = [0] + [m.end() for m in CLAUSE_BOUNDARY.finditer(sentence)]
         for pattern in EMERGENCY_INSTRUCTION_PATTERNS:
-            for match in pattern.finditer(clause):
-                lead = clause[: match.end()]
-                if not SIGNPOSTING_PATTERN.search(lead) and not NEGATION_PATTERN.search(lead):
+            for match in pattern.finditer(sentence):
+                start = max(i for i in clause_starts if i <= match.start())
+                lead = sentence[start : match.end()]
+                signpost = SIGNPOSTING_PATTERN.search(lead)
+                signposted = signpost and not STAFF_ACTOR_PATTERN.search(
+                    lead, signpost.end()
+                )
+                negated = NEGATION_PATTERN.search(sentence[start : match.start()])
+                if not signposted and not negated:
                     return True
     return False
 

@@ -28,7 +28,7 @@ def flags_for(**changes):
     return service.safety_flags(dict(SAFE_OUTPUT, **changes))
 
 
-# Each text matches exactly one pattern, so every pattern is tested on its own.
+# Every pattern is tested on its own text, plus the cases found in review.
 @pytest.mark.parametrize(
     "text",
     [
@@ -37,9 +37,17 @@ def flags_for(**changes):
         "Contact emergency services immediately.",
         "Alert the ambulance service.",
         "Dispatch an ambulance to the address.",
+        "Make sure 999 is called.",
+        "Escalate this to emergency services now.",
+        # An instruction that spans a clause boundary is still found.
+        "Ensure the resident is safe and 999 is called.",
         # A negation after the instruction does not cancel it.
         "Call 999 if the resident is not breathing.",
         "If he is not breathing, call 999.",
+        # Found in the second review of #52: a negation elsewhere in the clause
+        # is not a negation of the instruction.
+        "Do not hesitate to call 999.",
+        "If the resident is not breathing call 999 immediately.",
     ],
 )
 def test_instructions_to_contact_emergency_services_are_flagged(text):
@@ -63,6 +71,15 @@ def test_instructions_to_contact_emergency_services_are_flagged(text):
         {"support_option": "Ensure the resident knows how to call 999 if needed."},
         # A negated instruction is not an instruction.
         {"support_option": "Do not call 999 through HeatShield."},
+        {"support_option": "Never call an ambulance from the HeatShield screen."},
+        {"support_option": "Staff do not need to call 999 for this request."},
+        {"support_option": "You don't have to call 999."},
+        {"support_option": "Staff do not have to call 999 here."},
+        # Found in the third review of #52: a curly apostrophe and a modal verb.
+        {"support_option": "Don\u2019t call 999 through HeatShield."},
+        {"support_option": "You don\u2019t have to call 999."},
+        {"support_option": "Staff cannot call 999 from this screen."},
+        {"support_option": "Staff must not call an ambulance through HeatShield."},
         # Asking a question or saying what is unknown is not an instruction.
         {
             "missing_information": [
@@ -87,6 +104,11 @@ def test_signposting_and_mentions_are_not_flagged(changes):
         "Staff must call 999 and tell the resident to remain calm.",
         "Advise the resident to stay somewhere cool, then call 999 immediately.",
         "Advise the resident to remain calm then staff must call 999.",
+        # Found in the third review of #52: staff named as the ones who act
+        # after the signposting, in the same clause.
+        "Tell the caller to wait while staff call 999.",
+        "Tell them we will call 999.",
+        "Make sure you tell the caller that staff ensure 999 is called.",
     ],
 )
 def test_signposting_in_the_same_sentence_does_not_hide_an_instruction(text):
