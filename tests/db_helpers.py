@@ -45,7 +45,7 @@ def as_stored(request_response):
     """The database row behind a request response, for comparing the two.
 
     The response's `emergency` field (US10c) is read from emergency_flags, not
-    stored on the request, and the row keeps its internal deletion marker.
+    stored on the request. These ordinary fixtures have no resident location.
     """
     row = {field: value for field, value in request_response.items() if field != "emergency"}
-    return {**row, "deleted_at": None}
+    return {**row, "deleted_at": None, "postcode": None, "latitude": None, "longitude": None}

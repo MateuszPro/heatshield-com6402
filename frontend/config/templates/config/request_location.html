@@ -1,0 +1,64 @@
+<section class="card request-card mt-4" id="support-location" aria-labelledby="support-location-heading">
+  <div class="card-body p-4">
+    <h2 class="h5" id="support-location-heading">Current support location</h2>
+    {% if location_unavailable %}
+      <p class="text-danger mb-0" role="alert">Support location information is temporarily unavailable.</p>
+    {% elif support_location %}
+      <p class="mb-1"><strong>Saved location:</strong> {{ support_location.town_city }} · {{ support_location.area }}{% if support_location.postcode %} · {{ support_location.postcode }}{% endif %}</p>
+      <p class="text-secondary mb-2">{% if support_location.position_status == "missing" %}No postcode recorded.{% elif support_location.position_status == "postcode_only" %}Postcode recorded without an approximate position.{% else %}Approximate postcode position available.{% endif %}</p>
+
+      {% for error in location_submitted.non_field_errors %}<p class="alert alert-warning" role="alert">{{ error }}</p>{% endfor %}
+      {% if location_review %}
+        {% if not location_submitted.non_field_errors %}<p class="alert alert-warning" role="alert">Review the current support location before editing.</p>{% endif %}
+        <a href="?location=show#support-location" class="btn btn-outline-secondary">Review current support location</a>
+      {% elif location_editable %}
+        {% if location_submitted.action.errors or location_submitted.expected_request_updated_at.errors %}
+          <p class="alert alert-warning" role="alert">The location action or request version is missing. Review the saved location before trying again.</p>
+        {% endif %}
+        <form method="post" action="{% url 'request-detail' record.id %}?location=show#support-location" class="mt-3" novalidate>
+          {% csrf_token %}
+          <input type="hidden" name="action" value="set">
+          <input type="hidden" name="expected_request_updated_at" value="{{ support_location.request_updated_at }}">
+          <fieldset>
+            <legend class="h6">{% if location_set_form.is_bound %}Unsaved changes{% else %}Edit support location{% endif %}</legend>
+            {% for field in location_set_form %}
+              {% if field.name == "town_city" or field.name == "area" or field.name == "postcode" %}
+                <div class="mb-2">
+                  <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.name == "postcode" %} (optional){% endif %}</label>
+                  {{ field }}
+                  {% if field.errors %}<div class="invalid-feedback" id="{{ field.auto_id }}_error" role="alert">{% for error in field.errors %}{{ error }}{% endfor %}</div>{% endif %}
+                  {% if field.help_text %}<div class="form-text" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>{% endif %}
+                </div>
+              {% endif %}
+            {% endfor %}
+          </fieldset>
+          <button type="submit" class="btn btn-primary mt-2">Save support location</button>
+        </form>
+
+        {% if support_location.position_status == "postcode_only" %}
+          <form method="post" action="{% url 'request-detail' record.id %}?location=show#support-location" class="mt-3">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="retry_lookup">
+            <input type="hidden" name="expected_request_updated_at" value="{{ support_location.request_updated_at }}">
+            <button type="submit" class="btn btn-outline-secondary">Retry postcode lookup</button>
+          </form>
+        {% endif %}
+        {% if support_location.postcode %}
+          <form method="post" action="{% url 'request-detail' record.id %}?location=show#support-location" class="mt-3">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="remove">
+            <input type="hidden" name="expected_request_updated_at" value="{{ support_location.request_updated_at }}">
+            <div class="form-check mb-2">
+              <input type="checkbox" name="confirm_remove" class="form-check-input{% if location_submitted.confirm_remove.errors %} is-invalid{% endif %}" id="support-remove" required{% if location_submitted.confirm_remove.errors %} aria-invalid="true" aria-describedby="support-remove-error"{% endif %}>
+              <label for="support-remove" class="form-check-label">Confirm removal of the postcode and its saved position</label>
+              {% if location_submitted.confirm_remove.errors %}<div class="invalid-feedback" id="support-remove-error" role="alert">{{ location_submitted.confirm_remove.errors.0 }}</div>{% endif %}
+            </div>
+            <button type="submit" class="btn btn-outline-danger">Remove postcode</button>
+          </form>
+        {% endif %}
+      {% endif %}
+    {% else %}
+      <a href="?location=show#support-location" class="btn btn-outline-secondary">View support location</a>
+    {% endif %}
+  </div>
+</section>

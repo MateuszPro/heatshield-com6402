@@ -7,7 +7,10 @@ from backend.timestamps import next_version, utc_now
 from ..db import get_session, transaction
 from ..errors import ApplicationError
 from ..models import Booking, SupportRequest
-from ..request_validation import SEARCH_FIELDS, clean_request_filters, clean_request_values
+from ..representations import request_location_response
+from ..request_validation import (
+    LOCALITY_FIELDS, SEARCH_FIELDS, clean_location_edit, clean_request_filters, clean_request_values,
+)
 from ..validation import is_valid_id, parse_path_id
 from .audit_service import PRIVATE_REQUEST_FIELDS
 from .emergency_service import (
@@ -15,6 +18,7 @@ from .emergency_service import (
     open_flag_exists, raise_flag_if_needed, request_response, request_responses,
 )
 from .request_audit_service import record_request_changes, record_request_deletion
+from .request_location import LOOKUP_FAILURES, lookup_position, require_editable_location
 
 
 ACTIVE_BOOKING_MESSAGE = (
@@ -56,7 +60,11 @@ def apply_request_changes(session, row, values):
     """
     if not session.in_transaction():
         raise RuntimeError('Request mutation requires a caller-owned write transaction.')
-    clean = clean_request_values(values)
+    _apply_validated_changes(session, row, clean_request_values(values))
+
+
+def _apply_validated_changes(session, row, clean):
+    """Apply trusted service values in an existing write transaction."""
     changes = {field: value for field, value in clean.items() if getattr(row, field) != value}
     incompatible_change = (
         ('category' in changes and changes['category'] != 'cooling_space')
@@ -71,6 +79,8 @@ def apply_request_changes(session, row, values):
         or ('description' in changes and matched_groups(changes['description']))
     ):
         raise emergency_review_required('closing the request')
+    if not changes.keys().isdisjoint(LOCALITY_FIELDS):
+        require_editable_location(row)
     if not changes:
         return
     # The check runs again when the description changes or a closed request reopens.
@@ -105,7 +115,14 @@ class RequestService:
     """Own request transactions; HTTP parsing, permissions and headers stay outside."""
 
     def create_request(self, data):
+        record, _outcome = self.create_request_with_location(data)
+        return record
+
+    def create_request_with_location(self, data):
         clean = clean_request_values(data, creating=True)
+        pair, outcome = lookup_position(clean.get('postcode'), allow_postcode_only=True)
+        if pair is not None:
+            clean['latitude'], clean['longitude'] = pair
         clean.setdefault('priority', 'medium')
         now = utc_now()
         session = get_session()
@@ -115,13 +132,61 @@ class RequestService:
             session.flush()
             raise_flag_if_needed(session, row, now)
             # Creation intentionally retains the existing no-creation-audit contract.
-            return request_response(session, row)
+            return request_response(session, row), outcome
 
     def get_request(self, request_id):
         session = get_session()
         with transaction(session, write=False):
             # US10c: the single-request response also shows the latest emergency flag.
             return request_response(session, require_request(session, request_id))
+
+    def get_location(self, request_id):
+        session = get_session()
+        with transaction(session, write=False):
+            return request_location_response(require_request(session, request_id))
+
+    def update_location(self, request_id, data):
+        session = get_session()
+        with transaction(session, write=False):
+            row = require_request(session, request_id)
+            action, expected, values = clean_location_edit(data)
+            require_editable_location(row, expected)
+            if action == 'retry_lookup':
+                if row.postcode is None:
+                    raise ApplicationError('invalid_request', 'Record a postcode before retrying.', 400)
+                values['postcode'] = row.postcode
+            elif action == 'remove':
+                values['postcode'] = None
+            elif 'postcode' in values and values['postcode'] is None and row.postcode is not None:
+                raise ApplicationError(
+                    'invalid_request', 'Invalid location fields.', 400,
+                    fields={'postcode': 'Use Remove postcode to clear the saved postcode.'},
+                )
+            lookup_postcode = values.get('postcode')
+            if lookup_postcode == row.postcode and row.latitude is not None:
+                lookup_postcode = None
+
+        # Release even the read snapshot while the bounded provider call runs.
+        try:
+            pair, outcome = lookup_position(lookup_postcode, allow_postcode_only=action == 'set')
+        except ApplicationError as error:
+            if action == 'retry_lookup' and error.code in LOOKUP_FAILURES:
+                # The retry will not write, but its provider error still belongs to the reviewed version.
+                with transaction(session, write=False):
+                    row = require_request(session, request_id)
+                    require_editable_location(row, expected)
+            raise
+        with transaction(session, write=True):
+            row = require_request(session, request_id)
+            require_editable_location(row, expected)
+            # Every request mutation advances its version, including a change away
+            # from this postcode and back while the lookup was in progress.
+            if pair is not None:
+                values['latitude'], values['longitude'] = pair
+            elif 'postcode' in values and values['postcode'] != row.postcode:
+                values.update(latitude=None, longitude=None)
+            _apply_validated_changes(session, row, values)
+            return request_location_response(row), outcome if action == 'set' else None
 
     def list_requests(self, parameters):
         filters = clean_request_filters(parameters)

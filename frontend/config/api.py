@@ -1,10 +1,12 @@
 import json
 import re
+from contextlib import closing
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
+from backend.centre_location import canonical_postcode
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
@@ -25,6 +27,9 @@ REQUEST_FIELDS = (
     "updated_at",
 )
 EMERGENCY_STATUSES = ("open", "escalated", "dismissed")
+# Location writes may include a bounded 3-second lookup and two SQLite lock waits.
+LOCATION_WRITE_TIMEOUT = 20
+LOCATION_LOOKUP_OUTCOMES = ("resolved", "not_found", "unavailable", "invalid_response")
 
 
 class APIError(Exception):
@@ -55,7 +60,7 @@ def _decode_json(body):
         ) from error
 
 
-def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None, expected_status=None):
+def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None, expected_status=None, *, timeout=None, lookup_outcome=False):
     try:
         url, direct_http = _api_endpoint(settings.HEATSHIELD_FLASK_API_URL, path)
     except ValueError as error:
@@ -79,11 +84,17 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
         handlers.append(ProxyHandler({}))
     opener = build_opener(*handlers)
     try:
-        with opener.open(outgoing, timeout=settings.HEATSHIELD_API_TIMEOUT) as response:
+        with opener.open(outgoing, timeout=settings.HEATSHIELD_API_TIMEOUT if timeout is None else timeout) as response:
             body = response.read()
             actual_status = getattr(response, "status", None)
+            if lookup_outcome:
+                outcome = getattr(response, "headers", {}).get("X-HeatShield-Location-Lookup")
     except HTTPError as error:
-        error_body = error.read()
+        try:
+            with closing(error):
+                error_body = error.read()
+        except (URLError, TimeoutError, OSError, HTTPException) as transport_error:
+            raise APIUnavailable() from transport_error
         try:
             decoded = _decode_json(error_body)
         except APIError:
@@ -91,8 +102,9 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
         api_error = decoded.get("error", {}) if isinstance(decoded, dict) else {}
         if not isinstance(api_error, dict):
             api_error = {}
+        code = api_error.get("code")
         raise APIError(
-            api_error.get("code", "api_error"),
+            code if isinstance(code, str) else "api_error",
             api_error.get("message", "The Flask API rejected the request."),
             error.code,
             api_error.get("fields"),
@@ -106,7 +118,12 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
         if body:
             raise APIError("invalid_api_response", "Unexpected response from the Flask API.", 502)
         return None
-    return _decode_json(body)
+    decoded = _decode_json(body)
+    if lookup_outcome:
+        if outcome is not None and outcome not in LOCATION_LOOKUP_OUTCOMES:
+            raise _invalid_api_response()
+        return decoded, outcome
+    return decoded
 
 
 def _invalid_api_response():
@@ -161,6 +178,8 @@ def _validated_emergency(flag, history=False):
 
 def _validated_request(record):
     if not isinstance(record, dict) or type(record.get("id")) is not int:
+        raise _invalid_api_response()
+    if {"postcode", "latitude", "longitude"}.intersection(record):
         raise _invalid_api_response()
     if any(not isinstance(record.get(field), str) for field in REQUEST_FIELDS):
         raise _invalid_api_response()
@@ -240,13 +259,70 @@ def fetch_request(user, request_id):
 
 
 def create_support_request(user, values):
-    payload = request_json(user, "/api/requests", method="POST", payload=values)
+    outcome = None
+    if values.get("postcode"):
+        payload, outcome = request_json(
+            user, "/api/requests", method="POST", payload=values,
+            expected_status=201, timeout=LOCATION_WRITE_TIMEOUT, lookup_outcome=True,
+        )
+        if outcome is None:
+            raise _invalid_api_response()
+    else:
+        payload = request_json(user, "/api/requests", method="POST", payload=values)
     record = _validated_request(payload)
     if record["id"] <= 0 or record["status"] != "open":
         raise APIError(
             "invalid_api_response", "Unexpected response from the Flask API.", 502
         )
-    return record
+    return {**record, "lookup_outcome": outcome} if outcome else record
+
+
+def _validated_request_location(payload):
+    fields = {"town_city", "area", "postcode", "position_status", "request_updated_at"}
+    if not isinstance(payload, dict) or set(payload) != fields:
+        raise _invalid_api_response()
+    if any(not isinstance(payload[name], str) for name in ("town_city", "area")):
+        raise _invalid_api_response()
+    postcode = payload["postcode"]
+    try:
+        canonical = canonical_postcode(postcode)
+    except ValueError:
+        raise _invalid_api_response() from None
+    valid_states = ("missing",) if postcode is None else ("postcode_only", "approximate")
+    if (
+        canonical != postcode or payload["position_status"] not in valid_states
+        or not isinstance(payload["request_updated_at"], str) or not payload["request_updated_at"]
+    ):
+        raise _invalid_api_response()
+    return payload
+
+
+def fetch_request_location(user, request_id):
+    return _validated_request_location(request_json(
+        user, f"/api/requests/{request_id}/location", expected_status=200,
+    ))
+
+
+def update_request_location(user, request_id, values):
+    reply = request_json(
+        user, f"/api/requests/{request_id}/location", method="PATCH", payload=values,
+        expected_status=200, timeout=LOCATION_WRITE_TIMEOUT, lookup_outcome=True,
+    )
+    payload, outcome = reply
+    location = _validated_request_location(payload)
+    if (
+        (values["action"] == "set" and any(
+            location[name] != values[name] for name in ("town_city", "area", "postcode") if name in values
+        ))
+        or (values.get("postcode") and location["position_status"] == "postcode_only" and outcome is None)
+        or (outcome and values["action"] != "set")
+        or (outcome in ("not_found", "unavailable", "invalid_response") and location["position_status"] != "postcode_only")
+        or (values["action"] == "remove" and location["position_status"] != "missing")
+        or ((values["action"] == "retry_lookup" or outcome == "resolved")
+            and location["position_status"] != "approximate")
+    ):
+        raise _invalid_api_response()
+    return location, outcome
 
 
 def update_request_status(user, request_id, status):

@@ -144,6 +144,9 @@ PRIVATE_REQUEST_FIELDS = {
     "town_city",
     "area",
     "description",
+    "postcode",
+    "latitude",
+    "longitude",
 }
 
 

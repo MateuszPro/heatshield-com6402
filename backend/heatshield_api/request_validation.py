@@ -2,15 +2,19 @@
 
 import re
 
+from backend.centre_location import canonical_postcode
+
 from .errors import ApplicationError
 from .models import optional_text
 from .request_values import CATEGORIES, PRIORITIES, STATUSES, choices_message
 from .validation import unicode_text_problem
 
-REQUIRED_FIELDS = ("resident_name", "phone_number", "town_city", "area", "category")
-CREATE_FIELDS = REQUIRED_FIELDS + ("priority", "description")
-UPDATE_FIELDS = CREATE_FIELDS + ("status",)
-SEARCH_FIELDS = ("town_city", "area")
+LOCALITY_FIELDS = ("town_city", "area")
+REQUIRED_FIELDS = ("resident_name", "phone_number", *LOCALITY_FIELDS, "category")
+REQUEST_FIELDS = REQUIRED_FIELDS + ("priority", "description")
+CREATE_FIELDS = REQUEST_FIELDS + ("postcode",)
+UPDATE_FIELDS = REQUEST_FIELDS + ("status",)
+SEARCH_FIELDS = LOCALITY_FIELDS
 FILTER_CHOICES = {"category": CATEGORIES, "status": STATUSES, "priority": PRIORITIES}
 # US10c: "emergency=open" lists only requests with an open emergency flag.
 LIST_PARAMETERS = ("q", "area", "emergency") + tuple(FILTER_CHOICES)
@@ -29,10 +33,10 @@ def is_valid_phone(value):
     )
 
 
-def validate(data, allowed_fields, require_all):
+def validate(data, allowed_fields, required_fields):
     """Return (clean_values, problems) for a submitted request body.
 
-    Creating needs every required field; updating accepts any subset.
+    The caller supplies the fields accepted and required by its operation.
     """
     problems = {}
     clean = {}
@@ -41,14 +45,19 @@ def validate(data, allowed_fields, require_all):
         if field not in allowed_fields:
             problems[field] = "This field is not accepted."
 
-    if require_all:
-        for field in REQUIRED_FIELDS:
-            if field not in data:
-                problems[field] = "This field is required."
+    for field in required_fields:
+        if field not in data:
+            problems[field] = "This field is required."
 
     values = {f: data[f] for f in allowed_fields if f in data}
     for field, value in values.items():
         if field in problems:
+            continue
+        if field == "postcode":
+            try:
+                clean[field] = canonical_postcode(value)
+            except ValueError:
+                problems[field] = "Enter a full UK postcode."
             continue
         if field == "description":
             try:
@@ -86,11 +95,40 @@ def clean_request_values(data, *, creating=False):
         raise ApplicationError("invalid_request", "Request body must be a JSON object.", 400)
     if not creating and not data:
         raise ApplicationError("invalid_request", "Supply at least one field to update.", 400)
-    clean, problems = validate(data, CREATE_FIELDS if creating else UPDATE_FIELDS, creating)
+    clean, problems = validate(
+        data, CREATE_FIELDS if creating else UPDATE_FIELDS, REQUIRED_FIELDS if creating else (),
+    )
     if problems:
         message = "Some fields are missing or invalid." if creating else "Some fields are invalid."
         raise ApplicationError("invalid_request", message, 400, fields=problems)
     return clean
+
+
+def clean_location_edit(data):
+    """Parse location-specific actions without accepting client coordinates."""
+    if not isinstance(data, dict):
+        raise ApplicationError("invalid_request", "Request body must be a JSON object.", 400)
+    action = data.get("action")
+    if action not in ("set", "retry_lookup", "remove"):
+        raise ApplicationError("invalid_request", "Choose a valid location action.", 400)
+    expected = data.get("expected_request_updated_at")
+    if not isinstance(expected, str) or not expected.strip():
+        raise ApplicationError(
+            "invalid_request", "Send the request version last reviewed.", 400,
+            fields={"expected_request_updated_at": "A request version is required."},
+        )
+    options = {
+        key: value for key, value in data.items()
+        if key not in ("action", "expected_request_updated_at")
+    }
+    if action == "set":
+        values, problems = validate(options, (*LOCALITY_FIELDS, "postcode"), LOCALITY_FIELDS)
+        if problems:
+            raise ApplicationError("invalid_request", "Invalid location fields.", 400, fields=problems)
+        return action, expected, values
+    if options:
+        raise ApplicationError("invalid_request", "This action accepts only the reviewed version.", 400)
+    return action, expected, {}
 
 
 def clean_request_filters(parameters):

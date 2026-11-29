@@ -1,5 +1,6 @@
 import re
 
+from backend.centre_location import canonical_postcode
 from django import forms
 
 
@@ -16,11 +17,27 @@ PRIORITIES = (
 )
 
 
+class SupportPostcodeField(forms.CharField):
+    def __init__(self, **kwargs):
+        super().__init__(
+            label="Support location postcode", max_length=32, strip=False,
+            help_text="HeatShield sends new or unresolved postcodes to Postcodes.io to obtain an approximate position.",
+            widget=forms.TextInput(attrs={"autocomplete": "off", "class": "form-control"}),
+            **kwargs,
+        )
+
+    def to_python(self, value):
+        try:
+            return canonical_postcode(value)
+        except ValueError as error:
+            raise forms.ValidationError("Enter a full UK postcode.") from error
+
+
 class SupportRequestForm(forms.Form):
     resident_name = forms.CharField(label="Resident name", max_length=100)
     phone_number = forms.CharField(label="Phone number", max_length=100)
-    town_city = forms.CharField(label="Town/city", max_length=100)
-    area = forms.CharField(label="Area", max_length=100)
+    town_city = forms.CharField(label="Support town/city", max_length=100)
+    area = forms.CharField(label="Support area", max_length=100)
     category = forms.ChoiceField(
         label="Support category", choices=(("", "Select a category"), *CATEGORIES)
     )
@@ -32,6 +49,8 @@ class SupportRequestForm(forms.Form):
         widget=forms.Textarea(attrs={"rows": 4}),
     )
 
+    postcode = SupportPostcodeField(required=False)
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
@@ -39,6 +58,19 @@ class SupportRequestForm(forms.Form):
                 "form-select" if isinstance(field.widget, forms.Select) else "form-control"
             )
         self.fields["phone_number"].widget.attrs["type"] = "tel"
+
+    def clean(self):
+        cleaned = super().clean()
+        if {"latitude", "longitude", "location_source", "lookup_receipt"}.intersection(self.data):
+            self.add_error("postcode", "Coordinates can only be supplied by the postcode lookup.")
+        return cleaned
+
+    def api_values(self):
+        fields = ("resident_name", "phone_number", "town_city", "area", "category", "priority", "description")
+        values = {name: self.cleaned_data[name] for name in fields}
+        if self.cleaned_data["postcode"]:
+            values["postcode"] = self.cleaned_data["postcode"]
+        return values
 
     def clean_phone_number(self):
         value = self.cleaned_data["phone_number"]

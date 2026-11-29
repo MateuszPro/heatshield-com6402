@@ -360,7 +360,7 @@ requires decomposition for the current workflows.
 The frozen revision chain is `hs_0001` (five-table baseline), `hs_0002` (AI
 suggestions), `hs_0003` (capacity/status/priority constraints), `hs_0004`
 (structured opening hours and booking indexes), `hs_0005` (US10c emergency flags) and `hs_0006`
-(centre archival), followed by `hs_0007` (centre location). Released definitions are not rewritten when current models change. Each
+(centre archival), `hs_0007` (centre location) and `hs_0008` (support request location). Released definitions are not rewritten when current models change. Each
 upgrade validates its exact predecessor schema and historical records before
 applying schema changes. Incompatible values are rejected rather than rounded,
 truncated or repaired.
@@ -376,7 +376,7 @@ UTF-8 are rejected. A failure rolls back schema, data and revision together.
 The [persistence decision](decisions/sqlalchemy-orm.md#versioned-schema-changes)
 describes each revision's validation and rebuilding procedure.
 
-Registration recognises exact frozen unversioned `hs_0001` through `hs_0007`
+Registration recognises exact frozen unversioned `hs_0001` through `hs_0008`
 schemas and assigns the matching revision. It rechecks schema and integrity
 under the write lock before stamping. Unknown schemas remain rejected; an
 old schema must not be stamped at the current head to bypass an upgrade.
@@ -410,7 +410,7 @@ the existing SQLite write transaction. It requires no provider or API key.
 
 ## Geographical service boundary
 
-Django obtains a proposal through the authenticated Flask lookup endpoint. Only
+For a cooling centre, Django obtains a proposal through the authenticated Flask lookup endpoint. Only
 Flask sends the validated postcode to the fixed HTTPS Postcodes.io endpoint.
 The client verifies TLS, follows no redirects, sends no staff credentials and
 accepts at most 16 KiB of response data. A lookup has an overall three-second
@@ -431,6 +431,42 @@ limited to the names of changed fields.
 The stored pair and source allow a future consumer to distinguish missing
 coordinates, a postcode centroid and a manual location without an external call.
 Availability remains based on operational state and active bookings.
+
+### Current support location
+
+RequestService reuses the centre postcode grammar and bounded Postcodes.io
+client. Flask automatically looks up a supplied postcode on creation and a new
+or resubmitted unresolved postcode on edit. An existing pair for the same
+canonical postcode is reused. Only the canonical postcode leaves Flask for
+lookup. Historical requests start with all three new fields NULL after `hs_0008`. The database enforces a canonical postcode
+and a complete, in-range numeric pair associated with that postcode. A saved
+position is an approximate postcode centroid and requires no map credentials.
+
+The service finishes its read transaction before calling the provider. Inside
+a new SQLite write transaction it reloads the request, checks the whole-request
+version and editable status, and saves the staff-entered town/city and area,
+postcode, coordinates, version and field-name-only audit event together.
+Postcodes.io supplies the position. Administrative names from the provider do
+not replace the town/city or area. Creation keeps its existing audit policy.
+A change away from a postcode and back invalidates a lookup started on the
+original version. A genuine location change also invalidates pending AI approval
+and current duplicate-review versions. It preserves the description revision,
+emergency history, bookings and availability.
+
+Django fetches the postcode and a position status only when staff open the
+location panel. Flask keeps numerical coordinates out of public representations.
+`coordinates_for_requests(session, request_ids)` gives local Flask callers a
+mapping from undeleted request IDs to coordinate pairs or `None`. It omits missing
+and deleted IDs and performs no lookup. Future distance calculations can use
+this read path without sending resident positions to a map or AI service.
+
+Google Maps receives centre data only. AI inputs retain the existing town/city
+and area fields. Resident postcodes and numerical positions are excluded from AI
+inputs, and raw location values are excluded from business audits and application
+diagnostics. Free text
+remains a separate privacy boundary. Staff should keep addresses and postcodes
+out of descriptions and notes. Existing email and phone redaction cannot
+reliably remove location information typed into prose.
 
 ## Integrity verification
 

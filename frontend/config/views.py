@@ -18,6 +18,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .ai_review import suggestion_context
+from .request_location import detail_location_url, location_context, report_lookup_outcome, request_location_action
 from .centre_maps import render_location_preview, render_workspace_map
 from .api import APIError, APIUnavailable, RequestNotFound
 from .api import close_cooling_centre, create_booking, create_support_request
@@ -770,7 +771,7 @@ def request_create(request):
     if request.method == "POST":
         if form.is_valid():
             try:
-                record = create_support_request(request.user, form.cleaned_data)
+                record = create_support_request(request.user, form.api_values())
             except APIError as error:
                 status = _status_for_api_error(error)
                 if isinstance(error, APIUnavailable) or error.status >= 500 or 300 <= error.status < 400:
@@ -790,6 +791,9 @@ def request_create(request):
                     error_message = "The API rejected the request. Check the details before trying again."
             else:
                 messages.success(request, "Support request created successfully.")
+                if form.cleaned_data["postcode"]:
+                    report_lookup_outcome(request, record.get("lookup_outcome"))
+                    return redirect(detail_location_url(record["id"]))
                 return redirect("request-detail", request_id=record["id"])
         else:
             status = 400
@@ -804,8 +808,14 @@ def request_create(request):
 
 @staff_member_required(login_url="login")
 @never_cache
-def request_detail(request, request_id):
+def request_detail(request, request_id, location_action=False):
     _require_request_access(request.user)
+    if location_action or (request.method == "POST" and request.GET.get("location") == "show"):
+        return request_location_action(request, request_id, _render_request_detail)
+    return _render_request_detail(request, request_id)
+
+
+def _render_request_detail(request, request_id, *, location_form=None, location_status=200, location_review=False):
     try:
         record = fetch_request(request.user, request_id)
     except RequestNotFound:
@@ -862,9 +872,17 @@ def request_detail(request, request_id):
         **booking_context,
         **ai_context,
         **emergency_context,
+        **location_context(request, record, can_edit, location_form, location_review),
     }
 
+    if location_form is not None:
+        status = 409 if context.get("location_stale") else location_status
+        return render(request, "config/request_detail.html", context, status=status)
+
     if request.method == "POST":
+        if len(request.POST.getlist("action")) > 1 or {"town_city", "area", "postcode", "lookup_postcode", "confirm_remove"}.intersection(request.POST):
+            context["error"] = "Use the support location form for location changes."
+            return render(request, "config/request_detail.html", context, status=400)
         if request.POST.get("action") == "close_emergency":
             if not can_edit:
                 raise PermissionDenied("Support request editor access is required.")
@@ -956,6 +974,9 @@ def request_detail(request, request_id):
             )
             return redirect("request-detail", request_id=request_id)
 
+        if "action" in request.POST:
+            context["error"] = "Unknown request action."
+            return render(request, "config/request_detail.html", context, status=400)
         status = request.POST.get("status", "")
         if status not in {choice[0] for choice in STATUSES}:
             context.update({"error": "Choose a valid status.", "status_invalid": True})

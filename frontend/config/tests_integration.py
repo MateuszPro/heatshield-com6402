@@ -50,7 +50,7 @@ def flask_response(flask_app, outgoing):
             outgoing.full_url, response.status_code, "Flask error",
             response.headers, BytesIO(response.data),
         )
-    return BytesIO(response.data)
+    return addinfourl(BytesIO(response.data), response.headers, outgoing.full_url, response.status_code)
 
 
 @contextmanager

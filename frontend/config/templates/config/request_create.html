@@ -16,7 +16,7 @@
         <h3 class="h6">Check the following fields</h3>
         <ul class="mb-0">
           {% for field in form %}
-            {% for error in field.errors %}<li><a href="#{{ field.id_for_label }}">{{ field.label }}: {{ error }}</a></li>{% endfor %}
+            {% if field.errors %}<li><a href="#{{ field.id_for_label }}">{{ field.label }}</a></li>{% endif %}
           {% endfor %}
         </ul>
       </div>
@@ -28,6 +28,7 @@
           <div class="{% if field.name == 'description' %}col-12{% else %}col-12 col-md-6{% endif %}">
             <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required %} (optional){% endif %}</label>
             {{ field }}
+            {% if field.help_text %}<div class="form-text" id="{{ field.id_for_label }}_helptext">{{ field.help_text }}</div>{% endif %}
             {% if field.name == 'phone_number' %}<div class="form-text">7 to 15 digits; spaces, brackets, hyphens and a leading + are allowed.</div>{% endif %}
             {% if field.errors %}
               <div class="text-danger" id="{{ field.id_for_label }}_error">
