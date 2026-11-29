@@ -80,6 +80,9 @@ def test_instructions_to_contact_emergency_services_are_flagged(text):
         {"support_option": "You don\u2019t have to call 999."},
         {"support_option": "Staff cannot call 999 from this screen."},
         {"support_option": "Staff must not call an ambulance through HeatShield."},
+        # A role that belongs to the caller, not to staff, is still signposting.
+        {"support_option": "Tell the caller to ask their manager to call 999."},
+        {"support_option": "Advise the resident's coordinator to call 999 if needed."},
         # Asking a question or saying what is unknown is not an instruction.
         {
             "missing_information": [
@@ -109,6 +112,12 @@ def test_signposting_and_mentions_are_not_flagged(changes):
         "Tell the caller to wait while staff call 999.",
         "Tell them we will call 999.",
         "Make sure you tell the caller that staff ensure 999 is called.",
+        # Found in Mateusz's review of 4e17add: a staff role named after the
+        # signposting is staff too.
+        "Tell the caller to wait while the duty manager must call 999.",
+        "Tell the resident to wait while the operator must call 999.",
+        "Tell the caller to stay on the line while our supervisor must contact emergency services.",
+        "Ask the resident to sit down while a team leader must call an ambulance.",
     ],
 )
 def test_signposting_in_the_same_sentence_does_not_hide_an_instruction(text):

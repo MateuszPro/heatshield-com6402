@@ -392,9 +392,15 @@ SIGNPOSTING_PATTERN = re.compile(
 )
 
 # Staff named as the one who acts after the signposting ("Tell the caller to
-# wait while staff call 999", "Tell them we will call 999") is still an
-# instruction to staff.
-STAFF_ACTOR_PATTERN = re.compile(r"\b(?:staff|you|we|I|the team)\b", re.IGNORECASE)
+# wait while staff call 999", "Tell them we will call 999", "...while the duty
+# manager must call 999") is still an instruction to staff. A role needs "the",
+# "our", "a" or "an" straight before it, so "ask their manager" stays signposting.
+STAFF_ACTOR_PATTERN = re.compile(
+    r"\b(?:staff|you|we|I|the team)\b"
+    r"|\b(?:the|our|a|an)\s+(?:(?:duty|shift|on-call)\s+)?"
+    r"(?:manager|supervisor|coordinator|operator|team leader)s?\b",
+    re.IGNORECASE,
+)
 
 # A negated instruction ("Do not call 999 through HeatShield") is not one. The
 # negation must come straight before the instruction, so "Do not hesitate to
