@@ -22,6 +22,7 @@ from .forms import (
 SAFETY_LABELS = {
     "medical_advice": "Medical or treatment advice",
     "approval_claim": "Claims the request was already approved or booked",
+    "emergency_instruction": "Tells staff to contact emergency services (escalation here is simulated)",
 }
 
 

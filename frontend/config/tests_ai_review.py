@@ -111,6 +111,21 @@ class AIReviewTests(TestCase):
         self.assertEqual(page.context["ai_approve_form"].fields["safety_confirm"].label,
                          "I confirm approval will apply Cooling space and High.")
 
+    def test_emergency_instruction_flag_is_accepted_from_flask_and_labelled(self):
+        item = suggestion(
+            safety_flags=["emergency_instruction"],
+            support_option="Ensure 999/emergency services are contacted immediately.",
+        )
+        with patch("config.ai_review_api.request_json", return_value={
+            "count": 1, "results": [item],
+        }):
+            page = self.client.get(self.detail)
+        self.assertContains(
+            page, "Tells staff to contact emergency services (escalation here is simulated)"
+        )
+        self.assertContains(page, "A staff-entered support option and an explicit confirmation")
+        self.assertContains(page, "Approve suggestion")
+
     def test_flagged_review_markup_is_labelled_and_responsive(self):
         item = suggestion(safety_flags=["medical_advice", "approval_claim"])
         with patch("config.ai_review.fetch_suggestions", return_value=[item]):
