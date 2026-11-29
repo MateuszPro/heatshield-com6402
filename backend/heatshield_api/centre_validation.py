@@ -1,10 +1,14 @@
 """Pure centre input rules shared by lifecycle operations."""
 
+from backend.centre_location import LOCATION_FIELDS
+
 from .errors import ApplicationError
 from .models import format_opening_hours, optional_text, parse_opening_hours
 from .validation import MAX_RECORD_ID, unicode_text_problem
 
 CENTRE_FIELDS = ("name", "capacity", "area", "opening_hours")
+CONFIRMATION_FIELDS = ("location_confirmed", "lookup_receipt", "expected_location")
+CENTRE_INPUT_FIELDS = (*CENTRE_FIELDS, *LOCATION_FIELDS, *CONFIRMATION_FIELDS)
 
 
 def clean_centre_values(data, *, creating=False):
@@ -18,7 +22,9 @@ def clean_centre_values(data, *, creating=False):
             "invalid_request", "Supply at least one field to update.", 400
         )
     problems = {
-        key: "This field is not accepted." for key in data if key not in CENTRE_FIELDS
+        key: "This field is not accepted."
+        for key in data
+        if key not in CENTRE_INPUT_FIELDS
     }
     clean = {}
     if creating:

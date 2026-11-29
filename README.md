@@ -10,7 +10,7 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre lifecycle and booking reassignment, emergency flags and staff decisions, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
-| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 30 implemented API operations |
+| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 31 implemented API operations |
 | GitHub Actions | Python 3.12 linting, security, dependency, backend/Django and coverage checks |
 
 Django supports request management, booking creation, centre creation/editing,
@@ -30,7 +30,7 @@ The application is an educational prototype using **fictional information only**
 
 ## Prerequisites
 
-- Git and Python compatible with the versions pinned in `requirements.txt`.
+- Git and Python 3.12, the version used by the project's verification workflow.
 - Two local terminals for Flask and Django.
 - One Python virtual environment shared by both applications.
 
@@ -39,7 +39,7 @@ Commands below run from the repository root. On Windows PowerShell:
 ```powershell
 git clone https://github.com/MateuszPro/heatshield-com6402.git
 cd heatshield-com6402
-py -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-bootstrap.txt
 python -m pip install -r requirements.txt
@@ -62,6 +62,9 @@ Copy `.env.example` to `.env` and replace both secret placeholders with **differ
 | `HEATSHIELD_AI_REVIEW_ENABLED` | Set to `true` to enable the implemented Django AI review screens after verifying the agreed contract; default `false` |
 | `HEATSHIELD_API_DOCS` | Set to `1` to enable the local API reference in Flask debug/testing mode; disabled by default |
 | `HEATSHIELD_API_DOCS_INTERACTIVE` | Separate opt-in (`1`) for interactive Swagger; also requires the documentation flag, explicit Flask DEBUG and direct loopback access |
+| `HEATSHIELD_MAPS_ENABLED` | Set to `1` to enable form and card previews and the map workspace. The default is `0`. Restart Django after changes. |
+| `HEATSHIELD_GOOGLE_MAPS_API_KEY` | A personal Google Maps Demo Key or an authorised restricted browser key. Enter it only in the private root `.env`. |
+| `HEATSHIELD_GOOGLE_MAPS_MAP_ID` | Use the public `DEMO_MAP_ID` for local testing or a JavaScript map ID from the project's Google Cloud account. |
 | `HEATSHIELD_MAX_CONTENT_LENGTH` | Optional positive request-body limit in bytes; default `32768` |
 
 The Django API clients require HTTPS for remote destinations, reject redirected requests and apply request timeouts. Loopback HTTP is permitted for local development. The JWT secret is only exchanged between the two servers; do not expose it in browser pages.
@@ -93,12 +96,16 @@ configuration and verification details.
 
 ## Databases and staff access
 
-Django uses its configured SQLite database for users, groups and sessions. Create the necessary tables and a development administrator:
+Django uses its configured SQLite database for users, groups and sessions. On a fresh checkout using `.env.example`, initialise the two local databases and create a development administrator:
 
 ```powershell
+python -c "from pathlib import Path; Path('instance').mkdir(exist_ok=True)"
+python -m alembic -c alembic.ini upgrade head
 python frontend/manage.py migrate
 python frontend/manage.py createsuperuser
 ```
+
+For a populated Flask database, follow the [backup and upgrade procedure](#versioned-flask-database-migrations) before running Alembic. The [map setup guide](docs/frontend.md#initialise-the-databases-and-start-both-servers) provides a staff-only account setup for assessment.
 
 In `http://127.0.0.1:8000/admin/`, create these **exact** Django group names and assign the appropriate group(s) to active staff users:
 
@@ -181,7 +188,7 @@ python -m flask --app backend.heatshield_api:create_app run --no-reload --host 1
 **Terminal 2 — Django:**
 
 ```powershell
-python frontend/manage.py runserver 127.0.0.1:8000
+python frontend/manage.py runserver 127.0.0.1:8000 --noreload
 ```
 
 | URL | Available functionality |
@@ -194,6 +201,7 @@ python frontend/manage.py runserver 127.0.0.1:8000
 | `http://127.0.0.1:8000/requests/new/` | Create a request (request editors only) |
 | `http://127.0.0.1:8000/requests/<id>/` | Request detail and permitted status update |
 | `http://127.0.0.1:8000/centres/` | Current/archived centres, permission-gated lifecycle actions, bookings and reassignment |
+| `http://127.0.0.1:8000/centres/map/` | Staff map workspace, centre list and keyless directions |
 
 The REST API is protected by JWT permissions; opening a protected endpoint directly in a browser without a token returns HTTP 401.
 
@@ -214,6 +222,18 @@ names, not centre names or area text. Partial edits preserve omitted fields;
 concurrent changes to the same field use last-write-wins behaviour. Django does
 not retry uncertain writes. See the [API contract](docs/api.md#cooling-centres-and-bookings)
 and [staff interface guide](docs/frontend.md) for validation and manual checks.
+
+### Centre locations
+
+Centre Managers can store an optional address and UK postcode, look up a postcode
+centroid, and confirm or correct the coordinates. Changing the address or postcode
+clears a saved position unless staff confirm its replacement. Availability and
+booking work with or without a location. Staff can preview a position on the
+form, open a map on an individual centre card, or view centres together in
+the map workspace. Google Maps search and directions links work with the
+interactive map disabled.
+
+For a team or assessor setup, start with the [Google Maps configuration and startup guide](docs/frontend.md#configure-and-run-google-maps-locally). It covers obtaining a personal Demo Key, using an authorised team key, restricting a standard key and verifying Django's settings without displaying the key. The [manual checks](docs/frontend.md#manual-location-checks) cover live markers, previews, directions and operation without a key. The [lookup and confirmation contract](docs/api.md#centre-locations) describes the API.
 
 ## API documentation
 
@@ -442,11 +462,22 @@ columns to a populated database does not require deleting its records.
 | `hs_0004` | Structured opening hours and the three approved booking indexes |
 | `hs_0005` | US10c emergency flags and support-request `description_revision` |
 | `hs_0006` | Checked nullable archival timestamp on cooling centres |
+| `hs_0007` | Optional centre address, postcode, paired WGS84 coordinates and location source |
 
-The current head is `hs_0006`, directly following `hs_0005`. Upgrading an existing
+The current head is `hs_0007`, directly following `hs_0006`. Upgrading an existing
 database remains an explicit operator action. `hs_0005` raises open emergency
 flags for current requests whose descriptions match its frozen word patterns.
 `hs_0006` preserves those flags and staff decisions.
+
+`hs_0007` validates the complete frozen archival schema and appends five nullable
+columns. All historical centres start with unknown locations. No postcode lookup
+is part of the upgrade. Rehearse on the backup copy using the procedure below
+and verify both historical data and the registered head before upgrading a shared database.
+
+A local test database created with an earlier, unpublished `hs_0007` already
+reports the same revision. Alembic will skip the updated checks on that file.
+Use a fresh temporary database for testing. For data that must be retained,
+preserve the file and rehearse the upgrade from a verified `hs_0006` backup.
 
 **Back up an existing Flask database first.** Stop both development servers
 and any other writers. Select the actual Flask business database, not Django's
@@ -538,6 +569,7 @@ and foreign keys before writing only a revision marker:
 | Structured opening hours and all three booking indexes | `hs_0004` |
 | Emergency flags and `description_revision` (US10c) | `hs_0005` |
 | Emergency flags, description revision and checked centre archival column | `hs_0006` |
+| Archival schema plus five checked geographical fields on cooling centres | `hs_0007` |
 
 Each definition is frozen independently of current ORM metadata. Table count
 alone is not sufficient. Registration rechecks the schema and

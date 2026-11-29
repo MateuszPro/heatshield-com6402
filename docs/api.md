@@ -111,7 +111,8 @@ A request with an active booking cannot be deleted, changed from `cooling_space`
 ## Cooling centres and bookings
 
 Centres expose `id`, `name`, `area`, `opening_hours`, `capacity`, `is_open`,
-`available_places` and `is_archived`. Availability is derived from stored capacity
+`available_places`, `is_archived`, `address`, `postcode`, `latitude`, `longitude` and
+`location_source`. The five geographical fields are nullable. Availability is derived from stored capacity
 and **active** bookings, including reassignment-flagged bookings. Closed and
 archived centres report zero available places. Internal minute columns and
 `deleted_at` are never returned. Opening hours remain informational and do not
@@ -135,7 +136,7 @@ be unique. Creation returns 201, `Location`, and an open unarchived centre.
 {"name":"Fictional Community Centre","capacity":10,"area":"Bolton","opening_hours":"09:00-18:00"}
 ```
 
-`PATCH /api/centres/{id}` accepts a non-empty subset of those four fields.
+`PATCH /api/centres/{id}` accepts a non-empty subset of the writable centre fields.
 Omitted fields stay unchanged and optional values may be cleared with null.
 Capacity cannot be below the active booking count (`409 centre_capacity_conflict`);
 cancelled bookings do not count. Capacity equal to occupancy, or zero for an
@@ -165,8 +166,8 @@ apply. Archived booking/reassignment destinations retain `409 centre_closed`.
 
 Creation, meaningful updates, reopening and archival record `centre.created`,
 `centre.updated`, `centre.reopened` and `centre.archived` in the same transaction
-as the change. Only approved capacity/hours/state values and changed name/area
-field names enter the audit, never those free-text values. Metadata-only updates
+as the change. Only approved capacity/hours/state values and changed name, area or geographical
+field names enter the audit. Address, postcode and coordinate values stay private. Metadata-only updates
 use a null before-state and an after-state containing `changed_fields`. Rejected
 and no-op operations create no success events.
 
@@ -175,6 +176,88 @@ are partial updates with last-write-wins behaviour for the same changed field;
 there is no centre version token. Reload before editing when another staff member
 may have changed the record. Failed or uncertain writes are not automatically
 retried.
+
+### Centre locations
+
+`POST /api/centres/location/lookup` requires `centres:write`. Supply only
+`{"postcode":"bl35ab"}`. A 200 response contains the canonical postcode,
+latitude, longitude, `location_source: "postcode"` and a short-lived
+`lookup_receipt`. The response carries `Cache-Control: no-store` and
+`X-Request-ID`. The proposal does not change a centre or create an audit entry.
+The only third-party input is the centre postcode. The provider's current
+postcode endpoint supplies a **centroid**, which can differ from the entrance.
+[Postcodes.io lookup contract](https://postcodes.io/docs/postcode/lookup/).
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Invalid body or postcode, incomplete pair, or invalid confirmation |
+| 401 / 403 | Missing or invalid authentication / insufficient permission |
+| 404 | Unknown or terminated postcode |
+| 409 | A centre edit conflicts with the saved location context or centre lifecycle |
+| 413 | Request exceeds the application body limit |
+| 502 | Provider response could not be validated |
+| 503 | Lookup unavailable, timed out or rate-limited, or existing application unavailability |
+
+Centre creation and updates accept a trimmed address (up to 250 characters)
+and a full UK unit postcode. Blank optional text clears the field. Postcodes
+are stored in uppercase with a single space before the inward code. A locally
+valid postcode may be saved even if the provider cannot find it. Supply at most
+32 ASCII characters before normalisation. The validator checks the letters and
+digits allowed in UK outward and inward positions, including the exceptional
+`GIR 0AA`. It accepts spacing between the outward and inward codes.
+Latitude and longitude are finite JSON numbers in degrees, respectively
+-90 through 90 and -180 through 180 inclusive. Zero is valid on either axis.
+
+To create with a postcode proposal, include the five fields returned by lookup
+and `"location_confirmed":true` in the ordinary create body alongside name and
+capacity. The receipt is purpose-bound, valid for ten minutes and tied to
+the authenticated member of staff, canonical postcode and exact pair.
+If staff correct either value, submit a confirmed pair with source `manual`
+and omit the receipt. Transport fields are absent from centre representations.
+
+For an update with a replacement pair, also send `expected_location` containing
+both the **previously read** address and postcode (including nulls). For example:
+
+```json
+{"latitude":53.50,"longitude":-2.43,"location_source":"manual","location_confirmed":true,
+ "expected_location":{"address":"Fictional Assembly Hall","postcode":"BL3 5AB"}}
+```
+
+A different stored context yields `409 stale_location`. Reload before reconfirming.
+A change to the normalised address or postcode clears the old pair and source unless
+a replacement is confirmed in the same write. Formatting-only edits preserve them.
+To **remove a saved location**, send both coordinates as null and copy all five
+geographical fields from the centre representation that staff reviewed into
+`expected_location`. Include nullable fields and keep the coordinate precision.
+
+```json
+{
+  "latitude": null,
+  "longitude": null,
+  "expected_location": {
+    "address": "Fictional Assembly Hall",
+    "postcode": "BL3 5AB",
+    "latitude": 53.5,
+    "longitude": -2.43,
+    "location_source": "manual"
+  }
+}
+```
+
+Flask compares the snapshot with the stored row inside the write transaction.
+A missing precondition for a stored pair or a malformed snapshot returns
+`400 invalid_request`. A well-formed snapshot that differs in any field returns
+`409 stale_location`, even if another writer only moved the point, changed its
+source or already removed it. Reload and review the current centre before
+retrying. A rejected PATCH leaves the entire row and audit history unchanged.
+
+A clear without a snapshot succeeds when there is already no point to remove.
+An unchanged row generates no audit event. An explicit removal preserves the
+address and postcode unless the PATCH also edits them. Source-only changes are
+rejected. Lookups, rejected confirmations and genuine no-ops generate no success audit.
+Ordinary reads and booking operations do not contact the postcode provider.
+
+### Bookings
 
 Create a booking with:
 
@@ -330,7 +413,7 @@ These operational diagnostics are separate from the immutable business audit tra
 
 ## API documentation and validation
 
-`docs/openapi.json` describes the 30 implemented business/health operations,
+`docs/openapi.json` describes the 31 implemented business/health operations,
 including methods, parameters, public schemas, permission requirements and error
 responses. Its server URL is relative to the current origin. The documentation
 routes themselves are not business operations.

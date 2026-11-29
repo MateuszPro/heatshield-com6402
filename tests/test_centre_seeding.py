@@ -36,6 +36,11 @@ def test_seed_preserves_existing_centre_metadata(app):
             "VALUES (?, ?, ?, ?, ?, ?)",
             ("Cooling Centre A", 4, 0, "Existing District", None, None),
         )
+        connection.execute(
+            "UPDATE cooling_centres SET address=?,postcode=?,latitude=?,longitude=?,location_source=? "
+            "WHERE name=?",
+            ("Fictional Hall", "BL3 5AB", 53.5, -2.4, "manual", "Cooling Centre A"),
+        )
         connection.commit()
         before = dict(
             connection.execute(

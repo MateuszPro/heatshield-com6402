@@ -4,9 +4,11 @@ from datetime import timezone as datetime_timezone
 from secrets import token_urlsafe
 from zoneinfo import ZoneInfo
 
+from backend.centre_location import LOCATION_FIELDS
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.core import signing
+from django.core.exceptions import ValidationError
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.shortcuts import redirect, render
@@ -16,12 +18,16 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .ai_review import suggestion_context
+from .centre_maps import render_location_preview, render_workspace_map
 from .api import APIError, APIUnavailable, RequestNotFound
 from .api import close_cooling_centre, create_booking, create_support_request
 from .api import close_emergency_flag, fetch_emergency_flags
 from .api import fetch_active_booking_request_ids, fetch_active_bookings, fetch_reassignment_bookings
 from .api import fetch_request, fetch_requests, reassign_booking, update_request_status
 from .api_tokens import EDITORS_GROUP, VIEWERS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP, CENTRE_MANAGERS_GROUP
+from .centre_locations import confirm_preview, preview_is_confirmed, read_preview
+from .centre_locations import CentreLocationForm, PROPOSAL_SALT, display_location, map_configuration, maps_links
+from .api import lookup_centre_location
 from .api import archive_centre, create_centre, fetch_centre, reopen_centre, update_centre
 from .flask_client import FlaskAPIError, get_cooling_centres
 from .forms import (
@@ -129,6 +135,7 @@ def home(request):
 
 
 @staff_member_required(login_url="login")
+@never_cache
 def cooling_centres(request):
     if not request.user.groups.filter(name__in=(VIEWERS_GROUP, EDITORS_GROUP)).exists():
         raise PermissionDenied("Booking read access has not been granted.")
@@ -344,9 +351,20 @@ def cooling_centres(request):
         bookings=affected_bookings or [],
         centres=available,
     ) if can_book else None
+    cards = [display_location(centre) for centre in centres]
+    card_previews_enabled = bool(map_configuration())
+    requested_preview = request.GET.getlist("preview")
+    if card_previews_enabled and len(requested_preview) == 1:
+        for card in cards:
+            if requested_preview[0] == str(card["id"]) and card.get("directions_url"):
+                card["preview_frame"] = render_location_preview(
+                    request, card["latitude"], card["longitude"], card["accuracy"]
+                )
+                break
     return render(
         request, "centres.html",
-        {"centres": centres, "form": form, "booking_error": booking_error,
+        {"centres": cards, "card_previews_enabled": card_previews_enabled,
+         "form": form, "booking_error": booking_error,
          "management_error": management_error,
          "eligible_requests_error": eligible_requests_error,
          "affected_bookings_error": affected_bookings_error,
@@ -976,8 +994,292 @@ def request_detail(request, request_id):
     return render(request, "config/request_detail.html", context)
 
 
+@staff_member_required(login_url="login")
+@never_cache
+@require_http_methods(["GET"])
+def centre_map(request):
+    """Show centre-only map data and the accessible list under booking-read permissions."""
+    if not request.user.groups.filter(name__in=(VIEWERS_GROUP, EDITORS_GROUP)).exists():
+        raise PermissionDenied("Booking read access has not been granted.")
+    context = {
+        "can_view_requests": request.user.groups.filter(
+            name__in=(REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP)
+        ).exists()
+    }
+    try:
+        centres = [
+            display_location(row)
+            for row in get_cooling_centres(request.user)
+            if not row.get("is_archived")
+        ]
+    except FlaskAPIError:
+        return render(
+            request,
+            "centre_map.html",
+            {**context, "error": "Centre information is currently unavailable."},
+            status=503,
+        )
+    context["map_frame"], has_markers = render_workspace_map(request, centres)
+    return render(
+        request,
+        "centre_map.html",
+        {**context, "centres": centres, "has_markers": has_markers},
+    )
+
+
+def _location_page(request, context, data, *, error=None, status=None):
+    """Re-display unsaved values. Only a validated Save can reach the centre API."""
+    context["form"] = CentreForm(initial=data)
+    context["location_form"] = CentreLocationForm(initial=data)
+    if error:
+        context["lookup_error"] = error
+    return render(
+        request, "centre_form.html", context, status=status or (400 if error else 200)
+    )
+
+
+def _discard_preview(data):
+    for key in (
+        "confirmed_preview",
+        "proposal",
+        "location_confirmed",
+        "latitude",
+        "longitude",
+        "removal",
+    ):
+        data.pop(key, None)
+    data["location_mode"] = "keep"
+
+
+def _show_location_preview(request, context, data, preview, *, confirmed=False):
+    approximate = preview["location_source"] == "postcode"
+    label = "Approximate location" if approximate else "Corrected location"
+    lat, lon = preview["latitude"], preview["longitude"]
+    context["preview"] = {
+        **maps_links(lat, lon),
+        "label": label,
+        "approximate": approximate,
+        "frame": render_location_preview(request, lat, lon, label),
+    }
+    context["preview_confirmed"] = confirmed
+    data.update(latitude=lat, longitude=lon, location_mode="proposal")
+
+
+def _new_location_preview(request, context, data, values, point, *, error=None):
+    preview = {
+        **point,
+        "address": values["address"],
+        "postcode": values["postcode"],
+        "staff": request.user.pk,
+        "centre": context["centre_id"],
+    }
+    data["proposal"] = signing.dumps(preview, salt=PROPOSAL_SALT)
+    data.pop("confirmed_preview", None)
+    data.pop("location_confirmed", None)
+    _show_location_preview(request, context, data, preview)
+    return _location_page(request, context, data, error=error)
+
+
+def _location_lookup(request, context, data, values):
+    _discard_preview(data)
+    postcode = values["postcode"]
+    if not postcode:
+        return _location_page(request, context, data, error="Enter a full UK postcode.")
+    try:
+        point = lookup_centre_location(request.user, postcode)
+    except APIError as error:
+        message = {
+            "postcode_not_found": "No current location was found for this postcode.",
+            "forbidden": "Your account cannot look up centre locations.",
+        }.get(
+            error.code,
+            "Lookup is unavailable. Use Advanced location settings or save without a location.",
+        )
+        return _location_page(
+            request,
+            context,
+            data,
+            error=message,
+            status=503 if error.status == 503 else _status_for_api_error(error),
+        )
+    context["location_found"] = True
+    return _new_location_preview(request, context, data, values, point)
+
+
+def _location_correction(request, context, data, values, previous, *, error=None):
+    """Show the newly supplied point before it can be confirmed, even without JavaScript."""
+    lat, lon = values["latitude"], values["longitude"]
+    data.pop("confirmed_preview", None)
+    data.pop("location_confirmed", None)
+    if lat is None or lon is None:
+        context["advanced_open"] = True
+        return _location_page(
+            request,
+            context,
+            data,
+            error="Enter both latitude and longitude to preview your correction.",
+        )
+    if previous and (lat, lon) == (previous["latitude"], previous["longitude"]):
+        # Keep the same signed token, original postcode provenance and receipt lifetime.
+        _show_location_preview(request, context, data, previous)
+        return _location_page(request, context, data)
+    saved = context.get("saved_location") or {}
+    if saved.get("location_source") == "postcode" and (lat, lon) == (
+        saved.get("latitude"),
+        saved.get("longitude"),
+    ):
+        context["advanced_open"] = True
+        return _location_page(
+            request,
+            context,
+            data,
+            error="These coordinates match the saved approximate location. Change the coordinates or select Find location again.",
+        )
+    point = {"latitude": lat, "longitude": lon, "location_source": "manual"}
+    return _new_location_preview(request, context, data, values, point, error=error)
+
+
+def _review_location(request, context, data, values, action):
+    token = data.get("proposal", "")
+    preview = None
+    if token:
+        try:
+            preview = read_preview(
+                token,
+                request.user.pk,
+                context["centre_id"],
+                values["address"],
+                values["postcode"],
+            )
+        except ValidationError as error:
+            _discard_preview(data)
+            return _location_page(request, context, data, error=error.messages[0])
+    if action == "correct":
+        return _location_correction(request, context, data, values, preview)
+    if not preview:
+        context["advanced_open"] = True
+        return _location_page(
+            request,
+            context,
+            data,
+            error="Select Correct location to preview the coordinates before confirming.",
+        )
+    if (values["latitude"], values["longitude"]) != (
+        preview["latitude"],
+        preview["longitude"],
+    ):
+        return _location_correction(
+            request,
+            context,
+            data,
+            values,
+            preview,
+            error="The location changed. Check the corrected preview before confirming.",
+        )
+
+    confirmed = preview_is_confirmed(token, data.get("confirmed_preview", ""))
+    if action == "confirm_location":
+        if values["location_confirmed"]:
+            data["confirmed_preview"] = confirm_preview(token)
+            confirmed = True
+        _show_location_preview(request, context, data, preview, confirmed=confirmed)
+        return _location_page(
+            request,
+            context,
+            data,
+            error=None if confirmed else "Tick the confirmation box before confirming.",
+        )
+    _show_location_preview(request, context, data, preview, confirmed=confirmed)
+    if not confirmed:
+        return _location_page(
+            request,
+            context,
+            data,
+            error="Confirm the location before saving the centre.",
+        )
+    data["location_confirmed"] = "on"
+    return None
+
+
+def _location_removal(request, context, data, action):
+    saved = context.get("saved_location") or {}
+    identity = [
+        request.user.pk,
+        context["centre_id"],
+        *(saved.get(key) for key in LOCATION_FIELDS),
+    ]
+    salt = "heatshield.centre-location-removal"
+    if action == "remove_location":
+        _discard_preview(data)
+        if not saved.get("search_url"):
+            return _location_page(
+                request, context, data, error="There is no saved location to remove."
+            )
+        data["location_mode"] = "clear"
+        data["removal"] = signing.dumps(identity, salt=salt, compress=True)
+        return _location_page(request, context, data)
+    if not saved.get("search_url") and not data.get("removal"):
+        data["location_mode"] = "keep"
+        return None
+    try:
+        original = signing.loads(data.get("removal", ""), salt=salt, max_age=600)
+    except signing.BadSignature:
+        original = None
+    if original != identity:
+        _discard_preview(data)
+        return _location_page(
+            request,
+            context,
+            data,
+            status=409,
+            error="Check the saved location and select Remove saved location again.",
+        )
+    # Flask compares this signed snapshot again while holding the write lock.
+    context["reviewed_removal"] = dict(zip(LOCATION_FIELDS, original[2:], strict=True))
+    return None
+
+
+def _location_workflow(request, context, data):
+    """Return a form response for intermediate actions; normal saves continue in centre_form."""
+    action = data.get("action", "save_centre")
+    mode = data.get("location_mode") or "keep"
+    if action == "cancel_preview":
+        _discard_preview(data)
+        context["location_notice"] = "Pending location change cancelled."
+        return _location_page(request, context, data)
+    if action == "remove_location" or (action == "save_centre" and mode == "clear"):
+        return _location_removal(request, context, data, action)
+    if action == "save_centre":
+        if mode == "keep":
+            return None
+        if mode not in ("proposal", "manual"):
+            return _location_page(
+                request, context, data, error="Choose a valid location action."
+            )
+    if action not in ("lookup", "correct", "confirm_location", "save_centre"):
+        return _location_page(
+            request, context, data, error="Choose a centre form action."
+        )
+
+    # Lookup only needs geographical context; other centre fields may be unfinished.
+    preview_mode = "proposal" if data.get("proposal") else "manual"
+    checking = {**data, "location_mode": "keep" if action == "lookup" else preview_mode}
+    location = CentreLocationForm(checking)
+    if not location.is_valid():
+        # Retain provenance for a subsequent correction, but hide invalid previews and drop consent.
+        location.data.pop("confirmed_preview", None)
+        location.data.pop("location_confirmed", None)
+        context["advanced_open"] = action != "lookup"
+        context["form"] = CentreForm(initial=data)
+        context["location_form"] = location
+        return render(request, "centre_form.html", context, status=400)
+    if action == "lookup":
+        return _location_lookup(request, context, data, location.cleaned_data)
+    return _review_location(request, context, data, location.cleaned_data, action)
+
+
 _CENTRE_EDIT_SALT = "heatshield.centre-edit"
-_CENTRE_EDIT_FIELDS = ("name", "capacity", "area", "opening_hours")
+_CENTRE_EDIT_FIELDS = ("name", "capacity", "area", "opening_hours", "address", "postcode")
 
 
 def _require_centre_management(user):
@@ -990,6 +1292,7 @@ def _require_centre_management(user):
 def _centre_error_message(error):
     return {
         "centre_capacity_conflict": "Capacity cannot be lower than the current number of active bookings.",
+        "stale_location": "Another staff member changed the centre location. Reload the centre and confirm the current location.",
         "centre_archived": "This centre is archived and cannot be changed or reopened.",
         "centre_must_be_closed": "Close this centre before archiving it.",
         "centre_has_active_bookings": "Active bookings remain. Resolve them before archiving this centre.",
@@ -1006,6 +1309,7 @@ def _centre_initial(record):
     values = {field: record.get(field) for field in _CENTRE_EDIT_FIELDS}
     return {
         **values, "opens_at": opens, "closes_at": closes,
+        "latitude": record.get("latitude"), "longitude": record.get("longitude"),
         "baseline": signing.dumps({"id": record["id"], "values": values}, salt=_CENTRE_EDIT_SALT),
     }
 
@@ -1016,6 +1320,7 @@ def _uncertain_centre_write(request):
 
 
 @staff_member_required(login_url="login")
+@never_cache
 @require_http_methods(["GET", "POST"])
 def centre_form(request, centre_id=None):
     _require_centre_management(request.user)
@@ -1044,12 +1349,41 @@ def centre_form(request, centre_id=None):
             baseline = snapshot["values"]
         except (signing.BadSignature, KeyError, TypeError):
             return render(request, "centre_form.html", {**context, "error": "This edit form has expired or changed. Reload the current centre before editing."}, status=400)
-    form = CentreForm(request.POST if request.method == "POST" else None, initial=initial)
+    post = request.POST if request.method == "POST" else None
+    if record:
+        context["saved_location"] = display_location(record)
+    if post is not None:
+        post = post.dict()
+        response = _location_workflow(request, context, post)
+        if response is not None:
+            return response
+    form = CentreForm(post, initial=initial)
+    location = CentreLocationForm(post, initial=initial)
+    context["location_form"] = location
     status = 200
     if request.method == "POST":
-        if form.is_valid():
+        geo_valid = location.is_valid()
+        geo_changes = {}
+        if geo_valid:
+            try:
+                geo_changes = location.changes(baseline, request.user.pk, centre_id)
+            except ValidationError as error:
+                if error.code == "discard_preview":
+                    # The preview can expire between the workflow check and API projection.
+                    _discard_preview(post)
+                    context.pop("preview", None)
+                    context.pop("preview_confirmed", None)
+                    location = CentreLocationForm(post, initial=initial)
+                    location.is_valid()
+                    context["location_form"] = location
+                location.add_error(None, error)
+                geo_valid = False
+        if form.is_valid() and geo_valid:
             values = form.api_values()
             changes = {field: value for field, value in values.items() if baseline is None or value != baseline[field]}
+            changes.update(geo_changes)
+            if "reviewed_removal" in context:
+                changes["expected_location"] = context["reviewed_removal"]
             try:
                 if record is None:
                     create_centre(request.user, changes)

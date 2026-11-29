@@ -1,7 +1,7 @@
 """Register an existing HeatShield SQLAlchemy database with Alembic.
 
 Checks SQLite integrity, foreign keys and the full schema before registering
-it. Recognised frozen schemas are registered at hs_0001 through hs_0006.
+it. Recognised frozen schemas are registered at hs_0001 through hs_0007.
 It does not rebuild tables or delete business records. Unknown or incompatible
 databases are rejected without being stamped. Current ORM metadata alone is not
 evidence that a released migration represents that schema.
@@ -38,6 +38,10 @@ from db_migrations.versions.hs_0006_centre_archival import (
     CURRENT_DDL as ARCHIVAL_DDL,
     revision as ARCHIVAL_REVISION,
 )
+from db_migrations.versions.hs_0007_centre_location import (
+    CURRENT_DDL as LOCATION_DDL,
+    revision as LOCATION_REVISION,
+)
 from scripts.migrate_legacy_database import _schema
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +57,7 @@ def historical_revision(raw):
         (HOURS_INDEX_REVISION, HOURS_INDEX_DDL),
         (EMERGENCY_FLAGS_REVISION, EMERGENCY_FLAGS_DDL),
         (ARCHIVAL_REVISION, ARCHIVAL_DDL),
+        (LOCATION_REVISION, LOCATION_DDL),
     )
     for revision, definitions in recognised:
         with closing(sqlite3.connect(":memory:")) as reference:

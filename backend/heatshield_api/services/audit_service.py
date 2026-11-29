@@ -147,7 +147,15 @@ PRIVATE_REQUEST_FIELDS = {
 }
 
 
-PRIVATE_CENTRE_FIELDS = {"name", "area"}
+PRIVATE_CENTRE_FIELDS = {
+    "name",
+    "area",
+    "address",
+    "postcode",
+    "latitude",
+    "longitude",
+    "location_source",
+}
 
 
 def _validate_field(field, value, entity_type):

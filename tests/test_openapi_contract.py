@@ -152,8 +152,24 @@ def test_documented_examples_match_their_schemas(specification):
     assert checked > 0
 
 
+def test_centre_patch_distinguishes_removal_and_replacement_preconditions(specification):
+    media = specification["paths"]["/api/centres/{centre_id}"]["patch"]["requestBody"]["content"]["application/json"]
+    validator = OAS30Validator(expanded_schema(specification, media["schema"]))
+    context = {"address": None, "postcode": "BL3 5AB"}
+    point = {"latitude": 0, "longitude": -2.43, "location_source": "manual"}
+    reviewed = {**context, **point}
+    clear = {"latitude": None, "longitude": None}
+    replacement = {**point, "location_confirmed": True, "expected_location": context}
+    assert validator.is_valid({**clear, "expected_location": reviewed})
+    assert validator.is_valid(replacement)
+    assert not validator.is_valid({**clear, "expected_location": context})
+    assert not validator.is_valid({**replacement, "expected_location": reviewed})
+    assert not validator.is_valid({**clear, "expected_location": {**reviewed, "latitude": None}})
+    assert not validator.is_valid({**clear, "lookup_receipt": "unused", "expected_location": reviewed})
+
+
 def test_real_success_responses_match_every_documented_operation(
-    app, authorised_client, valid_payload, specification
+    app, authorised_client, valid_payload, specification, monkeypatch
 ):
     """Exercise each representation once, including review replay and CSV output."""
     with app.app_context():
@@ -252,11 +268,23 @@ def test_real_success_responses_match_every_documented_operation(
     call("/api/requests/{request_id}", "delete", identifiers=identifiers, status=204)
     # Exercise the new centre operations with their independently granted permission.
     centre_manager = staff_headers(app, "fictional-contract-manager", ["centres:write"])
+    # Only the external provider is simulated. The authenticated receipt and
+    # subsequent location confirmation go through the real Flask boundary.
+    monkeypatch.setattr(
+        "backend.heatshield_api.services.geocoding.GeocodingService.coordinates",
+        lambda *args: (53.50, -2.43),
+    )
+    proposed = call("/api/centres/location/lookup", "post", headers=centre_manager,
+                    json={"postcode": "bl35ab"})
+    assert proposed["postcode"] == "BL3 5AB"
     managed = call("/api/centres", "post", status=201, headers=centre_manager,
                    json={"name": "Fictional Managed Centre", "capacity": 2,
-                         "area": None, "opening_hours": "22:00-06:00"})
+                         "area": None, "opening_hours": "22:00-06:00",
+                         **proposed, "location_confirmed": True})
     managed_ids = {"centre_id": managed["id"]}
     assert managed["is_archived"] is False
+    assert (managed["latitude"], managed["longitude"], managed["location_source"]) == (53.50, -2.43, "postcode")
+    assert "lookup_receipt" not in managed
     call("/api/centres/{centre_id}", "patch", identifiers=managed_ids,
          headers=centre_manager, json={"capacity": 3})
     call("/api/centres/{centre_id}/close", "post", identifiers=managed_ids)

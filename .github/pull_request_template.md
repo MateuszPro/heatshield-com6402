@@ -12,6 +12,6 @@ User story: <!-- link to the Trello card -->
 
 - [ ] Linked to the Trello card
 - [ ] Tests added or updated, or not needed (say why)
-- [ ] Small enough to review in one sitting; otherwise split into parts
+- [ ] About 400 code + test lines or fewer; if more, the description says why it is not split and gives a review order (see `docs/collaboration.md`)
 - [ ] Reviewer requested (see `docs/collaboration.md`)
 - [ ] AI use recorded in your Individual AI Log (the tutor's "COM6402 – Heat Shield Individual AI Log", kept outside the repository), if any

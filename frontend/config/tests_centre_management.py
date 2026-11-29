@@ -556,6 +556,21 @@ class CentreClientTests(SimpleTestCase):
                 )
         self.booking.assert_not_called()
 
+    def test_unrecognised_submitted_values_cannot_confirm_a_write(self):
+        self.response.read.return_value = json.dumps(
+            centre(capacity=0, is_open=True)
+        ).encode()
+        for method, status, args in (
+            (api.create_centre, 201, ()),
+            (api.update_centre, 200, (7,)),
+        ):
+            self.response.status = status
+            for value in (None, "fictional-value"):
+                with self.subTest(method=method.__name__, value=value):
+                    with self.assertRaises(APIError) as error:
+                        method(object(), *args, {"unknown_field": value})
+                    self.assertEqual(error.exception.code, "invalid_api_response")
+
     def test_detail_rejects_noncanonical_opening_hours_before_form_population(self):
         for hours in ("not-a-time", "24:00-18:00", "09:00-18:00-extra"):
             self.response.read.return_value = json.dumps(
@@ -683,6 +698,337 @@ class CentreLifecycleIntegrationTests(TestCase):
             json={},
         ) as response:
             self.assertEqual(response.status_code, 200)
+
+    def confirm_preview(self, path, preview, values):
+        self.assertEqual(preview.status_code, 200)
+        location = preview.context["location_form"]
+        pending = {
+            **values,
+            "location_mode": "proposal",
+            "proposal": location["proposal"].value(),
+            "latitude": location["latitude"].value(),
+            "longitude": location["longitude"].value(),
+        }
+        confirmed = self.client.post(
+            path, {**pending, "action": "confirm_location", "location_confirmed": "on"}
+        )
+        self.assertEqual(confirmed.status_code, 200)
+        return {
+            **pending,
+            "action": "save_centre",
+            "confirmed_preview": confirmed.context["location_form"][
+                "confirmed_preview"
+            ].value(),
+        }
+
+    def test_removal_rejects_coordinate_replacement_after_django_final_read(self):
+        reviewed = {
+            "address": None,
+            "postcode": None,
+            "latitude": 0,
+            "longitude": -2.5,
+            "location_source": "manual",
+        }
+        created = api.create_centre(
+            self.manager,
+            {
+                "name": self.data["name"],
+                "capacity": 10,
+                "area": self.data["area"],
+                "opening_hours": "22:00-06:00",
+                **reviewed,
+                "location_confirmed": True,
+            },
+        )
+        centre_id = created["id"]
+        path = f"/centres/{centre_id}/edit/"
+        api_path = f"/api/centres/{centre_id}"
+        edit = self.client.get(path)
+        self.assertEqual(edit.status_code, 200)
+        fields = {**self.data, "baseline": edit.context["form"]["baseline"].value()}
+        staged = self.client.post(path, {**fields, "action": "remove_location"})
+        self.assertEqual(staged.status_code, 200)
+        ticket = staged.context["location_form"]["removal"].value()
+        self.viewer.groups.add(Group.objects.get(name=MANAGERS))
+        self.sent.clear()
+        outgoing_clears = []
+        committed_rows = []
+        committed_audit = []
+
+        def replace_then_forward(outgoing, timeout):
+            if outgoing.get_method() == "PATCH":
+                self.assertEqual(self.sent, [("GET", api_path)])
+                outgoing_clears.append(json.loads(outgoing.data))
+                with self.flask.test_client().patch(
+                    api_path,
+                    headers=self.headers(self.viewer),
+                    json={
+                        "latitude": 1,
+                        "longitude": -2.5,
+                        "location_source": "manual",
+                        "location_confirmed": True,
+                        "expected_location": {"address": None, "postcode": None},
+                    },
+                ) as replacement:
+                    self.assertEqual(replacement.status_code, 200)
+                committed_rows.extend(self.records("cooling_centres"))
+                committed_audit.extend(self.records("audit_logs"))
+            return self.transport(outgoing, timeout)
+
+        with patch("config.api.build_opener") as opener:
+            opener.return_value.open.side_effect = replace_then_forward
+            result = self.client.post(
+                path,
+                {
+                    **fields,
+                    "action": "save_centre",
+                    "location_mode": "clear",
+                    "removal": ticket,
+                    "name": "Uncommitted fictional rename",
+                    "expected_location": "untrusted browser input",
+                },
+            )
+        self.assertContains(
+            result, "Another staff member changed the centre location", status_code=409
+        )
+        self.assertEqual(self.sent, [("GET", api_path), ("PATCH", api_path)])
+        self.assertEqual(
+            outgoing_clears,
+            [
+                {
+                    "name": "Uncommitted fictional rename",
+                    "latitude": None,
+                    "longitude": None,
+                    "location_source": None,
+                    "expected_location": reviewed,
+                }
+            ],
+        )
+        self.assertEqual(len(committed_rows), 1)
+        self.assertEqual(committed_rows[0]["name"], self.data["name"])
+        self.assertEqual(
+            {key: committed_rows[0][key] for key in reviewed},
+            {**reviewed, "latitude": 1},
+        )
+        self.assertEqual(
+            [row["action"] for row in committed_audit],
+            ["centre.created", "centre.updated"],
+        )
+        self.assertEqual(committed_audit[-1]["staff_user_id"], str(self.viewer.pk))
+        self.assertEqual(self.records("cooling_centres"), committed_rows)
+        self.assertEqual(self.records("audit_logs"), committed_audit)
+
+    def test_confirmed_postcode_lookup_uses_real_flask_and_preserves_permissions(self):
+        form_data = {
+            **self.data,
+            "address": "Fictional demonstration hall",
+            "postcode": "bl35ab",
+        }
+        with patch(
+            "backend.heatshield_api.services.geocoding.GeocodingService.coordinates",
+            return_value=(53.57, -2.44),
+        ) as provider:
+            preview = self.client.post(
+                "/centres/new/", {**form_data, "action": "lookup"}
+            )
+            self.assertContains(preview, "Approximate location")
+            provider.assert_called_once()
+        self.assertEqual(self.records("cooling_centres"), [])
+        self.assertEqual(self.records("audit_logs"), [])
+        path = "/centres/new/"
+        confirmed = self.confirm_preview(path, preview, form_data)
+        self.assertEqual(self.records("cooling_centres"), [])
+        self.assertEqual(self.records("audit_logs"), [])
+        response = self.client.post(path, confirmed)
+        self.assertRedirects(response, "/centres/", fetch_redirect_response=False)
+        (record,) = self.records("cooling_centres")
+        self.assertEqual(
+            (
+                record["postcode"],
+                record["latitude"],
+                record["longitude"],
+                record["location_source"],
+            ),
+            ("BL3 5AB", 53.57, -2.44, "postcode"),
+        )
+        self.client.force_login(self.viewer)
+        self.assertContains(self.client.get("/centres/"), "Get directions")
+        self.assertContains(self.client.get("/centres/map/"), "Approximate location")
+        self.assertEqual(
+            self.client.post(
+                "/centres/new/", {**form_data, "action": "lookup"}
+            ).status_code,
+            403,
+        )
+        self.assertEqual(len(self.records("cooling_centres")), 1)
+
+    def test_manual_confirmation_rejects_concurrent_address_change_with_signed_baseline(
+        self,
+    ):
+        centre_id = self.create()
+        url = f"/centres/{centre_id}/edit/"
+        edit = self.client.get(url)
+        baseline = edit.context["form"]["baseline"].value()
+        data = {
+            **self.data,
+            "action": "correct",
+            "latitude": "0",
+            "longitude": "0",
+            "baseline": baseline,
+        }
+        confirmed = self.confirm_preview(url, self.client.post(url, data), data)
+        with self.flask.test_client().patch(
+            f"/api/centres/{centre_id}",
+            headers=self.headers(self.manager),
+            json={"address": "Fictional new hall"},
+        ) as changed:
+            self.assertEqual(changed.status_code, 200)
+        before = self.records("audit_logs")
+        self.assertContains(
+            self.client.post(url, confirmed), "Reload the centre", status_code=409
+        )
+        self.assertEqual(self.records("audit_logs"), before)
+        current = self.client.get(url).context["form"]["baseline"].value()
+        updated = {**data, "baseline": current, "address": "Fictional new hall"}
+        accepted = self.confirm_preview(url, self.client.post(url, updated), updated)
+        self.assertEqual(self.client.post(url, accepted).status_code, 302)
+        (record,) = self.records("cooling_centres")
+        self.assertEqual(
+            (
+                record["address"],
+                record["latitude"],
+                record["longitude"],
+                record["location_source"],
+            ),
+            ("Fictional new hall", 0.0, 0.0, "manual"),
+        )
+
+    def test_optional_location_failure_preserves_real_bookings_and_reassignment(self):
+        from backend.heatshield_api.representations import centre_response
+
+        flask = self.flask.test_client()
+        ids = []
+        for name, latitude in (
+            ("Fictional North Hall", 52),
+            ("Fictional South Hall", 53),
+        ):
+            result = flask.post(
+                "/api/centres",
+                headers=self.headers(self.manager),
+                json={
+                    "name": name,
+                    "capacity": 3,
+                    "address": "Fictional venue",
+                    "latitude": latitude,
+                    "longitude": -2,
+                    "location_source": "manual",
+                    "location_confirmed": True,
+                },
+            )
+            self.assertEqual(result.status_code, 201)
+            ids.append(result.json["id"])
+        source, destination = ids
+        support = flask.post(
+            "/api/requests",
+            headers=self.headers(self.operator),
+            json={
+                "resident_name": "Fictional Resident",
+                "phone_number": "07700 900123",
+                "town_city": "Bolton",
+                "area": "Fictional Ward",
+                "category": "cooling_space",
+            },
+        )
+        self.assertEqual(support.status_code, 201)
+        core_failure = False
+
+        def corrupt_representation(row, **kw):
+            record = centre_response(row, **kw)
+            if row.id == destination:
+                record.update(
+                    address="Fictional private address",
+                    postcode="Bad private postcode",
+                    directions_url="https://example.invalid/private",
+                    search_url="https://example.invalid/private",
+                )
+                if core_failure:
+                    record["available_places"] = record["capacity"] + 1
+            return record
+
+        self.client.force_login(self.operator)
+        with patch(
+            "backend.heatshield_api.services.centre_service.centre_response",
+            side_effect=corrupt_representation,
+        ):
+            with self.assertLogs("config.flask_client", level="WARNING") as log:
+                listed = self.client.get("/centres/")
+                self.assertEqual(listed.status_code, 200)
+            self.assertNotIn("Fictional private address", str(log.output))
+            self.assertNotIn("Bad private postcode", str(log.output))
+            self.assertNotIn("example.invalid", str(log.output))
+            self.assertContains(listed, "Location not available", count=1)
+            self.assertContains(listed, "View on Google Maps", count=1)
+            self.assertNotContains(listed, "Fictional private address")
+            self.assertNotContains(listed, "example.invalid")
+            self.assertEqual(
+                [c["id"] for c in listed.context["available_centres"]], ids
+            )
+            with self.settings(
+                HEATSHIELD_MAPS_ENABLED=True,
+                HEATSHIELD_GOOGLE_MAPS_API_KEY="fictional",
+                HEATSHIELD_GOOGLE_MAPS_MAP_ID="DEMO_MAP_ID",
+            ):
+                mapped = self.client.get("/centres/map/")
+            self.assertContains(mapped, "Location not available", count=1)
+            self.assertIn("Fictional North Hall", mapped.context["map_frame"])
+            self.assertNotIn("Fictional South Hall", mapped.context["map_frame"])
+            self.assertNotContains(mapped, "example.invalid")
+
+            booked = self.client.post(
+                "/centres/",
+                {
+                    "action": "create_booking",
+                    "centre_id": source,
+                    "request_id": support.json["id"],
+                },
+            )
+            self.assertRedirects(booked, "/centres/", fetch_redirect_response=False)
+            booking = self.records("bookings")[0]
+            self.close(source)
+            moved = self.client.post(
+                "/centres/",
+                {
+                    "action": "reassign_booking",
+                    "booking_id": booking["id"],
+                    "new_centre_id": destination,
+                },
+            )
+            self.assertRedirects(moved, "/centres/", fetch_redirect_response=False)
+            booking = self.records("bookings")[0]
+            self.assertEqual(
+                (booking["centre_id"], booking["needs_reassignment"]), (destination, 0)
+            )
+            refreshed = self.client.get("/centres/")
+            row = next(
+                c for c in refreshed.context["centres"] if c["id"] == destination
+            )
+            self.assertTrue(row["is_open"])
+            self.assertEqual((row["active_count"], row["available_places"]), (1, 2))
+            persisted = self.records("cooling_centres")[1]
+            self.assertEqual(
+                (persisted["address"], persisted["latitude"]), ("Fictional venue", 53)
+            )
+            # A malformed successful management response still fails its full contract.
+            with self.assertRaises(APIError) as rejected:
+                api.update_centre(self.manager, destination, {"capacity": 3})
+            self.assertEqual(rejected.exception.code, "invalid_api_response")
+            core_failure = True
+            self.assertContains(
+                self.client.get("/centres/"),
+                "cooling centre API is unavailable",
+                status_code=503,
+            )
+            self.assertEqual(self.client.get("/centres/map/").status_code, 503)
 
     def test_create_edit_reopen_archive_and_historical_read_round_trip(self):
         centre_id = self.create()

@@ -1264,7 +1264,12 @@
                     "available_places": 9,
                     "area": "Bolton",
                     "opening_hours": "09:00-18:00",
-                    "is_archived": false
+                    "is_archived": false,
+                    "address": null,
+                    "postcode": null,
+                    "latitude": null,
+                    "longitude": null,
+                    "location_source": null
                   }
                 ]
               }
@@ -1357,7 +1362,12 @@
                   "available_places": 10,
                   "area": "Fictional North",
                   "opening_hours": "22:00-06:00",
-                  "is_archived": false
+                  "is_archived": false,
+                  "address": null,
+                  "postcode": null,
+                  "latitude": null,
+                  "longitude": null,
+                  "location_source": null
                 }
               }
             },
@@ -1462,7 +1472,12 @@
                   "available_places": 0,
                   "area": "Bolton",
                   "opening_hours": "09:00-18:00",
-                  "is_archived": false
+                  "is_archived": false,
+                  "address": null,
+                  "postcode": null,
+                  "latitude": null,
+                  "longitude": null,
+                  "location_source": null
                 }
               }
             },
@@ -2541,7 +2556,12 @@
                   "available_places": 9,
                   "area": "Bolton",
                   "opening_hours": "09:00-18:00",
-                  "is_archived": false
+                  "is_archived": false,
+                  "address": null,
+                  "postcode": null,
+                  "latitude": null,
+                  "longitude": null,
+                  "location_source": null
                 }
               }
             },
@@ -2637,7 +2657,12 @@
                   "available_places": 12,
                   "area": "Fictional North",
                   "opening_hours": "22:00-06:00",
-                  "is_archived": false
+                  "is_archived": false,
+                  "address": null,
+                  "postcode": null,
+                  "latitude": null,
+                  "longitude": null,
+                  "location_source": null
                 }
               }
             },
@@ -2709,7 +2734,7 @@
             }
           },
           "409": {
-            "description": "Centre lifecycle or capacity conflict. No business changes or success audit events are recorded.",
+            "description": "Centre lifecycle, capacity or stale location conflict. The rejected PATCH makes no changes and records no success audit event.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2731,6 +2756,14 @@
                         "message": "Archived centres cannot be changed."
                       }
                     }
+                  },
+                  "stale_location": {
+                    "value": {
+                      "error": {
+                        "code": "stale_location",
+                        "message": "The centre location has changed. Reload the centre and confirm again."
+                      }
+                    }
                   }
                 }
               }
@@ -2749,8 +2782,27 @@
               "schema": {
                 "$ref": "#/components/schemas/UpdateCentre"
               },
-              "example": {
-                "capacity": 12
+              "examples": {
+                "capacity": {
+                  "summary": "Update capacity",
+                  "value": {
+                    "capacity": 12
+                  }
+                },
+                "remove_location": {
+                  "summary": "Remove the reviewed geographical point",
+                  "value": {
+                    "latitude": null,
+                    "longitude": null,
+                    "expected_location": {
+                      "address": "Fictional Assembly Hall",
+                      "postcode": "BL3 5AB",
+                      "latitude": 53.5,
+                      "longitude": -2.43,
+                      "location_source": "manual"
+                    }
+                  }
+                }
               }
             }
           }
@@ -4055,7 +4107,12 @@
                   "available_places": 10,
                   "area": "Fictional North",
                   "opening_hours": "22:00-06:00",
-                  "is_archived": false
+                  "is_archived": false,
+                  "address": null,
+                  "postcode": null,
+                  "latitude": null,
+                  "longitude": null,
+                  "location_source": null
                 }
               }
             },
@@ -4564,6 +4621,181 @@
           }
         }
       }
+    },
+    "/api/centres/location/lookup": {
+      "post": {
+        "operationId": "lookupCentrePostcode",
+        "tags": [
+          "Centres"
+        ],
+        "summary": "Propose a location from a centre postcode",
+        "description": "Sends only a validated postcode to the fixed Postcodes.io endpoint. Requires centres:write. The signed lookup receipt expires after ten minutes and does not grant API access.",
+        "x-required-permissions": [
+          "centres:write"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostcodeLookup"
+              },
+              "example": {
+                "postcode": "bl35ab"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Proposed location for explicit staff review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposedCentreLocation"
+                },
+                "example": {
+                  "postcode": "BL3 5AB",
+                  "latitude": 53.5,
+                  "longitude": -2.43,
+                  "location_source": "postcode",
+                  "lookup_receipt": "fictional-example-only"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid lookup body or postcode.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid_request",
+                    "message": "Invalid lookup body or postcode."
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "Unknown or terminated postcode.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "postcode_not_found",
+                    "message": "No current location was found for this postcode."
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          },
+          "502": {
+            "description": "Postcode service returned an invalid response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "geocoding_invalid_response",
+                    "message": "The postcode service returned an invalid response."
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "503": {
+            "description": "Staff authentication is not configured, or SQLite reports verified SQLITE_BUSY contention (including extended BUSY codes). Database contention is classified by DBAPI numeric result code after rollback; SQLITE_LOCKED and unrelated failures are not automatically classified as temporary. No automatic retry is performed. Also returned when the postcode service is unavailable, times out or rate limits a lookup.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "auth_unavailable": {
+                    "value": {
+                      "error": {
+                        "code": "auth_unavailable",
+                        "message": "Authentication is not configured."
+                      }
+                    }
+                  },
+                  "database_unavailable": {
+                    "value": {
+                      "error": {
+                        "code": "database_unavailable",
+                        "message": "Database temporarily unavailable. Please try again."
+                      }
+                    }
+                  },
+                  "geocoding_unavailable": {
+                    "value": {
+                      "error": {
+                        "code": "geocoding_unavailable",
+                        "message": "Postcode lookup is temporarily unavailable."
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4849,7 +5081,12 @@
           "available_places",
           "area",
           "opening_hours",
-          "is_archived"
+          "is_archived",
+          "address",
+          "postcode",
+          "latitude",
+          "longitude",
+          "location_source"
         ],
         "properties": {
           "id": {
@@ -4888,9 +5125,46 @@
           "is_archived": {
             "type": "boolean",
             "description": "Derived from the internal archival timestamp. Archived centres remain closed, have zero availability and are immutable through ordinary management operations."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 250,
+            "description": "Trimmed optional centre address. Blank becomes null. NUL and unpaired Unicode surrogates are invalid."
+          },
+          "postcode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Full UK unit postcode, stored in uppercase with one space before the inward code. Valid syntax alone does not establish existence."
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -90,
+            "maximum": 90,
+            "nullable": true,
+            "description": "WGS84 latitude in degrees. Zero is valid. Supply both finite numbers or clear both with null."
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -180,
+            "maximum": 180,
+            "nullable": true,
+            "description": "WGS84 longitude in degrees. Zero is valid. Supply both finite numbers or clear both with null."
+          },
+          "location_source": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "postcode",
+              "manual",
+              null
+            ],
+            "description": "postcode indicates a staff-accepted approximate centroid. manual indicates staff-confirmed coordinates. Null when there is no coordinate pair."
           }
         },
-        "description": "Explicit public centre fields. Internal opening-minute columns and deleted_at are never exposed. Authorised historical detail reads include archived centres."
+        "description": "Explicit public centre fields. Internal opening-minute columns and deleted_at are never exposed. Authorised historical detail reads include archived centres. Location values are nullable and do not affect availability. Lookup receipts appear only in a successful lookup response."
       },
       "Booking": {
         "type": "object",
@@ -5799,9 +6073,55 @@
             "nullable": true,
             "description": "Optional canonical HH:MM-HH:MM after trimming. Null or blank clears both structured minute fields. Both 24-hour times must be valid; ordinary, overnight and equal times are preserved. Informational only: changing hours does not reopen or close a centre.",
             "example": "22:00-06:00"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Trimmed optional centre address. Blank becomes null. NUL and unpaired Unicode surrogates are invalid. The length limit is 250 after trimming."
+          },
+          "postcode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Full UK unit postcode, stored in uppercase with one space before the inward code. Valid syntax alone does not establish existence. Lowercase and spacing variations are normalised. Blank or null clears the postcode. Supply at most 32 ASCII characters, including spaces; GIR 0AA is supported.",
+            "maxLength": 32
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -90,
+            "maximum": 90,
+            "nullable": true,
+            "description": "WGS84 latitude in degrees. Zero is valid. Supply both finite numbers or clear both with null."
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -180,
+            "maximum": 180,
+            "nullable": true,
+            "description": "WGS84 longitude in degrees. Zero is valid. Supply both finite numbers or clear both with null."
+          },
+          "location_source": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "postcode",
+              "manual",
+              null
+            ],
+            "description": "postcode indicates a staff-accepted approximate centroid. manual indicates staff-confirmed coordinates. Null when there is no coordinate pair."
+          },
+          "location_confirmed": {
+            "type": "boolean",
+            "description": "Transport only. Must be true to save a non-null pair. Omit for ordinary updates."
+          },
+          "lookup_receipt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Short-lived signed proposal for this staff identity, postcode and exact coordinates. Required for postcode provenance."
           }
         },
-        "description": "Creates an open, unarchived centre. ID, is_open, is_archived, available_places, deleted_at and internal minute fields are server-controlled. Area and opening_hours default to null."
+        "description": "Creates an open, unarchived centre. ID, is_open, is_archived, available_places, deleted_at and internal minute fields are server-controlled. Area and opening_hours default to null. Save coordinates as an explicitly confirmed pair with a source. Postcode provenance requires a matching current postcode and lookup receipt. Confirm corrected coordinates as manual."
       },
       "UpdateCentre": {
         "type": "object",
@@ -5833,9 +6153,286 @@
             "nullable": true,
             "description": "Optional canonical HH:MM-HH:MM after trimming. Null or blank clears both structured minute fields. Both 24-hour times must be valid; ordinary, overnight and equal times are preserved. Informational only: changing hours does not reopen or close a centre.",
             "example": "22:00-06:00"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true,
+            "description": "Trimmed optional centre address. Blank becomes null. NUL and unpaired Unicode surrogates are invalid. The length limit is 250 after trimming."
+          },
+          "postcode": {
+            "type": "string",
+            "nullable": true,
+            "description": "Full UK unit postcode, stored in uppercase with one space before the inward code. Valid syntax alone does not establish existence. Lowercase and spacing variations are normalised. Blank or null clears the postcode. Supply at most 32 ASCII characters, including spaces; GIR 0AA is supported.",
+            "maxLength": 32
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -90,
+            "maximum": 90,
+            "nullable": true,
+            "description": "WGS84 latitude in degrees. Zero is valid. Supply both finite numbers or clear both with null."
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -180,
+            "maximum": 180,
+            "nullable": true,
+            "description": "WGS84 longitude in degrees. Zero is valid. Supply both finite numbers or clear both with null."
+          },
+          "location_source": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "postcode",
+              "manual",
+              null
+            ],
+            "description": "postcode indicates a staff-accepted approximate centroid. manual indicates staff-confirmed coordinates. Null when there is no coordinate pair."
+          },
+          "location_confirmed": {
+            "type": "boolean",
+            "description": "Transport only. Must be true to save a non-null pair. Omit for ordinary updates."
+          },
+          "lookup_receipt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Short-lived signed proposal for this staff identity, postcode and exact coordinates. Required for postcode provenance."
+          },
+          "expected_location": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string",
+                "nullable": true,
+                "maxLength": 250,
+                "description": "Previously read address. Use the stored value for a removal."
+              },
+              "postcode": {
+                "type": "string",
+                "nullable": true,
+                "description": "Previously read UK unit postcode. Use the stored value for a removal."
+              },
+              "latitude": {
+                "type": "number",
+                "format": "double",
+                "minimum": -90,
+                "maximum": 90,
+                "nullable": true
+              },
+              "longitude": {
+                "type": "number",
+                "format": "double",
+                "minimum": -180,
+                "maximum": 180,
+                "nullable": true
+              },
+              "location_source": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "postcode",
+                  "manual",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "address",
+              "postcode"
+            ],
+            "description": "Previous geographical state, supplied only on a coordinate update. A replacement requires exactly address and postcode. Removing a stored pair requires all five fields, copied exactly from the reviewed centre representation, including nulls. Flask checks them under the write lock. A missing required or malformed precondition returns 400 invalid_request; a well-formed mismatch returns 409 stale_location."
           }
         },
-        "description": "Partial update of a non-archived open or closed centre. Omitted fields remain unchanged. Capacity must not fall below all active bookings. No-op updates create no audit event. Concurrent metadata edits use partial-update, last-write-wins semantics."
+        "description": "Partial update of a non-archived open or closed centre. Omitted fields remain unchanged. Capacity must not fall below all active bookings. No-op updates create no audit event. Concurrent metadata edits use partial-update, last-write-wins semantics. Save coordinates as an explicitly confirmed pair with a source. Postcode provenance requires a matching current postcode and lookup receipt. Confirm corrected coordinates as manual. Changing the normalised address or postcode clears existing coordinates and source unless confirmed replacements are supplied. Send both coordinates as null and the full expected_location to remove a stored pair. A clear without expected_location is accepted only if the centre already has no coordinates. A supplied snapshot is always checked, including after another writer has cleared the pair. A source-only change is invalid.",
+        "oneOf": [
+          {
+            "title": "Metadata update",
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "latitude"
+                  ]
+                },
+                {
+                  "required": [
+                    "longitude"
+                  ]
+                },
+                {
+                  "required": [
+                    "location_source"
+                  ]
+                },
+                {
+                  "required": [
+                    "location_confirmed"
+                  ]
+                },
+                {
+                  "required": [
+                    "lookup_receipt"
+                  ]
+                },
+                {
+                  "required": [
+                    "expected_location"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "title": "Set confirmed coordinates",
+            "required": [
+              "latitude",
+              "longitude",
+              "location_source",
+              "location_confirmed",
+              "expected_location"
+            ],
+            "properties": {
+              "latitude": {
+                "type": "number"
+              },
+              "longitude": {
+                "type": "number"
+              },
+              "location_confirmed": {
+                "enum": [
+                  true
+                ]
+              },
+              "expected_location": {
+                "maxProperties": 2
+              }
+            },
+            "oneOf": [
+              {
+                "properties": {
+                  "location_source": {
+                    "enum": [
+                      "manual"
+                    ]
+                  }
+                },
+                "not": {
+                  "required": [
+                    "lookup_receipt"
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "location_source": {
+                    "enum": [
+                      "postcode"
+                    ]
+                  }
+                },
+                "required": [
+                  "lookup_receipt"
+                ]
+              }
+            ]
+          },
+          {
+            "title": "Clear coordinates",
+            "required": [
+              "latitude",
+              "longitude"
+            ],
+            "properties": {
+              "latitude": {
+                "enum": [
+                  null
+                ]
+              },
+              "longitude": {
+                "enum": [
+                  null
+                ]
+              },
+              "location_source": {
+                "enum": [
+                  null
+                ]
+              },
+              "expected_location": {
+                "required": [
+                  "latitude",
+                  "longitude",
+                  "location_source"
+                ],
+                "oneOf": [
+                  {
+                    "properties": {
+                      "latitude": {
+                        "enum": [
+                          null
+                        ]
+                      },
+                      "longitude": {
+                        "enum": [
+                          null
+                        ]
+                      },
+                      "location_source": {
+                        "enum": [
+                          null
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "latitude": {
+                        "type": "number"
+                      },
+                      "longitude": {
+                        "type": "number"
+                      },
+                      "location_source": {
+                        "type": "string"
+                      }
+                    },
+                    "not": {
+                      "properties": {
+                        "location_source": {
+                          "enum": [
+                            "postcode"
+                          ]
+                        },
+                        "postcode": {
+                          "enum": [
+                            null
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "location_confirmed"
+                  ]
+                },
+                {
+                  "required": [
+                    "lookup_receipt"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
       },
       "EmptyCentreAction": {
         "type": "object",
@@ -6055,6 +6652,67 @@
           }
         },
         "description": "Closes an open flag. The server records the staff identity, the time and the request's current description_revision; the client does not send them."
+      },
+      "PostcodeLookup": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "postcode": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Full UK unit postcode, for example BL3 5AB. Supply at most 32 ASCII characters, including spaces; GIR 0AA is supported.",
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "postcode"
+        ]
+      },
+      "ProposedCentreLocation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "postcode": {
+            "type": "string",
+            "nullable": false,
+            "description": "Canonical full UK unit postcode of the validated provider result."
+          },
+          "latitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -90,
+            "maximum": 90,
+            "nullable": false,
+            "description": "Finite WGS84 latitude of the postcode centroid, in degrees."
+          },
+          "longitude": {
+            "type": "number",
+            "format": "double",
+            "minimum": -180,
+            "maximum": 180,
+            "nullable": false,
+            "description": "Finite WGS84 longitude of the postcode centroid, in degrees."
+          },
+          "location_source": {
+            "type": "string",
+            "enum": [
+              "postcode"
+            ]
+          },
+          "lookup_receipt": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Short-lived signed proposal for this staff identity, postcode and exact coordinates. Required for postcode provenance."
+          }
+        },
+        "required": [
+          "postcode",
+          "latitude",
+          "longitude",
+          "location_source",
+          "lookup_receipt"
+        ],
+        "description": "Proposal only. Lookup makes no database or audit change. A postcode centroid may be distant from the building entrance."
       }
     },
     "responses": {

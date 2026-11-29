@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Centre map - HeatShield{% endblock %}
+{% block header_label %}Cooling centres{% endblock %}
+{% block header_title %}Centre map{% endblock %}
+{% block header_description %}View cooling centre locations and availability.{% endblock %}
+{% block content %}
+<nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Centre views">
+    <a class="btn btn-outline-primary" href="{% url 'centres' %}">List</a>
+    <a class="btn btn-primary" href="{% url 'centre-map' %}" aria-current="page">Map</a>
+</nav>
+{% if error %}<p class="alert alert-warning" role="alert">{{ error }}</p>{% else %}
+{% if map_frame %}
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2" aria-label="Centre status key">
+        <span class="request-badge centre-status-open">Open &middot; places available</span>
+        <span class="request-badge centre-status-full">Full</span>
+        <span class="request-badge centre-status-closed">Closed</span>
+        <a class="ms-sm-auto" href="#centre-map-list">Skip to centre list</a>
+    </div>
+    <iframe id="centre-map-frame" class="centre-workspace-map w-100 border rounded mb-3" title="Interactive cooling centre map" height="420" sandbox="allow-scripts" referrerpolicy="origin" srcdoc="{{ map_frame|force_escape }}"></iframe>
+    <script defer src="{% static 'config/centre-map-selection.js' %}"></script>
+{% elif has_markers %}<p class="form-text">The interactive map is unavailable. Use the links below to view individual centres.</p>
+{% else %}<p class="form-text">No centre locations are available for the map.</p>{% endif %}
+<h2 class="h4" id="centre-map-list" tabindex="-1">Current centres</h2>
+<div class="row g-3">{% for centre in centres %}<div class="col-12 col-md-6"><article class="card request-card h-100"><div class="card-body">
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+        <h3 class="h5 mb-0">{{ centre.name }}</h3>
+        <span class="request-badge {% if not centre.is_open %}centre-status-closed{% elif not centre.available_places %}centre-status-full{% else %}centre-status-open{% endif %}">{{ centre.map_status }}</span>
+    </div>
+    <p>{{ centre.available_places }} of {{ centre.capacity }} places available<br>Opening hours: {{ centre.opening_hours|default:"Not provided" }}</p>
+    {% include "centre_location_links.html" %}
+</div></article></div>{% empty %}<p>No cooling centres have been added yet.</p>{% endfor %}</div>
+{% endif %}
+{% endblock %}

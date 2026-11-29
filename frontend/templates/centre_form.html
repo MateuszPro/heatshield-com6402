@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}{% if editing %}Edit centre{% else %}Add centre{% endif %} - HeatShield{% endblock %}
 {% block header_label %}Cooling centres{% endblock %}
 {% block header_title %}{% if editing %}Edit centre{% else %}Add centre{% endif %}{% endblock %}
@@ -10,8 +11,9 @@
         {% if error %}<div class="alert alert-warning" role="alert">{{ error }}</div>{% endif %}
         {% if form %}
         <p class="text-secondary">Opening hours are informational. They do not close or reopen a centre. Leave both times blank to clear them.</p>
-        <form method="post">
+        <form method="post" data-centre-location-form>
             {% csrf_token %}
+            <button hidden type="submit" name="action" value="save_centre" tabindex="-1">Save centre</button>
             {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
             <div class="row g-3">
             {% for field in form %}
@@ -24,12 +26,75 @@
                 {% endif %}
             {% endfor %}
             </div>
+            <fieldset class="mt-4">
+                <legend class="h5">Centre location</legend>
+                {{ location_form.location_mode }}{{ location_form.proposal }}{{ location_form.confirmed_preview }}{{ location_form.removal }}
+                <p class="form-text">Location is optional. A change to the address or postcode clears the saved map location unless you confirm a replacement.</p>
+                {% if location_form.non_field_errors %}<div class="alert alert-warning" role="alert">{{ location_form.non_field_errors }}</div>{% endif %}
+                {% if lookup_error %}<p class="alert alert-warning" role="alert">{{ lookup_error }}</p>{% endif %}
+                {% if location_notice %}<p class="alert alert-info" role="status">{{ location_notice }}</p>{% endif %}
+                <div class="mb-3">{{ location_form.address.label_tag }} {{ location_form.address }} {{ location_form.address.errors }}</div>
+                <div class="mb-3">{{ location_form.postcode.label_tag }} {{ location_form.postcode }} {{ location_form.postcode.errors }}</div>
+                {% if saved_location.search_url %}
+                    <p class="mb-2"><strong>Saved location</strong> · {{ saved_location.accuracy }}.
+                        <a href="{{ saved_location.search_url }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">View saved location on Google Maps</a>
+                    </p>
+                {% endif %}
+                {% if location_form.location_mode.value == 'clear' %}
+                    <div class="alert alert-warning" role="status" data-location-removal>The saved map location will be removed when you save the centre.
+                        <button class="btn btn-link" type="submit" name="action" value="cancel_preview" formnovalidate>Keep saved location</button>
+                    </div>
+                {% endif %}
+                <div class="d-flex gap-2 flex-wrap mb-3">
+                    <button class="btn btn-outline-primary" type="submit" name="action" value="lookup" formnovalidate>{% if preview or saved_location.search_url %}Find location again{% else %}Find location{% endif %}</button>
+                    {% if saved_location.search_url and location_form.location_mode.value != 'clear' and not preview %}
+                        <button class="btn btn-outline-danger" type="submit" name="action" value="remove_location" formnovalidate>Remove saved location</button>
+                    {% endif %}
+                </div>
+                <p role="status" data-location-notice></p>
+                {% if preview %}
+                    <div class="card p-3 mb-3" data-location-preview>
+                        <p class="mb-1" role="status"><strong>{% if preview_confirmed %}Location confirmed{% elif location_found %}Location found{% else %}Location preview{% endif %}</strong></p>
+                        {% if preview_confirmed %}
+                            <p>Save the centre to apply this location.</p>
+                        {% elif preview.approximate %}
+                            <p>Please check the approximate location before saving.</p>
+                        {% else %}
+                            <p>Please check the corrected location before saving.</p>
+                        {% endif %}
+                        <p class="form-text mb-2">Last preview: {{ preview.label }}.{% if preview.approximate %} The postcode location may differ from the building entrance.{% endif %}</p>
+                        {% if preview.frame %}
+                            <iframe class="w-100 border rounded mb-2" title="{{ preview.label }} preview" height="225" sandbox="allow-scripts" referrerpolicy="origin" srcdoc="{{ preview.frame|force_escape }}"></iframe>
+                        {% else %}
+                            <p class="form-text">Map preview unavailable. You can check this location on Google Maps.</p>
+                        {% endif %}
+                        <p><a href="{{ preview.search_url }}" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank">Preview on Google Maps</a></p>
+                        {% if not preview_confirmed %}
+                            <div class="form-check mb-2">{{ location_form.location_confirmed }} {{ location_form.location_confirmed.label_tag }} {{ location_form.location_confirmed.errors }}</div>
+                        {% endif %}
+                        <div class="d-flex flex-wrap gap-2">
+                            {% if not preview_confirmed %}<button class="btn btn-primary" type="submit" name="action" value="confirm_location" formnovalidate>Confirm location</button>{% endif %}
+                            <button class="btn btn-outline-secondary" type="submit" name="action" value="cancel_preview" formnovalidate>Discard preview</button>
+                        </div>
+                    </div>
+                {% endif %}
+                <details class="mb-3"{% if advanced_open or location_form.latitude.errors or location_form.longitude.errors %} open{% endif %}>
+                    <summary>Advanced location settings</summary>
+                    <p class="form-text">To place the marker yourself, enter both coordinates in decimal degrees and select Correct location. Check the updated preview before confirming.</p>
+                    <div class="row g-2 mb-2">
+                        <div class="col-12 col-md-6">{{ location_form.latitude.label_tag }} {{ location_form.latitude }} {{ location_form.latitude.errors }}</div>
+                        <div class="col-12 col-md-6">{{ location_form.longitude.label_tag }} {{ location_form.longitude }} {{ location_form.longitude.errors }}</div>
+                    </div>
+                    <button class="btn btn-outline-primary" type="submit" name="action" value="correct" formnovalidate>Correct location</button>
+                </details>
+            </fieldset>
             <div class="d-flex flex-wrap gap-2 mt-4">
-                <button class="btn btn-primary" type="submit">{% if editing %}Save centre{% else %}Create centre{% endif %}</button>
+                <button class="btn btn-primary" type="submit" name="action" value="save_centre">{% if editing %}Save centre{% else %}Create centre{% endif %}</button>
                 <a class="btn btn-outline-secondary" href="{% url 'centres' %}">Cancel</a>
             </div>
         </form>
         {% endif %}
     </div></section>
 </div></div>
+<script defer src="{% static 'config/centre-location-form.js' %}"></script>
 {% endblock %}

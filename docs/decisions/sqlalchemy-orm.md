@@ -212,15 +212,28 @@ nullable centre archival timestamp with a single `ALTER TABLE`. Historical centr
 have a NULL timestamp. Emergency history, request revisions, bookings, indexes,
 triggers and sequence values remain in place. Schema validation, integrity checks
 and the revision update share the same write transaction.
+`hs_0007` extends the complete frozen archival schema with nullable geographical
+fields. SQLite checks the canonical UK unit postcode, including the allowed
+letters in each position and the `GIR 0AA` exception. Stored addresses must
+already be trimmed at both ends using the application's whitespace rules,
+including tabs and Unicode spaces. Interior spacing is preserved.
+SQLite also checks coordinate storage and inclusive ranges, pair completeness
+and source consistency, including a postcode for a postcode-derived pair. The
+location source describes the staff-confirmed provenance. A missing pair remains
+NULL rather than a guessed location. Historical values, storage classes,
+relationships, indexes, triggers, sequence and user version must survive the
+transaction. Recovery uses a verified backup because dropping these columns
+would discard locations entered after the upgrade.
+
 Alembic upgrades run before Flask is started, and future schema changes have
 separate reviewed revisions. `render_as_batch=True` supports SQLite migration
 operations that need a table-copy procedure.
 
 An existing SQLAlchemy database without migration metadata can be registered
 only after a full schema/integrity check using `scripts.stamp_current_schema`.
-It recognises the exact frozen `hs_0001` through `hs_0006`
+It recognises the exact frozen `hs_0001` through `hs_0007`
 schemas and registers each at its own revision. These definitions are independent
-of current ORM metadata; a recognised current schema is registered at `hs_0006`.
+of current ORM metadata; a recognised current schema is registered at `hs_0007`.
 Registration adds only migration metadata; it does not convert hours or add
 indexes or constraints. It first checks a consistent read-only snapshot,
 then rechecks the schema, integrity and foreign keys under the same

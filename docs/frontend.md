@@ -129,7 +129,7 @@ when the form opened and sends only changed fields. The snapshot is bound to the
 centre ID and expires after an hour; an invalid/expired form must be reloaded.
 It is not an optimistic lock: edits to different fields preserve omitted values,
 while concurrent edits to the same field retain the API's last-write-wins
-behaviour. An unchanged form sends no empty PATCH and creates no audit event.
+behaviour for ordinary metadata. Coordinate replacements additionally check the saved location context. An unchanged form sends no empty PATCH and creates no audit event.
 
 Reopening and archival have explicit CSRF-protected confirmation pages. Reopening
 explains that reassignment flags stay unchanged and no bookings are moved or
@@ -159,6 +159,219 @@ No business database is accessed directly by the Django interface. Existing
 booking/reassignment panels, occupancy indicators and shared visual design are
 preserved. Browser demonstration and the complete regression suites remain
 separate verification activities.
+
+## Centre locations and maps
+
+Enter the street address and postcode, then choose **Find location**. The
+preview shows an approximate position, which can differ from the building
+entrance. Check the marker or open the Google Maps link. To move the pin,
+open **Advanced location settings**, enter both coordinates and preview the
+correction. Tick **I confirm this location is correct** and choose
+**Confirm location**. Save the centre to apply the confirmed position.
+Looking up or previewing a position leaves the stored centre unchanged.
+
+Editing the address or postcode invalidates the previous preview. Changing
+either coordinate requires reviewing the corrected position before confirming
+it. Staff can cancel an unsaved preview and keep the saved location, or
+deliberately remove the saved location and save the change. Changing the
+address or postcode on save still clears an old position unless staff confirm
+its replacement. If another staff member moves or clears the saved point
+before removal completes, the save reports a conflict. Reload the centre and
+review the current location before deciding whether to remove it.
+
+The same form actions work with JavaScript disabled. The Google Maps link
+remains available when a preview cannot load. A postcode lookup failure
+still permits saving the address and postcode or previewing a manual location.
+
+Both the list and map workspace require booking-read membership. The textual
+list remains available when the map cannot load. Centres with valid positions
+offer an on-demand card preview, a Google Maps search link and directions
+to the centre. If one centre has malformed location data, its card marks the
+location as unavailable and omits the links and marker. Its status, occupancy
+and availability remain visible, and staff can still book or reassign places.
+A malformed operational response still prevents the list from being used.
+Google chooses the origin after staff open directions. HeatShield does not access
+browser geolocation. [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started).
+
+### Configure and run Google Maps locally
+
+Use the team-supplied feature checkout, or an integrated release containing
+the centre location feature and migration `hs_0007`.
+Each person can use their own Python environment, two persistent local SQLite
+databases and a fictional staff login. The interactive map needs JavaScript
+and network access to Google. Live postcode lookup needs network access from
+Flask to Postcodes.io. The application already includes the map loader.
+
+#### Choose a browser key
+
+| Option | How to set it up |
+| --- | --- |
+| Personal Demo Key | Sign in with an eligible personal Google Account, open Google's guide, choose **Get a Demo Key** and accept the demo terms. Place the resulting key in your private `.env`. This evaluation option supports maps and markers without entering billing information. Google Workspace accounts are ineligible and location restrictions apply. Use `DEMO_MAP_ID` for this prototype. [Google's Demo Key guide](https://developers.google.com/maps/documentation/javascript/demo-key) · [Demo Project terms](https://cloud.google.com/terms/maps-platform/demo-project-terms) |
+| Authorised shared team key | Ask the university or team project owner to authorise this assessment, the people using the key and the exact Django origins. Obtain the restricted browser key and JavaScript map ID through the owner's approved private channel. Use your own HeatShield staff login. The owner retains control of access, quotas, billing and revocation. If demo credentials are offered, the owner must also check the Demo Project terms for the intended use. [Maps Platform terms](https://cloud.google.com/maps-platform/terms) · [Key security guidance](https://developers.google.com/maps/api-security-best-practices) |
+| Standard Google Cloud key | In an authorised billing-enabled project, enable **Maps JavaScript API** and create an API key under **APIs & Services → Credentials**. Set **Application restrictions → Websites** and **API restrictions → Restrict key → Maps JavaScript API**. Under **Google Maps Platform → Map Management**, create a map ID of type **JavaScript** and copy its ID. Use a dedicated development key and configure quotas before testing. Standard usage can incur charges. [API setup](https://developers.google.com/maps/documentation/javascript/get-api-key) · [Create a map ID](https://developers.google.com/maps/documentation/javascript/map-ids/get-map-id) |
+
+For a website-restricted key, allow `http://127.0.0.1:8000` if you follow
+the commands below. Add `http://localhost:8000` separately only if you
+also use that address. HeatShield requests origin-only authorisation, so
+match the scheme, hostname and port of the **Django page** without a route
+such as `/centres/map/`. The public test map ID `DEMO_MAP_ID` can also be
+used with a standard key during development. The key authorises API use;
+the map ID enables features including advanced markers.
+[Google's loader options](https://developers.google.com/maps/documentation/javascript/load-maps-js-api) · [Advanced marker requirements](https://developers.google.com/maps/documentation/javascript/advanced-markers/start)
+
+#### Configure the checkout
+
+1. From the repository root, create and activate a Python 3.12 virtual
+   environment. On Windows use `py -3.12 -m venv .venv`, then
+   `source .venv/Scripts/activate` in Git Bash or
+   `.\.venv\Scripts\Activate.ps1` in PowerShell. On macOS or Linux use
+   `python3.12 -m venv .venv` and `source .venv/bin/activate`.
+2. Install the pinned dependencies in that environment:
+
+   ```text
+   python -m pip install -r requirements-bootstrap.txt
+   python -m pip install -r requirements.txt
+   ```
+
+3. For a **fresh checkout**, the following command creates a private root
+   `.env` from the example and replaces both signing placeholders with
+   independent random values without displaying them. It refuses to overwrite
+   an existing file. If you already have a `.env`, retain it and edit only
+   the required local settings.
+
+   ```text
+   python -c "from pathlib import Path
+   from secrets import token_urlsafe
+   import os
+   os.umask(0o077)
+   template = Path('.env.example').read_text(encoding='utf-8')
+   for placeholder in ('replace-with-a-unique-django-secret', 'replace-with-a-separate-shared-api-secret'):
+       template = template.replace(placeholder, token_urlsafe(48))
+   with Path('.env').open('x', encoding='utf-8') as config_file:
+       config_file.write(template)"
+   ```
+
+4. Edit the three entries **in that root `.env`**. Enter your authorised
+   browser key after `HEATSHIELD_GOOGLE_MAPS_API_KEY=`. For a project-specific map ID,
+   replace `DEMO_MAP_ID` with that JavaScript map ID.
+
+   ```dotenv
+   HEATSHIELD_MAPS_ENABLED=1
+   HEATSHIELD_GOOGLE_MAPS_API_KEY=
+   HEATSHIELD_GOOGLE_MAPS_MAP_ID=DEMO_MAP_ID
+   ```
+
+Keep the example's local defaults for these instructions:
+`DJANGO_DEBUG=true` for development static files,
+`DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost`,
+`HEATSHIELD_FLASK_API_URL=http://127.0.0.1:5000` and
+`DJANGO_DATABASE_PATH=instance/heatshield-django-demo.sqlite3`.
+Use a normal shell without inherited test overrides or
+`PYTHON_DOTENV_DISABLED=1`. Django loads the root `.env` during settings
+initialisation. An already exported variable takes precedence. Restart Django
+after editing the file. Browser keys are visible to the browser when used;
+keep real values out of Git, shared patches, screenshots and diagnostics.
+
+#### Initialise the databases and start both servers
+
+Run these commands once from the root of a fresh checkout, before starting
+Flask. Alembic and the default Flask factory select the same persistent
+business database when no database override is set. Django uses the
+separate staff database configured above. For an existing populated Flask
+database, follow the [backup and versioned upgrade procedure](../README.md#versioned-flask-database-migrations)
+first.
+
+```text
+python -c "from pathlib import Path; Path('instance').mkdir(exist_ok=True)"
+python -m alembic -c alembic.ini upgrade head
+python -m alembic -c alembic.ini current
+python frontend/manage.py migrate
+```
+
+For this feature revision, Alembic should report `hs_0007 (head)`. Create
+a fictional **local staff account** on first setup and choose its password
+at the prompt. On subsequent runs, reuse that account.
+
+```text
+python frontend/manage.py shell -c "from django.contrib.auth import get_user_model; from django.contrib.auth.models import Group; u=get_user_model().objects.create_user(username='map_reviewer', is_staff=True); u.groups.add(*(Group.objects.get_or_create(name='HeatShield '+n)[0] for n in ('Centre Managers','Booking Editors','Request Editors')))"
+python frontend/manage.py changepassword map_reviewer
+```
+
+An active staff member in `HeatShield Booking Viewers` can read the list and
+map (`bookings:read`). Adding `HeatShield Centre Managers` permits lookup,
+creation and location editing (`centres:write`). The example uses
+`HeatShield Booking Editors` for booking read/write, closure and reassignment,
+and `HeatShield Request Editors` to create fictional requests. Map access
+requires explicit group membership even for a Django superuser.
+
+Use two terminals at the repository root with the same virtual environment
+activated. Start Flask in terminal one:
+
+```text
+python -m flask --app backend.heatshield_api:create_app run --no-reload --host 127.0.0.1 --port 5000
+```
+
+In terminal two, check what normal Django startup loaded, then start Django:
+
+```text
+python frontend/manage.py check
+python frontend/manage.py shell -c "from django.conf import settings as s; from config.centre_locations import map_configuration; print('Maps enabled:', s.HEATSHIELD_MAPS_ENABLED, '| Key present:', bool(s.HEATSHIELD_GOOGLE_MAPS_API_KEY), '| Map ID present:', bool(s.HEATSHIELD_GOOGLE_MAPS_MAP_ID), '| Interactive configuration accepted:', bool(map_configuration()))"
+python frontend/manage.py runserver 127.0.0.1:8000 --noreload
+```
+
+The four indicators should be `True` for interactive testing. They confirm
+local configuration loading and syntax. The browser check below verifies
+provider authorisation and marker rendering. Open
+`http://127.0.0.1:5000/api/health`, then sign in at
+`http://127.0.0.1:8000/centres/` as `map_reviewer`.
+
+#### Manual location checks
+
+Use a fictional centre name such as **Assessment Hall**. For a repeatable
+live lookup, use the public venue postcode `SW7 2DD` from the Science Museum's
+visitor information. For the other two markers, use distinct fictional test
+points such as `51.5000, -0.1800` and `51.5040, -0.1720` so all three can be
+selected independently. [Science Museum visitor information](https://www.sciencemuseum.org.uk/visit)
+
+| Action | What to verify |
+| --- | --- |
+| Add a fictional centre with a positive capacity and no location. Edit it and select **Find location** using a public venue's full UK postcode. | The form shows **Location found**, an approximate marker and a Google Maps link. Another tab still shows the saved centre without a location. |
+| Confirm the preview and save. Open **Show map preview** on its card, then **View on Google Maps** and **Get directions**. | The card loads its marker on demand. The search and directions link to the saved centre. Directions specify only the destination. Capacity and availability are unchanged. |
+| Enter a different point under **Advanced location settings** and select **Correct location**. Then confirm and save. Separately change the postcode, discard a preview and remove a saved location. | The preview moves before confirmation. The saved manual point shows **Confirmed location**. Changing the postcode invalidates a previous confirmation. Discard leaves a previously saved point intact when its address and postcode are unchanged. Removal takes effect on save. |
+| Create three located centres: open with available places, open with capacity zero, and closed. Visit `/centres/map/`. | The workspace shows **Open**, **Full** and **Closed** markers. Select each marker, inspect its centre information and focus its directions link. Check keyboard navigation and a narrow viewport. An unlocated centre remains in the textual list; archived centres are absent from the operational workspace. |
+| In the root `.env`, set `HEATSHIELD_MAPS_ENABLED=0` and leave `HEATSHIELD_GOOGLE_MAPS_API_KEY=` empty. Restart Django in the same clean environment. | The startup check reports the flag, key presence and interactive configuration as `False`. Lookup and manual confirmation still work. Located centres retain their keyless Google Maps links, the workspace offers the textual list, and an open centre without a location can still receive a booking or reassignment. Restore your private settings and restart Django to resume interactive testing. |
+
+Use fictional centre details in evidence. Capture the rendered interface only.
+The first two steps verify the embedded form and card markers; successful
+postcode lookup or an external directions page alone does not verify the
+interactive provider.
+
+#### Troubleshooting the map
+
+| Symptom | Check and action |
+| --- | --- |
+| The configuration check reports `False` | Check the root `.env` for this checkout, the exact variable names and `HEATSHIELD_MAPS_ENABLED=1`. Supply both the browser key and a JavaScript map ID. A test shell can disable dotenv or override values, even with an empty setting. Start a fresh shell, activate the environment and restart Django. Use the boolean check above without printing settings. |
+| All indicators are true but Google rejects the credential | Check the provider's error **name**. For a standard key, confirm the key, billing, enabled Maps JavaScript API and API restriction in the owning project. For a referrer error, check the exact Django origin, including its port; `localhost` and `127.0.0.1` are separate hosts. [Google's error reference](https://developers.google.com/maps/documentation/javascript/error-messages) |
+| Maps stop after earlier successful use | A personal Demo Key can reach its daily limit; service resumes the following day. For a team or standard project, ask the owner to check usage and quotas before authorising changes. Use the textual list and external links meanwhile. [Demo Key limits](https://developers.google.com/maps/documentation/javascript/demo-key) |
+| The base map fails, or advanced markers are unavailable | Use a supported browser with JavaScript enabled. Check network access to Google and use `DEMO_MAP_ID` for local testing or the project's JavaScript map ID. The frame falls back if the provider fails to load, times out or reports that advanced markers are unavailable. [Advanced markers](https://developers.google.com/maps/documentation/javascript/advanced-markers/start) |
+| **Find location** fails while saved maps work | Check Flask health, the staff groups, the full postcode and Flask's connection to Postcodes.io. An unknown postcode or a provider outage still permits manual entry and saving the centre without a location. |
+
+The sandbox runs with an opaque origin. Some browser and referrer combinations
+may still be refused by the provider. Keep the frame CSP, `allow-scripts`
+sandbox and website/API restrictions in place. In that case record the
+fallback outcome and use the keyless links. Only approved centre display
+information enters the map frame. Resident records, session credentials and
+booking details stay outside it.
+
+To check a missing key independently of the off switch, leave the key blank,
+set `HEATSHIELD_MAPS_ENABLED=1` and restart Django. The enabled indicator
+should be `True` and interactive configuration accepted should be `False`.
+The same fallback should remain available.
+
+For deterministic checks, run `node --test tests/centre_map.test.cjs`. Run
+`python frontend/manage.py test config.tests_centre_location config.tests_centre_management`
+in the [isolated quality environment](../README.md#automated-quality-checks)
+with dotenv disabled, the map flag set to `0` and no exported Google key.
 
 ## Emergency review (US10c)
 
