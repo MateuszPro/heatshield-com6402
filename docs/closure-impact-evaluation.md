@@ -27,7 +27,7 @@ The script performs one warm-up per pure solver, Flask route and Django workspac
 
 ## Outcomes
 
-Metres in this table come from the private mathematical component on controlled fictional fixtures. The ordinary API independently rounds each known distance and the known-distance total to 100 metres, with halfway values rounding upwards. Staff see “Under 50 m” for a known value rounding to zero and a separate missing-location state for unknowns.
+Metres in this table come from the private mathematical component on controlled fictional fixtures. The ordinary API independently rounds each known distance and the known-distance total to 100 metres, with halfway values rounding upwards. Staff see the privacy-rounded distances converted to miles (mi), with two decimal places, “Under 0.04 mi” for a known value rounding to zero, and a separate missing-location state for unknowns. The internal measurements and the API contract remain in metres.
 
 | Profile | Bookings × centres | Free places | Flow | Allocated urgent/high/medium/low | Unknown SSAP / greedy | Total known metres SSAP / greedy |
 |---|---:|---:|---:|---|---:|---:|
@@ -39,7 +39,7 @@ Metres in this table come from the private mathematical component on controlled 
 | Max bookings and pairs, mixed | 128 × 16 | 90 | 90 | 32/32/26/0 | 77 / 77 | 25,456 / 153,727 |
 | Work boundary, all known | 115 × 14 | 114 | 114 | 29/29/29/27 | 0 / 0 | 940,964 / 1,120,968 |
 
-Every eligible resident can use any operational destination. Both algorithms therefore fill exactly the smaller of the eligible population and available places, with the same priority counts. Where places are scarce, the known booking populations can differ even when the number of known assignments is equal. A shorter aggregate for a different population cannot establish a percentage saving for the same journeys. The typical profile has the same known population in both plans. Its publicly rounded totals are about 176.4 km and 203.0 km, a displayed reduction of approximately 13%. The dense all-unknown profile illustrates why zero known metres and zero travel are different observations.
+Every eligible resident can use any operational destination. Both algorithms therefore fill exactly the smaller of the eligible population and available places, with the same priority counts. Where places are scarce, the known booking populations can differ even when the number of known assignments is equal. A shorter aggregate for a different population cannot establish a percentage saving for the same journeys. The typical profile has the same known population in both plans. Its publicly rounded totals are displayed as approximately 109.61 mi and 126.14 mi, a reduction of approximately 13%. The dense all-unknown profile illustrates why zero known metres and zero travel are different observations.
 
 ## Timing and operating envelope
 

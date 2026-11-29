@@ -52,8 +52,11 @@ def _percent(part, total):
 
 def _distance(metres):
     if metres == 0:
-        return "Under 50 m"
-    return f"≈ {metres // 1000}.{metres % 1000 // 100} km"
+        return "Under 0.04 mi"
+    # Convert only the public, privacy-rounded metres. An international mile is
+    # exactly 1,609,344 mm; two decimals preserve distinct 100 m rounding bins.
+    hundredths = (metres * 100_000 + 804_672) // 1_609_344
+    return f"≈ {hundredths // 100}.{hundredths % 100:02d} mi"
 
 
 def _known_total(plan):
@@ -70,7 +73,7 @@ def _known_mean(plan):
         return "Not applicable"
     # Derive a display estimate only from the public total, rounded again to 100 m.
     hundred_metres = (plan["approx_known_total_m"] + 50 * count) // (100 * count)
-    return "≈ 0.0 km" if not hundred_metres else _distance(100 * hundred_metres)
+    return _distance(100 * hundred_metres)
 
 
 def distance_comparison(optimised, greedy):
@@ -101,7 +104,7 @@ def distance_comparison(optimised, greedy):
             amount = f"Approximately {percent}%"
         return f"{amount} reduction in known distance in the optimised plan, using rounded totals."
     if best < baseline:
-        return "The optimised total is lower and rounds to under 50 m."
+        return "The optimised total is lower and is displayed as under 0.04 mi."
     return "The greedy plan has a lower displayed known-distance total."
 
 

@@ -147,6 +147,34 @@ class ChartTests(SimpleTestCase):
             geographical_plot(source, [{**dest, "position": None}])["markers"], []
         )
 
+    def test_distance_display_uses_privacy_rounded_miles(self):
+        for metres, expected in (
+            (0, "Under 0.04 mi"),
+            (100, "≈ 0.06 mi"),
+            (200, "≈ 0.12 mi"),
+            (5_500, "≈ 3.42 mi"),
+            (56_100, "≈ 34.86 mi"),
+            (70_000, "≈ 43.50 mi"),
+        ):
+            with self.subTest(metres=metres):
+                self.assertEqual(workspace._distance(metres), expected)
+        self.assertEqual(
+            workspace._known_total({"known_count": 0, "approx_known_total_m": 0}),
+            "No known distances",
+        )
+        self.assertEqual(
+            workspace._known_mean({"known_count": 0, "approx_known_total_m": 0}),
+            "Not applicable",
+        )
+        self.assertEqual(
+            workspace._known_mean({"known_count": 3, "approx_known_total_m": 100}),
+            "Under 0.04 mi",
+        )
+        self.assertEqual(
+            workspace._known_mean({"known_count": 2, "approx_known_total_m": 300}),
+            "≈ 0.12 mi",
+        )
+
     def test_public_distance_comparison_requires_matched_population_and_precision(self):
         data = example()
         opt, greedy = data["plans"].values()
@@ -158,6 +186,8 @@ class ChartTests(SimpleTestCase):
         self.assertIn("same", workspace.distance_comparison(opt, greedy).lower())
         greedy["approx_known_total_m"] = 400
         self.assertIn("50%", workspace.distance_comparison(opt, greedy))
+        opt["approx_known_total_m"] = 0
+        self.assertIn("under 0.04 mi", workspace.distance_comparison(opt, greedy))
         opt["approx_known_total_m"] = 39_900
         greedy["approx_known_total_m"] = 40_000
         self.assertIn("Less than 1%", workspace.distance_comparison(opt, greedy))
@@ -333,9 +363,43 @@ class WorkspaceTests(TestCase):
         result = self.client.get(self.url)
         self.assertContains(result, "Prospective closure")
         self.assertContains(result, "Currently flagged.")
-        self.assertContains(result, "Under 50 m")
+        self.assertContains(result, "Under 0.04 mi")
+        self.assertNotContains(result, "Under 50 m")
         self.assertNotContains(result, "Review location suitability")
         self.assertNotContains(result, "/centres/#reassignment-heading")
+
+    @patch("config.closure_impact.fetch_closure_impact")
+    def test_both_plans_display_miles_in_every_distance_component(self, fetch):
+        self.staff.groups.add(self.viewer, self.reader)
+        self.client.force_login(self.staff)
+        data = example()
+        for key, metres in (("ssap_v1", 56_100), ("greedy_v1", 70_000)):
+            plan = data["plans"][key]
+            plan["outcomes"][0].update(
+                distance_state="known", approx_distance_m=metres
+            )
+            plan.update(known_count=1, unknown_count=0, approx_known_total_m=metres)
+        fetch.return_value = data
+        result = self.client.get(self.url)
+        self.assertEqual(result.status_code, 200)
+        for panel, expected in zip(
+            result.context["panels"], ("≈ 34.86 mi", "≈ 43.50 mi"), strict=True
+        ):
+            self.assertEqual(panel["distance"], expected)
+            self.assertEqual(panel["mean"], expected)
+            self.assertEqual(panel["rows"][0]["distance"], expected)
+            self.assertContains(result, expected, count=4)
+        comparison = next(
+            row for row in result.context["comparison"]
+            if row["label"] == "Approximate known total"
+        )
+        self.assertEqual(comparison["left"], "≈ 34.86 mi")
+        self.assertEqual(comparison["right"], "≈ 43.50 mi")
+        self.assertContains(result, "approximate straight-line measures")
+        self.assertNotContains(result, " km")
+        self.assertNotContains(result, "Under 50 m")
+        self.assertEqual(data["plans"]["ssap_v1"]["approx_known_total_m"], 56_100)
+        self.assertEqual(data["plans"]["greedy_v1"]["approx_known_total_m"], 70_000)
 
     @patch("config.closure_impact.fetch_closure_impact")
     def test_validation_and_auth_failures_offer_recovery_without_retries(self, fetch):

@@ -87,7 +87,7 @@
                     {% if row.manual %}<small>Currently flagged.{% if can_move %} <a href="{% url 'centres' %}#reassignment-heading">Manual reassignment</a>{% endif %}</small>{% endif %}
                 </td></tr>{% endfor %}</tbody>
         </table></div>
-        <p class="ci-small">Distances are rounded to 100 m. Independently rounded totals can differ from the sum of displayed journeys. “Under 50 m” includes coincident positions.</p>
+        <p class="ci-small">Distances are privacy-rounded before conversion to miles and are approximate. Independently rounded totals can differ from the sum of displayed journeys. “Under 0.04 mi” includes values rounded to zero and coincident positions.</p>
         {% else %}<p>No affected bookings to inspect.</p>{% endif %}
     </div></section>
     <section class="card request-card ci-card" id="technical-{{ plan.key }}" tabindex="-1"><div class="card-body">
