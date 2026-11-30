@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
-from db_helpers import get_db
+from auth_helpers import staff_headers
+from db_helpers import database_state, get_db
 from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
@@ -128,6 +129,51 @@ def test_filter_bookings_by_centre_id(client, booking_records):
     assert [b["id"] for b in response.get_json()] == [booking["id"]]
 
 
+def test_status_filters_preserve_history_and_combine_with_existing_filters(
+    app, client, db_path, booking_records,
+):
+    first, second = booking_records
+    centre_id = first["centre_id"]
+    request_id = first["request_id"]
+    before = database_state(db_path)
+    places = client.get(f"/api/centres/{centre_id}").json["available_places"]
+
+    cancelled = client.patch(f"/api/bookings/{first['id']}", json={"status": "cancelled"})
+    assert cancelled.status_code == 200
+    assert client.get(f"/api/centres/{centre_id}").json["available_places"] == places + 1
+    after = database_state(db_path)
+    assert after["support_requests"] == before["support_requests"]
+    assert len(after["bookings"]) == len(before["bookings"])
+    new_audit = after["audit_logs"][len(before["audit_logs"]):]
+    assert [(row["action"], row["entity_id"]) for row in new_audit] == [("booking.cancelled", first["id"])]
+
+    # Keep both the cancelled row and its active replacement on the same request.
+    replacement = client.post("/api/bookings", json={"request_id": request_id, "centre_id": centre_id})
+    assert replacement.status_code == 201
+    assert client.post(f"/api/centres/{second['centre_id']}/close").status_code == 200
+    flagged = client.get(f"/api/bookings/{second['id']}").json
+    assert flagged["needs_reassignment"] is True
+
+    history, active = cancelled.json, replacement.json
+    snapshot = database_state(db_path)
+    reader = staff_headers(app, "synthetic-booking-reader", ["bookings:read"])
+    for filters, expected in (
+        ({}, [history, flagged, active]),
+        ({"status": "active"}, [flagged, active]),
+        ({"status": "cancelled"}, [history]),
+        ({"status": "active", "centre_id": centre_id}, [active]),
+        ({"status": "cancelled", "request_id": request_id}, [history]),
+        ({"status": "active", "needs_reassignment": "true"}, [flagged]),
+        ({"status": "active", "centre_id": centre_id, "request_id": request_id,
+          "needs_reassignment": "false"}, [active]),
+        ({"status": "cancelled", "centre_id": second["centre_id"]}, []),
+    ):
+        response = client.get("/api/bookings", query_string=filters, headers=reader)
+        assert response.status_code == 200, filters
+        assert response.json == expected, filters
+    assert database_state(db_path) == snapshot
+
+
 @pytest.mark.parametrize(
     "flag, expected_index",
     [
@@ -168,6 +214,12 @@ def test_filter_bookings_by_reassignment(
         "request_id=0",
         "needs_reassignment=maybe",
         "unknown=123",
+        "status=",
+        "status=ACTIVE",
+        "status=unknown",
+        "status=active%20",
+        "status=active&status=active",
+        "status=active%20OR%201%3D1",
     ],
 )
 def test_invalid_booking_filters_return_400(client, query):
@@ -176,7 +228,9 @@ def test_invalid_booking_filters_return_400(client, query):
     response = client.get(f"/api/bookings?{query}")
 
     assert response.status_code == 400
-    assert response.get_json()["error"]["code"] == "invalid_request"
+    assert response.get_json()["error"] == {
+        "code": "invalid_request", "message": "Invalid booking request or filter."
+    }
 
 
 def test_cancel_unknown_booking_returns_404(client):

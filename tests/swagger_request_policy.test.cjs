@@ -272,7 +272,7 @@ for (const [route, item] of Object.entries(specification.paths)) {
       query: parameters.filter(parameter => parameter.in === 'query').map(parameter => parameter.name) });
   }
 }
-for (const [method, route] of [
+for (const [method, route, body = ['GET', 'DELETE'].includes(method) ? undefined : '{}'] of [
   ['POST', '/api/centres/location/lookup'],
   ['POST', '/api/centres'], ['PATCH', '/api/centres/7'],
   ['POST', '/api/centres/7/reopen'], ['DELETE', '/api/centres/7'],
@@ -280,6 +280,9 @@ for (const [method, route] of [
   ['GET', '/api/requests/7/emergency-flags'], ['POST', '/api/emergency-flags/3/close'],
   ['GET', '/api/requests/7/location'], ['PATCH', '/api/requests/7/location'],
   ['GET', '/api/audit?action=booking.created&page=1'], ['GET', '/api/audit/7'],
+  ['GET', '/api/bookings?status=active&centre_id=2'],
+  ['PATCH', '/api/requests/7', '{"priority":"high","expected_request_updated_at":"2026-11-30T13:00:00+01:00"}'],
+  ['DELETE', '/api/requests/7?expected_request_updated_at=2026-11-30T13%3A00%3A00%2B01%3A00'],
 ]) {
   test(`real Swagger transport permits documented operation ${method} ${route}`, async () => {
     const apply = require(path.join(swaggerDirectory, 'request_policy.js')).createInterceptor(
@@ -287,11 +290,13 @@ for (const [method, route] of [
     let sends = 0;
     await transport({ url: route, method,
       headers: { Authorization: fictionalAuthorization, Cookie: 'fictional=value', 'Content-Type': 'application/json' },
-      body: method === 'GET' ? undefined : '{}', requestInterceptor: apply,
+      body, requestInterceptor: apply,
       userFetch: async (target, request) => {
         sends++;
         assert.equal(new URL(target, locationHref).origin, new URL(locationHref).origin);
+        assert.equal(new URL(target, locationHref).search, new URL(route, locationHref).search);
         assert.equal(request.method, method);
+        assert.equal(request.body, body);
         assert.equal(headerValue(request.headers, 'Authorization'), fictionalAuthorization);
         assert.equal(headerValue(request.headers, 'Cookie'), undefined);
         assert.equal(request.credentials, 'omit');

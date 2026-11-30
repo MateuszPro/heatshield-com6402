@@ -183,6 +183,53 @@ Creation returns HTTP 201 with a `Location` header. `PATCH /api/requests/{id}` a
 
 A request with an active booking cannot be deleted, changed from `cooling_space`, or marked `resolved`/`cancelled`; the API returns HTTP 409 `active_booking_conflict`. Cancel its booking first. Request creation does not produce an audit event; genuine request updates and deletion do.
 
+### Protecting a reviewed edit or deletion
+
+Both operations require `requests:write` and return `Cache-Control: no-store`,
+including on errors and the empty 204 deletion response. To protect a staff
+decision, retain the exact `updated_at` from the request initially shown on
+the edit or confirmation form. Send that value with the submission.
+
+```http
+PATCH /api/requests/12
+Content-Type: application/json
+
+{"priority":"high","expected_request_updated_at":"2026-11-30T13:00:00.000Z"}
+```
+
+```http
+DELETE /api/requests/12?expected_request_updated_at=2026-11-30T13%3A00%3A00.000Z
+```
+
+PATCH accepts the version as a JSON string alongside at least one editable
+field. Any query parameter on PATCH returns 400 `invalid_request`, including
+`expected_request_updated_at`. A bodyless DELETE accepts either no query
+parameters (an unversioned deletion) or exactly one `expected_request_updated_at`.
+A repeated, misspelled or extra parameter returns 400 `invalid_request` and
+leaves the request, emergency flags and audit history intact. Use the
+client's query encoder so spaces and literal `+` in historical versions
+survive transport. The opaque token accepts up to 128 Unicode characters,
+requires nonblank text and rejects NUL or invalid Unicode. An invalid token
+returns 400, including an explicit JSON null on PATCH or an empty query value
+on DELETE. The server preserves the exact spelling for comparison. A
+version-only PATCH returns 400.
+
+After authorisation and body-size checks, PATCH rejects query parameters and
+checks that the request exists before parsing its body. DELETE validates the
+path and query parameters before
+looking up the request. Within the write transaction, both reload the visible
+record, returning 404 if it is missing or deleted. A well-formed but stale
+version then returns 409 `request_changed`, including for an otherwise identical
+edit. With a matching version, the existing business rules apply. For deletion,
+an active booking takes precedence over an open emergency flag. A current-version
+no-op preserves the timestamp and audit history.
+
+On `request_changed`, keep the staff member's proposed changes available,
+reload the current record and ask them to review it again. Fetching a version
+immediately before submission or automatically retrying with a newer one would
+discard that protection. Clients that omit the control keep legacy behaviour.
+Their writes use the latest stored row and cannot detect an outdated form.
+
 ### Current support location
 
 Ordinary creation, list and detail representations retain the town/city and area.
@@ -399,7 +446,16 @@ Create a booking with:
 
 The request must be visible, categorised as `cooling_space` and have status `open` or `in_progress`. The centre must exist, be open and have a free place. The request must not already have an active booking. The service checks all conditions during its SQLite write transaction. Successful creation returns HTTP 201 and a `Location` header. Insufficient capacity, closed centres, duplicate active bookings and ineligible requests produce an appropriate HTTP 409 error; unknown resources produce 404.
 
-`GET /api/bookings` accepts `request_id`, `centre_id` and `needs_reassignment=true|false` filters. `PATCH /api/bookings/{id}` accepts **exactly** `{"status":"cancelled"}`. Cancellation frees the place, preserves the historical booking row and does not automatically change request status. Repeated cancellation does not write a second audit event.
+`GET /api/bookings` requires `bookings:read`. It accepts `request_id`,
+`centre_id`, `needs_reassignment=true|false` and `status=active|cancelled`.
+All supplied filters must match. For example, use
+`GET /api/bookings?centre_id=2&status=active` for current bookings at one centre
+or `GET /api/bookings?request_id=10&status=cancelled` for cancellation history.
+Omitting status includes both statuses. Results keep ascending booking-ID
+order. No matches return 200 with `[]`. An empty, unsupported or repeated
+status returns 400 `invalid_request`.
+
+`PATCH /api/bookings/{id}` accepts **exactly** `{"status":"cancelled"}`. Cancellation frees the place, preserves the historical booking row and does not automatically change request status. Repeated cancellation does not write a second audit event.
 
 `POST /api/centres/{id}/close` accepts no body or `{}`. It closes the centre and marks affected active bookings with `needs_reassignment=true`. Repeated closure is idempotent for non-archived centres.
 

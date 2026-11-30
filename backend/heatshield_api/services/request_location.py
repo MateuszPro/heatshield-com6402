@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from ..errors import ApplicationError
 from ..models import SupportRequest
+from ..request_validation import require_current_version
 from ..request_values import OPEN_REQUEST_STATUSES
 from .geocoding import GeocodingService
 
@@ -28,10 +29,11 @@ def lookup_position(postcode, *, allow_postcode_only):
 
 
 def require_editable_location(row, expected_version=None):
-    if expected_version is not None and row.updated_at != expected_version:
-        raise ApplicationError(
-            "request_changed", "The request changed. Reload it before editing.", 409
-        )
+    require_current_version(
+        row.updated_at,
+        expected_version,
+        "The request changed. Reload it before editing.",
+    )
     if row.status not in OPEN_REQUEST_STATUSES:
         raise ApplicationError(
             "request_closed", "A closed request's support location is read-only.", 409

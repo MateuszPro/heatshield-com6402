@@ -10,6 +10,7 @@ from ..models import Booking, SupportRequest
 from ..representations import request_location_response
 from ..request_validation import (
     LOCALITY_FIELDS, SEARCH_FIELDS, clean_location_edit, clean_request_filters, clean_request_values,
+    require_current_version,
 )
 from ..validation import is_valid_id, parse_path_id
 from .audit_service import PRIVATE_REQUEST_FIELDS
@@ -213,20 +214,22 @@ class RequestService:
             results = request_responses(session, rows)
             return {'count': len(results), 'results': results}
 
-    def update_request(self, request_id, data):
+    def update_request(self, request_id, data, *, expected_version=None):
         # The route checks existence before parsing the body, retaining precedence.
         # Validation precedes the write lock; the locked read refreshes current state.
         clean = clean_request_values(data)
         session = get_session()
         with transaction(session, write=True):
             row = require_request(session, request_id)
+            require_current_version(row.updated_at, expected_version)
             apply_request_changes(session, row, clean)
             return request_response(session, row)
 
-    def delete_request(self, request_id):
+    def delete_request(self, request_id, *, expected_version=None):
         session = get_session()
         with transaction(session, write=True):
             row = require_request(session, request_id)
+            require_current_version(row.updated_at, expected_version)
             if has_active_booking(session, row.id):
                 raise ApplicationError(
                     'active_booking_conflict',

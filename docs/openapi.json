@@ -810,7 +810,7 @@
           "Requests"
         ],
         "summary": "Update allowed support-request fields",
-        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable. Optional description can be updated or cleared; auditing records only its field name. Deleted requests return 404 and cannot be updated. Internal deleted_at cannot be supplied. US10c: a changed description increases `description_revision` and is checked again, and so is reopening a resolved or cancelled request; a match stores an open flag if none is open. Genuine changes to town_city or area on an already resolved or cancelled request return 409 request_closed.",
+        "description": "Requires `requests:write`. Re-reads the request under BEGIN IMMEDIATE. Genuine edits advance updated_at and record privacy-safe audit events atomically; no-op edits preserve timestamps and create no event. An active booking prevents moving away from cooling_space or changing status to resolved/cancelled. IDs and created_at are immutable. Optional description can be updated or cleared; auditing records only its field name. Deleted requests return 404 and cannot be updated. Internal deleted_at cannot be supplied. US10c: a changed description increases `description_revision` and is checked again, and so is reopening a resolved or cancelled request; a match stores an open flag if none is open. Genuine changes to town_city or area on an already resolved or cancelled request return 409 request_closed. PATCH accepts no query parameters. Supply the optional expected_request_updated_at only in the JSON body with an editable field. A stale version returns 409 request_changed before workflow conflicts or mutation. Omission retains legacy behaviour without stale-version protection. All responses from this operation carry Cache-Control: no-store.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -842,22 +842,25 @@
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
           "400": {
-            "description": "Invalid/empty body, unsupported field or invalid value.",
+            "description": "Invalid/empty body, unsupported field or invalid value. The version must be valid when supplied and at least one editable field is required. An unexpected query parameter, including expected_request_updated_at in the URL, returns 400 invalid_request.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 },
                 "examples": {
-                  "invalid_request": {
+                  "unexpected_query": {
                     "value": {
                       "error": {
                         "code": "invalid_request",
-                        "message": "Invalid request."
+                        "message": "Request updates accept no query parameters."
                       }
                     }
                   }
@@ -867,6 +870,9 @@
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
@@ -892,11 +898,14 @@
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
           "409": {
-            "description": "An active booking prevents the requested category/status change. US10c: changing the status to resolved or cancelled is also refused while the request has an open emergency flag, or when the same update adds emergency wording to the description. An already closed request's support locality is read-only (request_closed).",
+            "description": "An active booking prevents the requested category/status change. US10c: changing the status to resolved or cancelled is also refused while the request has an open emergency flag, or when the same update adds emergency wording to the description. An already closed request's support locality is read-only (request_closed). A supplied version must exactly match the stored updated_at. On a stale version, reload the request and review the change before resubmitting.",
             "content": {
               "application/json": {
                 "schema": {
@@ -918,6 +927,14 @@
                         "message": "This request has an open emergency flag. Escalate or dismiss the flag before closing the request."
                       }
                     }
+                  },
+                  "request_changed": {
+                    "value": {
+                      "error": {
+                        "code": "request_changed",
+                        "message": "The support request changed. Reload the current request."
+                      }
+                    }
                   }
                 }
               }
@@ -925,23 +942,26 @@
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/PrivateUnauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "$ref": "#/components/responses/PrivateForbidden"
           },
           "503": {
-            "$ref": "#/components/responses/AuthenticationUnavailable"
+            "$ref": "#/components/responses/PrivateAuthenticationUnavailable"
           },
           "500": {
-            "$ref": "#/components/responses/UnexpectedFailure"
+            "$ref": "#/components/responses/PrivateUnexpectedFailure"
           },
           "413": {
-            "$ref": "#/components/responses/RequestTooLarge"
+            "$ref": "#/components/responses/PrivateRequestTooLarge"
           }
         },
         "parameters": [
@@ -964,7 +984,8 @@
                 "$ref": "#/components/schemas/UpdateRequest"
               },
               "example": {
-                "priority": "high"
+                "priority": "high",
+                "expected_request_updated_at": "2026-11-22T10:00:00.123Z"
               }
             }
           }
@@ -976,7 +997,7 @@
           "Requests"
         ],
         "summary": "Soft-delete a support request",
-        "description": "Requires `requests:write`. Under BEGIN IMMEDIATE, re-reads the request and rejects any active booking without cancelling it. Sets an internal server-generated deleted_at and records one staff-attributed request.deleted event in the same transaction. Audit details contain only the deletion timestamp; audit failure rolls back deletion. The original request and booking/review history remain stored. Deleted requests disappear from ordinary retrieval, lists, searches, updates, duplicate candidates and review-history responses, and cannot receive new bookings. Repeating deletion returns 404 without another successful audit event. Deletion is separate from cancelled status. Send no request body; success has no response body.",
+        "description": "Requires `requests:write`. Under BEGIN IMMEDIATE, re-reads the request and rejects any active booking without cancelling it. Sets an internal server-generated deleted_at and records one staff-attributed request.deleted event in the same transaction. Audit details contain only the deletion timestamp; audit failure rolls back deletion. The original request and booking/review history remain stored. Deleted requests disappear from ordinary retrieval, lists, searches, updates, duplicate candidates and review-history responses, and cannot receive new bookings. Repeating deletion returns 404 without another successful audit event. Deletion is separate from cancelled status. Send no request body; success has no response body. A bodyless DELETE accepts either no query parameters (unversioned deletion) or exactly one expected_request_updated_at. An extra or misspelled key cannot trigger an unversioned deletion. A stale version returns 409 request_changed before workflow conflicts or mutation. Omission retains legacy behaviour without stale-version protection. All responses from this operation carry Cache-Control: no-store.",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -990,6 +1011,16 @@
               "$ref": "#/components/schemas/PathId"
             },
             "example": "12"
+          },
+          {
+            "name": "expected_request_updated_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RequestManagementVersion"
+            },
+            "description": "Supply once, URL-encoded, using the version displayed for deletion confirmation.",
+            "example": "2026-11-22T10:00:00.123Z"
           }
         ],
         "responses": {
@@ -998,22 +1029,25 @@
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
           "400": {
-            "description": "Malformed, zero or out-of-range request ID.",
+            "description": "Malformed, zero or out-of-range request ID. An unknown or repeated query parameter or an invalid version returns 400 invalid_request.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 },
                 "examples": {
-                  "invalid_request": {
+                  "unexpected_query": {
                     "value": {
                       "error": {
                         "code": "invalid_request",
-                        "message": "Invalid request."
+                        "message": "Unexpected query parameter for request deletion."
                       }
                     }
                   }
@@ -1023,6 +1057,9 @@
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
@@ -1048,11 +1085,14 @@
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
           "409": {
-            "description": "The request has an active booking; cancel it separately before deleting the request. No changes are saved. US10c: deletion is also refused while the request has an open emergency flag.",
+            "description": "The request has an active booking; cancel it separately before deleting the request. No changes are saved. US10c: deletion is also refused while the request has an open emergency flag. A supplied version must exactly match the stored updated_at. On a stale version, reload the request and review the change before resubmitting. Conflict precedence is stale reviewed version, active booking, then open emergency flag.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1074,6 +1114,14 @@
                         "message": "This request has an open emergency flag. Escalate or dismiss the flag before deleting the request."
                       }
                     }
+                  },
+                  "request_changed": {
+                    "value": {
+                      "error": {
+                        "code": "request_changed",
+                        "message": "The support request changed. Reload the current request."
+                      }
+                    }
                   }
                 }
               }
@@ -1081,23 +1129,26 @@
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
               }
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/PrivateUnauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "$ref": "#/components/responses/PrivateForbidden"
           },
           "503": {
-            "$ref": "#/components/responses/AuthenticationUnavailable"
+            "$ref": "#/components/responses/PrivateAuthenticationUnavailable"
           },
           "500": {
-            "$ref": "#/components/responses/UnexpectedFailure"
+            "$ref": "#/components/responses/PrivateUnexpectedFailure"
           },
           "413": {
-            "$ref": "#/components/responses/RequestTooLarge"
+            "$ref": "#/components/responses/PrivateRequestTooLarge"
           }
         }
       }
@@ -1953,7 +2004,7 @@
           "Bookings"
         ],
         "summary": "List and filter bookings",
-        "description": "Requires `bookings:read`. Returns matching active and cancelled bookings ordered by ID. Optional filters combine with AND; unknown/repeated query keys are rejected.",
+        "description": "Requires bookings:read. Returns a JSON array ordered by ascending booking ID. All supplied filters combine with AND. Omitting status includes active and cancelled bookings. Unknown or repeated query keys and invalid filter values return 400.",
         "x-required-permissions": [
           "bookings:read"
         ],
@@ -1999,7 +2050,7 @@
                     "value": {
                       "error": {
                         "code": "invalid_request",
-                        "message": "Invalid request."
+                        "message": "Invalid booking request or filter."
                       }
                     }
                   }
@@ -2059,6 +2110,20 @@
               ]
             },
             "example": "true"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Exact lowercase booking status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "cancelled"
+              ]
+            },
+            "example": "active"
           }
         ]
       },
@@ -6601,10 +6666,19 @@
           },
           "description": {
             "$ref": "#/components/schemas/DescriptionInput"
+          },
+          "expected_request_updated_at": {
+            "$ref": "#/components/schemas/RequestManagementVersion"
           }
         },
         "minProperties": 1,
-        "description": "Supply at least one allowed field. ID and created_at cannot be changed. Normalisation and validation match creation. Description may be cleared with null or blank text; omission preserves it."
+        "description": "Supply at least one allowed field. ID and created_at cannot be changed. Normalisation and validation match creation. Description may be cleared with null or blank text; omission preserves it. The optional expected_request_updated_at control requires at least one editable field and is never persisted.",
+        "not": {
+          "required": [
+            "expected_request_updated_at"
+          ],
+          "maxProperties": 1
+        }
       },
       "RequestList": {
         "type": "object",
@@ -8994,6 +9068,19 @@
             }
           }
         }
+      },
+      "RequestManagementVersion": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RequestVersion"
+          },
+          {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^(?:[^\\u0000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*$"
+          }
+        ],
+        "description": "Original updated_at displayed to staff. Pass nonblank, well-formed Unicode text unchanged, including any whitespace or timezone offset. The server compares exact strings inside the write transaction."
       }
     },
     "responses": {
@@ -9339,6 +9426,146 @@
             "schema": {
               "$ref": "#/components/schemas/Error"
             }
+          }
+        }
+      },
+      "PrivateUnauthenticated": {
+        "description": "Missing, invalid or expired staff authentication, invalid subject or malformed permissions claim.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "unauthenticated": {
+                "value": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "Staff authentication is required."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "PrivateForbidden": {
+        "description": "Valid staff token does not contain the required permission(s).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "forbidden": {
+                "value": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "You do not have permission for this action."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "PrivateAuthenticationUnavailable": {
+        "description": "Staff authentication is not configured, or SQLite reports verified SQLITE_BUSY contention (including extended BUSY codes). Database contention is classified by DBAPI numeric result code after rollback; SQLITE_LOCKED and unrelated failures are not automatically classified as temporary. No automatic retry is performed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "auth_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "auth_unavailable",
+                    "message": "Authentication is not configured."
+                  }
+                }
+              },
+              "database_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "database_unavailable",
+                    "message": "Database temporarily unavailable. Please try again."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "PrivateUnexpectedFailure": {
+        "description": "Unexpected internal failures return generic JSON without exception, SQL or private data. Transactional operations roll back before rendering; test exception propagation is preserved. Integrity violations, invalid SQL, read-only failures and programming errors remain internal failures.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "internal_error",
+                "message": "An internal error occurred."
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "PrivateRequestTooLarge": {
+        "description": "Authorised request body exceeds the configured byte limit (32,768 bytes by default). Authentication and permissions take precedence. Applies even when the operation ignores its body; no business changes or successful audit events are recorded. The exact byte boundary is allowed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "request_too_large",
+                "message": "Request body exceeds the configured size limit."
+              }
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
           }
         }
       }

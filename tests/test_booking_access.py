@@ -111,6 +111,7 @@ def booking_data(auth_app):
     [
         ("GET", "/api/centres", None),
         ("GET", "/api/bookings", None),
+        ("GET", "/api/bookings?status=active", None),
         ("GET", "/api/bookings/1", None),
         (
             "POST",
@@ -206,6 +207,7 @@ def test_malformed_token_is_rejected(auth_app, client):
     [
         ("GET", "/api/centres", ["bookings:write"], None),
         ("GET", "/api/bookings", ["bookings:write"], None),
+        ("GET", "/api/bookings?status=cancelled", ["bookings:write"], None),
         (
             "POST",
             "/api/bookings",
