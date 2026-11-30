@@ -39,6 +39,15 @@ class SupportPostcodeField(forms.CharField):
             raise forms.ValidationError("Enter a full UK postcode.") from error
 
 
+def validate_phone_number(value):
+    """Allow an optional leading +, spaces, brackets and hyphens."""
+    if not re.fullmatch(r"\+?[0-9 ()-]+", value) or not 7 <= sum(
+        character.isdigit() for character in value
+    ) <= 15:
+        raise forms.ValidationError("Enter a valid phone number with 7 to 15 digits.")
+    return value
+
+
 class SupportRequestForm(forms.Form):
     resident_name = forms.CharField(label="Resident name", max_length=100)
     phone_number = forms.CharField(label="Phone number", max_length=100)
@@ -79,14 +88,7 @@ class SupportRequestForm(forms.Form):
         return values
 
     def clean_phone_number(self):
-        value = self.cleaned_data["phone_number"]
-        if not re.fullmatch(r"\+?[0-9 ()-]+", value) or not 7 <= sum(
-            character.isdigit() for character in value
-        ) <= 15:
-            raise forms.ValidationError(
-                "Enter a valid phone number with 7 to 15 digits."
-            )
-        return value
+        return validate_phone_number(self.cleaned_data["phone_number"])
 
     def mark_invalid_fields(self):
         for name in self.errors:
@@ -95,6 +97,52 @@ class SupportRequestForm(forms.Form):
                     "aria-invalid": "true",
                     "aria-describedby": f"id_{name}_error",
                 })
+
+
+class RequestEditForm(forms.Form):
+    """Edit the resident-visible fields; status and location stay separate."""
+
+    resident_name = forms.CharField(label="Resident name", max_length=100)
+    phone_number = forms.CharField(label="Phone number", max_length=100)
+    description = forms.CharField(
+        label="Description", required=False, max_length=2000,
+        widget=forms.Textarea(attrs={"rows": 4}),
+    )
+    category = forms.ChoiceField(label="Support category", choices=CATEGORIES)
+    priority = forms.ChoiceField(label="Operational priority", choices=PRIORITIES)
+    expected_request_updated_at = forms.CharField(widget=forms.HiddenInput())
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            if isinstance(field.widget, forms.HiddenInput):
+                continue
+            field.widget.attrs["class"] = (
+                "form-select" if isinstance(field.widget, forms.Select)
+                else "form-control"
+            )
+        self.fields["phone_number"].widget.attrs["type"] = "tel"
+        if self.is_bound:
+            for name in self.errors:
+                if name in self.fields and not isinstance(
+                    self.fields[name].widget, forms.HiddenInput
+                ):
+                    self.fields[name].widget.attrs.update({
+                        "aria-invalid": "true",
+                        "aria-describedby": f"id_{name}_error",
+                    })
+
+    def clean_phone_number(self):
+        return validate_phone_number(self.cleaned_data["phone_number"])
+
+    def api_values(self):
+        return {
+            name: self.cleaned_data[name]
+            for name in (
+                "resident_name", "phone_number", "description", "category",
+                "priority",
+            )
+        }
 
 
 NO_CHANGE = ""

@@ -1,0 +1,102 @@
+{% extends "config/base.html" %}
+
+{% block title %}Edit request #{{ request_id }} · HeatShield{% endblock %}
+
+{% block header_label %}Support requests{% endblock %}
+{% block header_title %}Edit request #{{ request_id }}{% endblock %}
+{% block header_description %}Update the resident's details and operational priority.{% endblock %}
+{% block header_actions %}
+    <a class="btn btn-outline-secondary" href="{% url 'request-detail' request_id %}">Back to request</a>
+{% endblock %}
+
+{% block content %}
+{% if error %}
+    <div class="alert alert-danger" role="alert">{{ error }}</div>
+{% endif %}
+
+{% if conflict %}
+    <div class="alert alert-warning" role="alert">
+        <h2 class="h6">This request changed while you were editing</h2>
+        <p class="mb-2">{{ conflict_message }}</p>
+        <p class="mb-0">Your entries are still shown below. The version control now refers to the latest record.</p>
+    </div>
+    {% if latest %}
+        <section class="card request-card mb-4" aria-labelledby="latest-heading">
+            <div class="card-body p-4">
+                <h2 class="h5 mb-1" id="latest-heading">Latest stored information</h2>
+                <p class="text-secondary small mb-3">These are the current values saved in Flask. They differ from the version you opened.</p>
+                <dl class="row details-list mb-0">
+                    <dt class="col-sm-4">Resident</dt>
+                    <dd class="col-sm-8">{{ latest.resident_name }}</dd>
+                    <dt class="col-sm-4">Phone number</dt>
+                    <dd class="col-sm-8">{{ latest.phone_number }}</dd>
+                    <dt class="col-sm-4">Description</dt>
+                    <dd class="col-sm-8">{{ latest.description|default:"No description recorded" }}</dd>
+                    <dt class="col-sm-4">Category</dt>
+                    <dd class="col-sm-8">{{ latest.category_label }}</dd>
+                    <dt class="col-sm-4">Priority</dt>
+                    <dd class="col-sm-8">{{ latest.priority|title }}</dd>
+                    <dt class="col-sm-4">Status</dt>
+                    <dd class="col-sm-8">{{ latest.status_label }}</dd>
+                    <dt class="col-sm-4">Last updated</dt>
+                    <dd class="col-sm-8">{{ latest.updated_display|date:"j M Y, H:i"|default:"Not available" }}</dd>
+                </dl>
+            </div>
+        </section>
+    {% endif %}
+{% endif %}
+
+<section class="card request-card" aria-labelledby="edit-heading">
+    <div class="card-body p-4">
+        <h2 class="h5 mb-1" id="edit-heading">{% if conflict %}Your proposed changes (not saved){% else %}Request information{% endif %}</h2>
+        {% if conflict %}
+            <p class="text-secondary small mb-3">These are the values you entered. They have not been saved and will only be applied if you submit again after reviewing the latest information above.</p>
+        {% else %}
+            <p class="text-secondary small mb-3">These are the current values for this request.</p>
+        {% endif %}
+        {% if form.errors and not form.non_field_errors %}
+            <div class="alert alert-danger" role="alert">
+                <h3 class="h6">Check the following fields</h3>
+                <ul class="mb-0">
+                    {% for field in form %}
+                        {% if field.errors %}<li><a href="#{{ field.id_for_label }}">{{ field.label }}</a></li>{% endif %}
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+        {% for error in form.non_field_errors %}
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
+        {% endfor %}
+        <form method="post" action="{% url 'request-edit' request_id %}" novalidate>
+            {% csrf_token %}
+            {{ form.expected_request_updated_at }}
+            <div class="row g-3">
+                {% for field in form %}
+                    {% if field.name != "expected_request_updated_at" %}
+                        <div class="{% if field.name == 'description' %}col-12{% else %}col-12 col-md-6{% endif %}">
+                            <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required %} (optional){% endif %}</label>
+                            {{ field }}
+                            {% if field.name == 'phone_number' %}
+                                <div class="form-text">7 to 15 digits; spaces, brackets, hyphens and a leading + are allowed.</div>
+                            {% endif %}
+                            {% if field.name == 'description' %}
+                                <div class="form-text">Changing the description runs the emergency-language check again.</div>
+                            {% endif %}
+                            {% if field.errors %}
+                                <div class="text-danger" id="{{ field.id_for_label }}_error">
+                                    {% for error in field.errors %}<div>{{ error }}</div>{% endfor %}
+                                </div>
+                            {% endif %}
+                        </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+            <p class="text-secondary small mt-3 mb-0">Status and support location are managed separately from this form.</p>
+            <div class="d-flex flex-wrap gap-2 mt-4">
+                <button class="btn btn-primary" type="submit">Save changes</button>
+                <a class="btn btn-outline-secondary" href="{% url 'request-detail' request_id %}">Cancel</a>
+            </div>
+        </form>
+    </div>
+</section>
+{% endblock %}

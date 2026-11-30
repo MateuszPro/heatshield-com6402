@@ -1,0 +1,73 @@
+{% extends "config/base.html" %}
+
+{% block title %}Delete request #{{ request_id }} · HeatShield{% endblock %}
+
+{% block header_label %}Support requests{% endblock %}
+{% block header_title %}Delete request #{{ request_id }}{% endblock %}
+{% block header_description %}Remove this request from active lists while keeping its history.{% endblock %}
+{% block header_actions %}
+    <a class="btn btn-outline-secondary" href="{% url 'request-detail' request_id %}">Back to request</a>
+{% endblock %}
+
+{% block content %}
+{% if error %}
+    <div class="alert alert-danger" role="alert">{{ error }}</div>
+{% endif %}
+
+{% if conflict %}
+    <div class="alert alert-warning" role="alert">
+        <h2 class="h6">This request changed while you were reviewing it</h2>
+        <p class="mb-2">{{ conflict_message }}</p>
+        <p class="mb-0">The confirmation now refers to the latest version shown below.</p>
+    </div>
+{% endif %}
+
+{% if record %}
+    <div class="alert alert-warning" role="alert">
+        <h2 class="h6">Deleting a support request is a soft delete</h2>
+        <p class="mb-0">The request is hidden from lists, search, dashboard totals and reports. Its audit history,
+        duplicate-review history and any booking history are kept. This cannot be undone in the staff interface.</p>
+    </div>
+
+    <section class="card request-card" aria-labelledby="delete-summary-heading">
+        <div class="card-body p-4">
+            <h2 class="h5 mb-3" id="delete-summary-heading">Request summary</h2>
+            <dl class="row details-list mb-0">
+                <dt class="col-sm-4">Resident</dt>
+                <dd class="col-sm-8">{{ record.resident_name }}</dd>
+                <dt class="col-sm-4">Phone number</dt>
+                <dd class="col-sm-8">{{ record.phone_number }}</dd>
+                <dt class="col-sm-4">Description</dt>
+                <dd class="col-sm-8">{{ record.description|default:"No description recorded" }}</dd>
+                <dt class="col-sm-4">Category</dt>
+                <dd class="col-sm-8">{{ record.category_label }}</dd>
+                <dt class="col-sm-4">Priority</dt>
+                <dd class="col-sm-8">{{ record.priority|title }}</dd>
+                <dt class="col-sm-4">Status</dt>
+                <dd class="col-sm-8">{{ record.status_label }}</dd>
+                <dt class="col-sm-4">Area and town/city</dt>
+                <dd class="col-sm-8">{{ record.area }}, {{ record.town_city }}</dd>
+                <dt class="col-sm-4">Last updated</dt>
+                <dd class="col-sm-8">{{ record.updated_display|date:"j M Y, H:i"|default:"Not available" }}</dd>
+            </dl>
+            <p class="text-secondary small mt-3 mb-0">A request with an active booking or an open emergency flag cannot be deleted. Resolve those first.</p>
+
+            <form method="post" action="{% url 'request-delete' request_id %}" class="mt-4">
+                {% csrf_token %}
+                <input type="hidden" name="expected_request_updated_at" value="{{ record.updated_at }}">
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="confirm-delete-{{ request_id }}"
+                           name="confirm_delete" value="on" required>
+                    <label class="form-check-label" for="confirm-delete-{{ request_id }}">
+                        I understand this removes request #{{ request_id }} from active lists.
+                    </label>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button class="btn btn-outline-danger" type="submit">Delete request</button>
+                    <a class="btn btn-outline-secondary" href="{% url 'request-detail' request_id %}">Cancel</a>
+                </div>
+            </form>
+        </div>
+    </section>
+{% endif %}
+{% endblock %}

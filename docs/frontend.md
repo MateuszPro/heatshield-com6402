@@ -258,6 +258,47 @@ transport overhead. Other operations keep their existing timeout. Postcodes
 and approximate positions are private. The panel has no resident map, and staff
 should keep location details out of AI-visible free text.
 
+## Editing and deleting support requests
+
+Request editors see **Edit request** and **Delete request** on the support
+request detail page. Both actions require membership of
+`HeatShield Request Editors`; the views enforce this on every request, and
+superusers also need the group. Viewers keep read-only access. The detail page
+loads one record through `GET /api/requests/{id}`; it does not download the
+collection to find it.
+
+The edit form pre-fills the resident name, phone number, description, category
+and priority from the current record. Status and support location keep their
+existing separate workflows and are not changed by this form. Django validates
+the five fields before any API call, then sends `PATCH /api/requests/{id}` with
+those fields and the exact `expected_request_updated_at` displayed on the form.
+Flask remains authoritative for validation, audit history, emergency detection
+and business rules.
+
+If the request has changed since it was opened, Flask returns
+`409 request_changed`. Nothing is saved. Django shows the latest request
+information, keeps the staff member's proposed values in the form and updates
+the hidden version only for a new, explicit submission after review. It never
+retries with a fresh version automatically. An unchanged submission reports
+that no changes were made and does not write an audit event. A changed
+description runs the existing emergency-language assessment; a new open flag
+appears on the detail page exactly as it does for any other request.
+
+Deletion uses a separate confirmation page that explains the soft delete:
+the request disappears from lists, search, dashboard totals and reports, while
+its audit, duplicate-review and booking history are kept. Confirmation is
+required, the form is CSRF-protected and Django sends
+`DELETE /api/requests/{id}?expected_request_updated_at=...` with the reviewed
+version. Flask refuses deletion when the request has an active booking or an
+open emergency flag, and the page explains which limit applied. A stale deletion
+shows the latest record and asks for confirmation again; nothing is deleted and
+no write is retried.
+
+A timeout, server error or unreadable reply is treated as an uncertain outcome:
+Django refreshes the request instead of reporting success or retrying. Updated
+categories and deletions appear in the request list and dashboard on the next
+read because both are built from Flask data.
+
 ## Cooling centre lifecycle management
 
 The existing `/centres/` workspace includes **Current centres** and **Archived
