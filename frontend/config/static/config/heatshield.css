@@ -571,6 +571,8 @@ body.login-view footer { display: none; }
 .status-in_progress { color: #174779; background: #e4effa; }
 .status-resolved { color: #245c39; background: #e4f2e7; }
 .status-cancelled { color: #454e53; background: #e9edef; }
+.booking-status-active { color: #245c39; background: #e4f2e7; }
+.booking-status-cancelled { color: #454e53; background: #e9edef; }
 .priority-low { color: #384b50; background: #f2f5f4; border-color: #c9d6d1; }
 .priority-medium { color: #174e57; background: #e2f0f1; border-color: #b7d4d5; }
 .priority-high { color: #694200; background: #fff0cf; }
