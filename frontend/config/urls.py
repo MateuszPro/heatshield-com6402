@@ -14,6 +14,8 @@ from .audit import audit_detail, audit_list
 from .bookings import booking_detail, booking_list
 from .centre_maps import allocation_basemap
 from .closure_impact import closure_impact
+from .duplicate_review import duplicate_review_action
+from .report_export import export_report
 from .views import centre_map, cooling_centres, home, request_create, request_detail, request_list, centre_form, centre_action
 
 
@@ -37,6 +39,7 @@ urlpatterns = [
     ),
 
     path("", home, name="home"),
+    path("reports/export/", export_report, name="report-export"),
     path("audit/", audit_list, name="audit-list"),
     path("audit/<str:event_id>/", audit_detail, name="audit-detail"),
     path("requests/", request_list, name="request-list"),
@@ -46,6 +49,7 @@ urlpatterns = [
     path("requests/<int:request_id>/ai/", suggestion_action, name="suggestion-action"),
     path("bookings/", booking_list, name="booking-list"),
     path("bookings/<int:booking_id>/", booking_detail, name="booking-detail"),
+    path("requests/<int:request_id>/duplicate-reviews/", duplicate_review_action, name="duplicate-review-action"),
     path("centres/", cooling_centres, name="centres"),
     path("centres/map/", centre_map, name="centre-map"),
     path("maps/allocation-basemap/", allocation_basemap, name="allocation-basemap"),

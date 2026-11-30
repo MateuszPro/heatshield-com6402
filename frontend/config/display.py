@@ -14,13 +14,13 @@ def uk_timestamp(value):
     """Return a parsed API timestamp in UK local time, or None."""
     try:
         parsed = parse_datetime(value)
-    except ValueError:
-        parsed = None
-    if parsed is None:
+        if parsed is None:
+            return None
+        if timezone.is_naive(parsed):
+            parsed = timezone.make_aware(parsed, datetime_timezone.utc)
+        return parsed.astimezone(ZoneInfo("Europe/London"))
+    except (ValueError, OverflowError):
         return None
-    if timezone.is_naive(parsed):
-        parsed = timezone.make_aware(parsed, datetime_timezone.utc)
-    return parsed.astimezone(ZoneInfo("Europe/London"))
 
 
 def status_for_api_error(error):

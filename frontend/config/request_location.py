@@ -14,14 +14,25 @@ from .forms import SupportPostcodeField
 
 
 def private_location_responses(get_response):
-    """Apply the location and simulation policies to the final Django response."""
+    """Apply private response policies after Django has handled the request."""
 
     def middleware(request):
         response = get_response(request)
-        if request.path_info == "/audit" or request.path_info.startswith("/audit/"):
+        is_export = request.path_info in {"/reports/export", "/reports/export/"}
+        is_duplicate_action = request.path_info.startswith(
+            "/requests/"
+        ) and request.path_info.rstrip("/").endswith("/duplicate-reviews")
+        if (
+            is_export
+            or is_duplicate_action
+            or request.path_info == "/audit"
+            or request.path_info.startswith("/audit/")
+        ):
             # Also cover URL resolution, middleware redirects and access/CSRF errors.
             add_never_cache_headers(response)
             response.headers["Referrer-Policy"] = "no-referrer"
+            if is_export:
+                response.headers["X-Content-Type-Options"] = "nosniff"
             return response
         match = request.resolver_match
         if match is None and request.path_info.endswith("/closure-impact/"):

@@ -6,17 +6,24 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 
 | Component | Responsibility |
 | --- | --- |
-| Django (`frontend/`) | Staff login, dashboard showing demand by area and category, outstanding-request age and cooling-centre occupancy, request creation, list and search, request details and status updates, centre lifecycle management, availability and booking form |
+| Django (`frontend/`) | Staff login, dashboard showing demand, outstanding-request age and cooling-centre occupancy, CSV/JSON summary downloads, request creation and search, request details and status updates, centre lifecycle management, availability and booking form |
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre lifecycle and booking reassignment, emergency flags and staff decisions, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
 | OpenAPI (`docs/openapi.json`) | Machine-readable contract for 36 implemented API operations |
 | GitHub Actions | Python 3.12 linting, security, dependency, backend/Django and coverage checks |
 
-Django supports request management, booking creation, centre creation/editing,
+Django supports request management, duplicate review, booking creation, centre creation/editing,
 closure, reopening, archival and manual booking reassignment. Booking cancellation,
-request deletion, duplicate review, report export and emergency flag review
+request deletion and emergency flag review
 are available through the Flask API.
+Staff can review possible matches and previous decisions on each request's
+detail page. [Duplicate review workflow](docs/frontend.md#possible-duplicate-requests-us11)
+Staff with both request-read and booking-read access can download the anonymised
+operational summary from **Export Reports** on the Django dashboard. For a local
+check, sign in with both read grants, download both formats and compare the counts
+using the same fictional data. [Frontend guide](docs/frontend.md#django-report-export-integration)
+and [verification steps](docs/report-export-verification.md).
 The default AI adapter uses saved test fixtures, with no live AI service. Staff can read,
 edit, approve or reject saved suggestions; approval updates request category and
 priority but never creates a booking. Django AI review screens are implemented
@@ -205,7 +212,7 @@ python frontend/manage.py runserver 127.0.0.1:8000 --noreload
 | `http://127.0.0.1:5000/api/health` | Flask health check |
 | `http://127.0.0.1:8000/login/` | Staff login |
 | `http://127.0.0.1:8000/admin/` | Staff administration |
-| `http://127.0.0.1:8000/` | Staff dashboard with request KPIs, demand by area and category, outstanding-request age and occupancy for staff with booking access |
+| `http://127.0.0.1:8000/` | Staff dashboard with request KPIs, demand and outstanding-request age. Staff with both read grants also see occupancy and CSV/JSON summary downloads. |
 | `http://127.0.0.1:8000/requests/` | Request list, search and filters |
 | `http://127.0.0.1:8000/requests/new/` | Create a request (request editors only) |
 | `http://127.0.0.1:8000/requests/<id>/` | Request detail and permitted status update |

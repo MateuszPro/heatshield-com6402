@@ -90,12 +90,24 @@ def issue_request_token(user, *, read_only=False):
     )
 
 
-def issue_closure_impact_token(user):
-    """Issue the two read grants for a closure simulation."""
+def issue_request_write_token(user):
+    """Issue just the write grant for a confirmed duplicate decision."""
+    if "requests:write" not in _staff_permissions(user):
+        raise PermissionDenied("Support request write access has not been granted.")
+    return _sign_token(user, ["requests:write"])
+
+
+def issue_report_token(user):
+    """Issue only the read grants required for combined request and booking data."""
     required = ["bookings:read", "requests:read"]
     if not set(required).issubset(_staff_permissions(user)):
         raise PermissionDenied("Booking and support request access are required.")
     return _sign_token(user, required)
+
+
+def issue_closure_impact_token(user):
+    """Closure impact uses the same two read grants as the summary report."""
+    return issue_report_token(user)
 
 
 def issue_centre_token(user):

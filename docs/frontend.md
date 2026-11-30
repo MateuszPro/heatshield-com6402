@@ -63,13 +63,12 @@ form stack into a single column with visible focus indicators.
 The support-request frontend uses:
 
 - `GET /api/requests` to list and filter requests.
+- `GET /api/requests/<id>` to read one request.
 - `POST /api/requests` to create a request.
 - `PATCH /api/requests/<id>` to change a request's status.
 
-For a detail page, Django still retrieves the list response and selects the
-requested ID. Flask now also provides protected `GET /api/requests/<id>`;
-adopting that endpoint in the interface remains a separate change. The detail
-page displays the description and converts timestamps to Europe/London time.
+The detail page retrieves the requested record by ID, displays the
+description and converts timestamps to Europe/London time.
 Staff with booking-viewer or booking-editor access also see active bookings
 and their centres, using `GET /api/bookings?request_id=<id>` and
 `GET /api/centres`. Missing booking access never grants access to booking data;
@@ -100,6 +99,110 @@ to resubmit a filtered form. Pagination links contain an opaque identifier;
 the associated filters stay in the staff session, not the URL. Recent filtered
 views are retained separately, so another tab can apply different filters.
 An expired filtered view must be applied again.
+
+## Possible Duplicate Requests (US11)
+
+Active staff in **HeatShield Request Viewers** or **HeatShield Request
+Editors** see possible matches and review history on the request detail page.
+Django reads the candidate IDs and their versions from
+`GET /api/requests/<id>/duplicate-candidates`. It uses the protected
+individual request endpoint for up to ten candidates per page. Each card
+shows the request ID, town or city, category, status and creation time.
+A link opens the associated request. The section explains the criteria
+Flask applied to the pair and keeps the candidate's telephone number and
+free-text notes out of the comparison.
+
+Flask compares visible open or in-progress requests in the same category.
+Resident names and towns or cities are NFC-normalised, case-folded and
+compared after collapsing whitespace. Phone comparison removes spaces,
+parentheses and hyphens. Country codes and leading zeroes remain significant.
+Only Flask determines which pairs qualify.
+
+Request editors tick the confirmation for the displayed pair and select
+**Accept Match** or **Reject Match**. Django checks write access on the
+CSRF-protected POST and sends
+`candidate_request_id`, `decision`, `expected_request_updated_at` and
+`expected_candidate_updated_at` to `POST /api/requests/<id>/duplicate-reviews`.
+The two version strings come from the displayed pair. Django compares them
+with the fetched details and passes them unchanged. A change during lookup
+requires a fresh review. Flask checks both versions again when recording the
+decision. HTTP 201 confirms a new decision, and HTTP 200 confirms an exact
+replay. Both requests, their versions and bookings remain intact.
+
+Django uses five-minute, server-side JWTs scoped to `requests:read` for
+these lookups and `requests:write` for the decision. A missing, changed
+or unverifiable candidate has no decision controls. A history failure also
+withholds the controls until staff can inspect existing decisions. A GET
+response above 1 MiB or a decision receipt above 64 KiB fails validation.
+
+History comes from `GET /api/requests/<id>/duplicate-reviews`. Flask supplies
+the decision, staff identifier, timestamp and `is_current` flag. Editing
+either request moves the previous decision into history. A pair can appear
+again if it still matches. Flask omits deleted counterparts from the
+surviving request's history. Each new decision and its `duplicate.reviewed`
+audit entry share a transaction. Reading this section requires only
+`requests:read`. The separate Audit Trail retains its own access rules.
+
+After a submission, staff can inspect the refreshed candidates and history.
+Flask returns HTTP 409 with `stale_review` when either version changed,
+`duplicate_review_conflict` when a different decision already exists for
+the pair of versions, or `not_duplicate_candidate` when the pair no longer
+qualifies. If the connection fails after submission, check history before
+deciding again. Django sends each confirmed POST once. A lost response can
+follow a successful commit.
+
+The reads use separate Flask snapshots. Django checks the source and
+candidate versions before rendering, and a concurrent review can remove a
+candidate between reads. If Flask reports that the source disappeared or its
+read access was denied, Django discards the previously fetched source details.
+Request details and decision responses carry `Cache-Control: no-store`.
+
+### US11 automated verification
+
+On 30 November 2026 the local checks used the existing Python 3.12 project
+environment. Django's test runner isolated staff accounts, and the in-process
+Flask fixtures isolated requests, bookings, decisions and audits. The seven
+Django–Flask integration tests include a lost response after commit, two
+staff submitting opposing decisions, and deletion during a detail-page read.
+
+| Focused command from the repository root | Passed |
+| --- | ---: |
+| `python frontend/manage.py test config.tests_duplicate_review config.tests_duplicate_review_api config.tests_duplicate_review_integration -v 1` | 29 |
+| `python -m pytest tests/test_duplicate_reviews.py tests/test_duplicate_integrity.py tests/test_duplicate_review_concurrency.py -q -W error -p no:cacheprovider --basetemp .cache/us11-checks/flask-focused` | 119 |
+| `python frontend/manage.py test config.tests_report_export config.tests_report_export_transport config.tests_report_export_validation config.tests_report_export_integration -v 1` | 25 |
+
+The full regression commands below use the existing test runners. Use a
+fresh repository-local output directory for each run's pytest scratch files
+and separate coverage data files for backend and Django.
+
+```powershell
+$env:COVERAGE_FILE = '.cache/us11-checks/backend.coverage'
+python -m coverage run --rcfile=quality/coverage-backend.ini -m pytest tests -q -W error -p no:cacheprovider --basetemp .cache/us11-checks/backend-suite
+python -m coverage json --rcfile=quality/coverage-backend.ini -o .cache/us11-checks/backend-coverage.json
+python scripts/check_coverage.py backend .cache/us11-checks/backend-coverage.json
+$env:COVERAGE_FILE = '.cache/us11-checks/django-complete.coverage'
+python -m coverage run --rcfile=quality/coverage-django.ini frontend/manage.py test frontend -v 1
+python -m coverage json --rcfile=quality/coverage-django.ini -o .cache/us11-checks/django-coverage.json
+python scripts/check_coverage.py django .cache/us11-checks/django-coverage.json
+node --test tests/swagger_request_policy.test.cjs tests/centre_map.test.cjs tests/closure_impact.test.cjs tests/allocation_basemap.test.cjs tests/allocation_flow_map.test.cjs
+```
+
+| Full local suite | Passed | Application line coverage | Application branch coverage |
+| --- | ---: | ---: | ---: |
+| Backend pytest | 3,112 | 99.06% | 97.48% |
+| Django | 382 | 95.10% | 90.19% |
+| JavaScript | 100 | — | — |
+
+Local quality checks included `python -m pip check`,
+`python -m ruff check --no-cache .`, `python scripts/check_format.py`,
+`python scripts/check_security.py`, `python frontend/manage.py check` and
+`git diff --check`. All passed. Bandit found 29 existing reviewed exceptions
+and zero new findings. The installed-dependency check
+(`python -m pip_audit --strict --progress-spinner off --cache-dir .cache/us11-checks/audit-cache --format json --output .cache/us11-checks/dependency-audit.json`)
+found zero known vulnerabilities across 72 packages.
+
+Desktop and mobile viewport checks in a browser, peer review, hosted CI and
+merge remain pending.
 
 ## Creating support requests (US07f)
 
@@ -633,6 +736,54 @@ Bootstrap 5.3.3 CSS and JavaScript are loaded from jsDelivr with Subresource
 Integrity attributes. Internet access is needed for those assets; the custom
 stylesheet now supplies the HeatShield design tokens, compact components,
 responsive layouts and login split-screen, alongside smaller branding details.
+
+## Django Report Export Integration
+
+On the staff dashboard, **Export Reports** provides **Download CSV** and
+**Download JSON** links. Both are keyboard-accessible, wrap on narrow screens
+and work with JavaScript disabled. An ordinary dashboard load requests only
+the existing authorised US12 panels. Each download initiates a new snapshot.
+
+An active staff account must belong to **HeatShield Request Viewers** or
+**HeatShield Request Editors** and also to **HeatShield Booking Viewers** or
+**HeatShield Booking Editors**. Both the controls and the download require
+`requests:read` and `bookings:read`. Superuser status alone confers neither
+grant. Django checks membership again on the next request.
+
+Use `GET /reports/export/?format=csv` or `GET /reports/export/?format=json`.
+Supply exactly one format. The raw query is limited to 128 ASCII bytes.
+Django uses a five-minute server-side staff JWT restricted to those two reads
+to request `/api/reports/summary` from Flask. The transfer uses the configured
+API timeout and rejects redirects. Both success and error bodies are limited
+to 16 KiB. A download is released only after the complete UTF-8 response has
+passed media-type, structure, count and consistency checks.
+
+CSV contains the header `metric,category,count` and 14 ordered aggregate rows.
+JSON contains the UTC generation timestamp and the request and booking totals
+and breakdowns. An empty dataset has the complete schema and zero counts.
+Soft-deleted requests are excluded and historical bookings are retained.
+The export contract has no resident names, telephone numbers, locations,
+descriptions or individual records. Tokens and upstream headers stay on the server.
+
+The browser receives an attachment named `heatshield-summary.csv` (`text/csv`,
+UTF-8) or `heatshield-summary.json` (`application/json`). Both downloads and
+errors carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`
+and `Referrer-Policy: no-referrer`. Staff sign-in follows the usual redirect.
+Insufficient permissions return 403 and invalid parameters return 400. Only
+GET is supported, including a 405 response to HEAD. CSRF middleware can reject
+an unsafe method before the view. An unverifiable upstream response returns
+502, a service or connection outage returns 503, and an upstream permission
+denial returns 403. Errors have no attachment.
+
+After configuring isolated test settings, run the feature tests from the
+repository root:
+
+```bash
+python frontend/manage.py test config.tests_report_export config.tests_report_export_transport config.tests_report_export_validation config.tests_report_export_integration
+```
+
+The [verification guide](report-export-verification.md) provides the Git Bash
+setup, regression commands, manual scenarios and results record.
 
 ## Staff dashboard (US07d and US12)
 

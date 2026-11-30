@@ -179,6 +179,16 @@
             {% else %}<p class="mb-0">There are no current cooling centres.</p>{% endif %}
         {% endif %}
     </div></section>
+    <section class="card request-card mt-3" aria-labelledby="report-export-heading">
+        <div class="card-body">
+            <h2 class="h5" id="report-export-heading">Export Reports</h2>
+            <p>Download anonymised support-request and booking statistics.</p>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-outline-primary" href="{% url 'report-export' %}?format=csv">Download CSV</a>
+                <a class="btn btn-outline-primary" href="{% url 'report-export' %}?format=json">Download JSON</a>
+            </div>
+        </div>
+    </section>
 {% endif %}
 
 {% if request.user.is_superuser %}
