@@ -17,7 +17,7 @@ from .api import (
     update_request,
 )
 from .api_tokens import REQUEST_EDITORS_GROUP
-from .views import _status_for_api_error, _uk_timestamp
+from .display import status_for_api_error, uk_timestamp
 from .forms import CATEGORIES, STATUSES, RequestEditForm
 
 EDIT_ERRORS = {
@@ -67,7 +67,7 @@ def _decorate(record):
         record["category"], record["category"]
     )
     record["status_label"] = dict(STATUSES).get(record["status"], record["status"])
-    record["updated_display"] = _uk_timestamp(record["updated_at"])
+    record["updated_display"] = uk_timestamp(record["updated_at"])
     return record
 
 
@@ -140,7 +140,7 @@ def request_edit(request, request_id):
                 request_id,
                 RequestEditForm(),
                 error="Support request details are temporarily unavailable.",
-                status=_status_for_api_error(error),
+                status=status_for_api_error(error),
             )
         return _render_edit(
             request, request_id, RequestEditForm(initial=_initial(record))
@@ -250,7 +250,7 @@ def request_delete(request, request_id):
                 request_id,
                 None,
                 error="Support request details are temporarily unavailable.",
-                status=_status_for_api_error(error),
+                status=status_for_api_error(error),
             )
         return _render_delete(request, request_id, record)
 
