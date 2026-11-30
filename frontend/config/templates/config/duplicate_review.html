@@ -1,0 +1,73 @@
+{% load tz %}
+<section class="card request-card mt-4" id="duplicate-requests" aria-labelledby="duplicates-heading">
+  <div class="card-body p-4">
+    <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-3">
+      <h2 class="h5 mb-0" id="duplicates-heading">Possible Duplicate Requests</h2>
+      <a href="{% url 'request-detail' record.id %}#duplicate-requests">Refresh matches and history</a>
+    </div>
+    {% if duplicate_refresh %}
+      <p class="alert alert-warning mb-0" role="status">{{ duplicate_refresh }}</p>
+    {% else %}
+      {% if duplicate_candidates_error %}
+        <p class="text-danger" role="alert">{{ duplicate_candidates_error }}</p>
+      {% else %}
+        {% if duplicates_unavailable %}
+          <p class="alert alert-warning" role="status">Some candidates changed or could not be retrieved. Refresh and review their latest details.</p>
+        {% endif %}
+        {% for candidate in duplicate_candidates %}
+          <article class="border-top py-3" aria-labelledby="candidate-{{ candidate.id }}">
+            <h3 class="h6" id="candidate-{{ candidate.id }}"><a href="{% url 'request-detail' candidate.id %}">Request #{{ candidate.id }}</a></h3>
+            <p class="mb-2">The resident name, telephone number and town or city match after normalisation. Both requests have the same category and are open or in progress.</p>
+            <dl class="row details-list mb-2">
+              <dt class="col-sm-4">Town/city</dt><dd class="col-sm-8 text-break">{{ candidate.town_city }}</dd>
+              <dt class="col-sm-4">Category</dt><dd class="col-sm-8">{{ candidate.category_label }}</dd>
+              <dt class="col-sm-4">Status</dt><dd class="col-sm-8">{% include "config/request_badges.html" with item=candidate badge_type="status" only %}</dd>
+              <dt class="col-sm-4">Created</dt><dd class="col-sm-8">{{ candidate.created|timezone:"Europe/London"|date:"j F Y, H:i" }}</dd>
+            </dl>
+            {% if can_edit %}
+              <form method="post" action="{% url 'duplicate-review-action' record.id %}">
+                {% csrf_token %}
+                <input type="hidden" name="candidate_request_id" value="{{ candidate.id }}">
+                <input type="hidden" name="expected_request_updated_at" value="{{ record.updated_at }}">
+                <input type="hidden" name="expected_candidate_updated_at" value="{{ candidate.updated_at }}">
+                <p class="small text-secondary mb-2">Recording a decision keeps both requests and their bookings unchanged.</p>
+                <div class="form-check mb-2">
+                  <input class="form-check-input" type="checkbox" name="confirm" value="on" id="confirm-match-{{ candidate.id }}" required>
+                  <label class="form-check-label" for="confirm-match-{{ candidate.id }}">I have reviewed requests #{{ record.id }} and #{{ candidate.id }} and confirm my decision.</label>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                  <button class="btn btn-primary" type="submit" name="decision" value="accepted">Accept Match</button>
+                  <button class="btn btn-outline-secondary" type="submit" name="decision" value="rejected">Reject Match</button>
+                </div>
+              </form>
+            {% endif %}
+          </article>
+        {% empty %}
+          {% if not duplicates_unavailable %}<p class="text-secondary">No possible duplicates are awaiting review{% if duplicate_page.has_other_pages %} on this page{% endif %}.</p>{% endif %}
+        {% endfor %}
+        {% if duplicate_page.has_other_pages %}
+          <nav class="d-flex flex-wrap align-items-center gap-3 mb-3" aria-label="Duplicate candidate pages">
+            {% if duplicate_page.has_previous %}<a href="?duplicate_page={{ duplicate_page.previous_page_number }}#duplicate-requests">Previous matches</a>{% endif %}
+            <span>Page {{ duplicate_page.number }} of {{ duplicate_page.paginator.num_pages }}</span>
+            {% if duplicate_page.has_next %}<a href="?duplicate_page={{ duplicate_page.next_page_number }}#duplicate-requests">Next matches</a>{% endif %}
+          </nav>
+        {% endif %}
+      {% endif %}
+      <h3 class="h6 border-top pt-3">Previous duplicate decisions</h3>
+      {% if duplicate_reviews %}
+        <p class="small text-secondary mb-1">A historical decision applies to an earlier version of one or both requests.</p>
+        <ul class="list-unstyled mb-0">
+          {% for review in duplicate_reviews %}
+            <li class="py-2">
+              <a href="{% url 'request-detail' review.other %}">Request #{{ review.other }}</a>
+              &middot; <strong>{{ review.decision|capfirst }}</strong> &middot; {% if review.current %}Current{% else %}Historical{% endif %}
+              <div class="small text-secondary">Staff ID {{ review.staff }} &middot; <time datetime="{{ review.timestamp }}">{{ review.created|timezone:"Europe/London"|date:"j F Y, H:i"|default:review.timestamp }}</time></div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="text-secondary mb-0">No duplicate decisions have been recorded for this request.</p>
+      {% endif %}
+    {% endif %}
+  </div>
+</section>

@@ -20,6 +20,7 @@ from django.views.decorators.http import require_http_methods
 
 from .ai_review import suggestion_context
 from .dashboard_reports import fetch_demand, fetch_occupancy
+from .duplicate_review import duplicate_context
 from .request_location import detail_location_url, location_context, report_lookup_outcome, request_location_action
 from .centre_maps import render_location_preview, render_workspace_map
 from .api import APIError, APIUnavailable, RequestNotFound
@@ -36,16 +37,10 @@ from .api import archive_centre, create_centre, fetch_centre, reopen_centre, upd
 from .flask_client import FlaskAPIError, get_cooling_centres
 from .forms import (
     BookingForm, CloseCentreForm, EmergencyCloseForm, ReassignmentForm,
-    SupportRequestForm, CATEGORIES, PRIORITIES, CentreForm, CentreConfirmationForm,
+    SupportRequestForm, CATEGORIES, PRIORITIES, STATUSES, CentreForm, CentreConfirmationForm,
 )
 
 
-STATUSES = (
-    ("open", "Open"),
-    ("in_progress", "In progress"),
-    ("resolved", "Resolved"),
-    ("cancelled", "Cancelled"),
-)
 EMERGENCY_FILTERS = (("open", "Emergency review required"),)
 # Staff-facing labels for the fixed backend group keys. Unknown keys fall back
 # to a readable form so a newer backend does not show raw identifiers.
@@ -486,13 +481,13 @@ def _display_request(record):
 def _uk_timestamp(value):
     try:
         parsed = parse_datetime(value)
-    except ValueError:
-        parsed = None
-    if parsed is None:
+        if parsed is None:
+            return None
+        if timezone.is_naive(parsed):
+            parsed = timezone.make_aware(parsed, datetime_timezone.utc)
+        return parsed.astimezone(ZoneInfo("Europe/London"))
+    except (ValueError, OverflowError):
         return None
-    if timezone.is_naive(parsed):
-        parsed = timezone.make_aware(parsed, datetime_timezone.utc)
-    return parsed.astimezone(ZoneInfo("Europe/London"))
 
 
 def _emergency_supported(records):
@@ -818,6 +813,7 @@ def request_detail(request, request_id, location_action=False):
 def _render_request_detail(request, request_id, *, location_form=None, location_status=200, location_review=False):
     try:
         record = fetch_request(request.user, request_id)
+        duplicates = duplicate_context(request, record, _uk_timestamp)
     except RequestNotFound:
         return render(
             request,
@@ -872,6 +868,7 @@ def _render_request_detail(request, request_id, *, location_form=None, location_
         **booking_context,
         **ai_context,
         **emergency_context,
+        **duplicates,
         **location_context(request, record, can_edit, location_form, location_review),
     }
 

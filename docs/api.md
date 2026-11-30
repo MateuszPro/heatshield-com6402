@@ -469,6 +469,14 @@ Only active flagged bookings may be moved, and the destination must be a differe
 
 ## Possible duplicate requests — US11
 
+On the Django request detail page, **Possible Duplicate Requests** uses
+`GET /api/requests/<id>/duplicate-candidates` and
+`GET /api/requests/<id>/duplicate-reviews` with `requests:read`.
+`POST /api/requests/<id>/duplicate-reviews` requires `requests:write`.
+New decisions return 201 and identical replays return 200. The existing
+transaction records one `duplicate.reviewed` audit event per new decision.
+[Django duplicate review workflow](frontend.md#possible-duplicate-requests-us11)
+
 Duplicate detection flags review candidates; it never automatically merges or deletes requests. Candidates must be distinct visible requests, both in `open`/`in_progress`, with identical category and exact matches of normalised resident name, phone and town/city. Names and towns use NFC normalisation, Unicode case folding and whitespace normalisation. Phone comparison removes spaces, brackets and hyphens only; international prefixes and leading zeroes remain significant. No fuzzy matching or telephone country-code inference is applied.
 
 A staff decision is submitted as:
