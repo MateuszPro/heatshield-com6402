@@ -9,7 +9,7 @@ Django staff accounts are stored in a separate database.
 
 from __future__ import annotations
 
-import re
+from backend.validation import valid_opening_hours
 
 from sqlalchemy import (
     Boolean,
@@ -73,13 +73,7 @@ def parse_opening_hours(value):
     value = optional_text(value, "opening_hours", 11)
     if value is None:
         return None, None
-    if (
-        re.fullmatch(
-            r"(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]",
-            value,
-        )
-        is None
-    ):
+    if not valid_opening_hours(value):
         raise ValueError("opening_hours must use HH:MM-HH:MM with valid 24-hour times.")
     return (
         int(value[:2]) * 60 + int(value[3:5]),
