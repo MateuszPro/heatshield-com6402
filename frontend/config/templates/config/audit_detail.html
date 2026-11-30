@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Audit event{% if event %} {{ event.id }}{% endif %} · HeatShield{% endblock %}
+{% block header_title %}Audit event{% if event %} {{ event.id }}{% endif %}{% endblock %}
+{% block header_description %}{% if event %}{{ event.action }}{% endif %}{% endblock %}
+{% block header_actions %}
+  <a class="btn btn-outline-secondary" href="{% if back_url %}{{ back_url }}{% else %}{% url 'audit-list' %}{% endif %}">Back to audit trail</a>
+{% endblock %}
+{% block content %}
+  {% if error %}
+    <p class="alert alert-danger" role="alert">{{ error }}</p>
+  {% else %}
+    <section class="card mb-4" aria-labelledby="event-details">
+      <div class="card-body">
+        <h2 class="h5 mb-3" id="event-details">Event details</h2>
+        <dl class="row mb-0">
+          <dt class="col-sm-4">Entity</dt><dd class="col-sm-8">{{ event.entity }}</dd>
+          <dt class="col-sm-4">Record ID</dt><dd class="col-sm-8">{{ event.record_id|default_if_none:"Unavailable" }}</dd>
+          <dt class="col-sm-4">Staff ID</dt><dd class="col-sm-8">{{ event.staff_id|default_if_none:"Unavailable" }}</dd>
+          <dt class="col-sm-4">Recorded time (UTC)</dt><dd class="col-sm-8">{{ event.timestamp }}</dd>
+        </dl>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="event-changes">
+      <div class="card-body">
+        <h2 class="h5" id="event-changes">Recorded changes</h2>
+        {% if not states_complete %}<p>These historical states could not be confirmed as complete.</p>{% endif %}
+        {% if before_status == "missing" %}<p>No before-state was recorded.</p>{% elif before_status == "redacted" %}<p>The before-state was withheld because it could not be safely displayed.</p>{% elif before_status == "partial" %}<p>Some before-state fields were withheld.</p>{% endif %}
+        {% if after_status == "missing" %}<p>No after-state was recorded.</p>{% elif after_status == "redacted" %}<p>The after-state was withheld because it could not be safely displayed.</p>{% elif after_status == "partial" %}<p>Some after-state fields were withheld.</p>{% endif %}
+        {% if rows %}
+          <div class="table-responsive" tabindex="0" role="region" aria-label="Recorded changes">
+            <table class="table align-middle mb-0">
+              <caption class="visually-hidden">Approved values recorded before and after the action</caption>
+              <thead><tr><th scope="col">Field</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Comparison</th></tr></thead>
+              <tbody>{% for row in rows %}
+                <tr><th scope="row">{{ row.label }}</th><td>{{ row.before }}</td><td>{{ row.after }}</td><td>{{ row.comparison }}</td></tr>
+              {% endfor %}</tbody>
+            </table>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}

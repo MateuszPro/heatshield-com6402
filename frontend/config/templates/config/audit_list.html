@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Audit Trail · HeatShield{% endblock %}
+{% block header_title %}Audit Trail{% endblock %}
+{% block header_description %}Inspect recorded staff actions and the changes they made. This history is read-only.{% endblock %}
+{% block header_actions %}
+  <a class="btn btn-outline-secondary" href="{% firstof back_url request.path %}">Refresh</a>
+{% endblock %}
+{% block content %}
+  {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+  <section class="card filter-card mb-4" aria-labelledby="audit-filters">
+    <div class="card-body">
+      <h2 class="h5" id="audit-filters">Filter events</h2>
+      <form action="{% url 'audit-list' %}" method="get">
+        {% if query.page_size %}<input type="hidden" name="page_size" value="{{ query.page_size }}">{% endif %}
+        <div class="row g-3">
+          {% for field in form %}
+            <div class="col-12 col-sm-6 col-xl-4">
+              <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+            </div>
+          {% endfor %}
+          <div class="col-12 d-flex flex-wrap gap-2">
+            <button class="btn btn-primary" type="submit">Apply filters</button>
+            <a class="btn btn-outline-secondary" href="{% url 'audit-list' %}">Reset filters</a>
+          </div>
+        </div>
+      </form>
+    </div>
+  </section>
+  {% if not error %}
+    <section aria-labelledby="events-heading">
+      <h2 class="h5" id="events-heading">Recorded events</h2>
+      {% if events %}
+        <p class="results-count">Showing {{ first }}–{{ last }} of {{ total }} matching event{{ total|pluralize }}</p>
+        <div class="card request-card">
+          <div class="table-responsive" tabindex="0" role="region" aria-label="Recorded events">
+            <table class="table table-hover align-middle mb-0">
+              <caption class="visually-hidden">Matching audit events, newest first</caption>
+              <thead><tr>
+                <th scope="col">Event ID</th><th scope="col">Action</th><th scope="col">Entity</th>
+                <th scope="col">Record ID</th><th scope="col">Staff ID</th>
+                <th scope="col">Recorded time (UTC)</th><th scope="col">Details</th>
+              </tr></thead>
+              <tbody>
+                {% for event in events %}
+                  <tr>
+                    <th scope="row">{{ event.id|default_if_none:"Unavailable" }}</th><td>{{ event.action }}</td><td>{{ event.entity }}</td>
+                    <td>{{ event.record_id|default_if_none:"Unavailable" }}</td><td>{{ event.staff_id|default_if_none:"Unavailable" }}</td>
+                    <td>{{ event.timestamp }}</td>
+                    <td>{% if event.url %}<a href="{{ event.url }}">Inspect<span class="visually-hidden"> event {{ event.id }}</span></a>{% else %}Inspection unavailable{% endif %}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      {% elif total %}
+        <p class="alert alert-secondary" role="status">This page is beyond the {{ total }} matching event{{ total|pluralize }}.</p>
+      {% else %}
+        <p class="alert alert-secondary" role="status">No recorded events match this selection.</p>
+      {% endif %}
+      {% if previous_url or next_url %}
+        <nav class="d-flex flex-wrap align-items-center gap-3 mt-3" aria-label="Audit pages">
+          {% if previous_url %}<a class="btn btn-outline-secondary" href="{{ previous_url }}">{% if page > pages %}Last available page{% else %}Previous page{% endif %}</a>{% endif %}
+          {% if events %}<span aria-current="page">Page {{ page }} of {{ pages }}</span>{% endif %}
+          {% if next_url %}<a class="btn btn-outline-secondary" href="{{ next_url }}">Next page</a>{% endif %}
+        </nav>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

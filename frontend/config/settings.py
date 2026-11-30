@@ -11,11 +11,13 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 from pathlib import Path
+from copy import deepcopy
 
 import os
 import sys
 
 from dotenv import load_dotenv
+from django.utils.log import DEFAULT_LOGGING
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -53,6 +55,16 @@ if not SECRET_KEY:
     )
 
 DEBUG = os.getenv("DJANGO_DEBUG", "false").lower() == "true"
+
+# Keep Django's normal handlers, levels and formatters. Scrub audit URLs before
+# development access logging or error reporting can include a rejected value.
+LOGGING = deepcopy(DEFAULT_LOGGING)
+LOGGING["filters"]["audit_access"] = {"()": "backend.audit_access_logging.AuditAccessFilter"}
+LOGGING["loggers"]["django.server"]["filters"] = ["audit_access"]
+LOGGING["loggers"]["django.request"] = {"filters": ["audit_access"]}
+# Security messages propagate from named child loggers to the Django handlers.
+for handler in LOGGING["handlers"].values():
+    handler.setdefault("filters", []).insert(0, "audit_access")
 
 ALLOWED_HOSTS = [
     host.strip()
@@ -100,6 +112,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'config.api_tokens.audit_navigation',
             ],
         },
     },

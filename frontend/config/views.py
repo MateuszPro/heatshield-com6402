@@ -28,6 +28,7 @@ from .api import close_emergency_flag, fetch_emergency_flags
 from .api import fetch_active_booking_request_ids, fetch_active_bookings, fetch_reassignment_bookings
 from .api import fetch_request, fetch_requests, reassign_booking, update_request_status
 from .api_tokens import EDITORS_GROUP, VIEWERS_GROUP, REQUEST_EDITORS_GROUP, REQUEST_VIEWERS_GROUP, CENTRE_MANAGERS_GROUP
+from .api_tokens import request_staff_permissions
 from .centre_locations import confirm_preview, preview_is_confirmed, read_preview
 from .centre_locations import CentreLocationForm, PROPOSAL_SALT, display_location, map_configuration, maps_links
 from .api import lookup_centre_location
@@ -89,13 +90,15 @@ def _dashboard_error(error, subject):
 @never_cache
 @staff_member_required(login_url="login")
 def home(request):
-    groups = set(request.user.groups.values_list("name", flat=True))
-    can_view_requests = bool(groups & {REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP})
-    can_view_bookings = bool(groups & {VIEWERS_GROUP, EDITORS_GROUP})
+    permissions = request_staff_permissions(request)
+    if permissions == ["audit:read"]:
+        return redirect("audit-list")
+    can_view_requests = "requests:read" in permissions
+    can_view_bookings = "bookings:read" in permissions
     context = {
         "can_view_requests": can_view_requests,
         "can_view_bookings": can_view_bookings,
-        "can_create": REQUEST_EDITORS_GROUP in groups,
+        "can_create": "requests:write" in permissions,
     }
     if not can_view_requests:
         context["dashboard_error"] = (

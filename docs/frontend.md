@@ -14,6 +14,42 @@ The centre workspace uses booking permissions for availability and closure, and
 separate Flask request permissions. The dedicated Django emergency interface
 is tracked in [PR #41](https://github.com/MateuszPro/heatshield-com6402/pull/41).
 
+## Audit Trail
+
+Active staff in **HeatShield Audit Viewers** can open **Audit Trail** in the
+workspace navigation or visit `/audit/` directly. Audit-only staff land there
+after sign-in. Membership is assigned in Django administration. Superusers
+need the same group. The server issues a five-minute `audit:read` JWT for the
+protected Flask GET, including for staff who also have operational groups.
+Removing the group stops new audit requests through Django. Flask accepts an
+already-issued token until expiry.
+
+Filter by action, entity, record ID, staff ID or UTC date range. **Apply
+filters** starts at the first page. **Refresh** repeats the current selection,
+and **Reset filters** returns to the unfiltered list. **Inspect** opens
+`/audit/<event_id>/`. The comparison shows approved before and after values
+and changed-field names. It tells staff when the historical states cannot be
+confirmed as complete. A displayed staff ID has the expected numeric format.
+Account lookup is unnecessary for viewing historical attribution. **Back to audit
+trail** preserves both the filters and page. Query parameters carry these
+selections, so staff should treat filtered URLs as internal.
+
+The server renders labelled filters, keyboard-accessible links and horizontally
+scrollable tables on narrow screens. The Django audit pages enforce the same
+2,048-byte raw query limit as the Flask list endpoint. A page that contradicts
+the selected filters or the documented ordering displays a retrieval error.
+Error responses tell staff when to check
+filters, sign in or retry. Audit responses use Django's never-cache headers and
+`Referrer-Policy: no-referrer`. Tokens stay in server-side HTTP requests.
+
+With the test environment from the README, run the focused verification from
+the repository root:
+
+```text
+python -m pytest tests/test_audit_reader_api.py tests/test_audit_representation.py tests/test_openapi_contract.py -q -W error -p no:cacheprovider
+python frontend/manage.py test config.tests_audit config.tests_audit_integration -v 1
+```
+
 ## Staff login
 
 The login page uses a desktop split-screen layout: a deep teal branded panel

@@ -13,6 +13,7 @@ from openapi_schema_validator import OAS30Validator, oas30_format_checker
 from openapi_spec_validator import OpenAPIV30SpecValidator
 
 from auth_helpers import staff_headers
+from backend.audit_values import AUDIT_ACTIONS
 from backend.heatshield_api.db import get_session
 from backend.heatshield_api.seed import seed_cooling_centres
 
@@ -333,11 +334,39 @@ def test_real_success_responses_match_every_documented_operation(
     archived = call("/api/centres", query_string={"archived": "true"})
     assert [row["id"] for row in archived] == [managed["id"]]
     assert archived[0]["is_archived"] is True
+    audit_headers = staff_headers(app, "41", ["audit:read"])
+    audit = call("/api/audit", headers=audit_headers, query_string={"page_size": 100})
+    assert audit["pagination"] == {"page": 1, "page_size": 100, "total": len(audit["events"])}
+    assert {"booking.created", "centre.archived", "request.deleted", "duplicate.reviewed",
+            "suggestion.approved", "emergency_flag.closed"} <= {e["action"] for e in audit["events"]}
+    for summary in audit["events"]:
+        detail = call("/api/audit/{event_id}", identifiers={"event_id": summary["id"]}, headers=audit_headers)
+        assert {k: detail[k] for k in summary} == summary
+        assert detail["after"]["status"] == "available"
+        assert detail["states_complete"] is True
     expected = {
         (path, method) for path, item in specification["paths"].items()
         for method in item if method in METHODS
     }
     assert covered == expected
+
+
+def test_audit_errors_match_private_contract(app, client, specification):
+    audit = staff_headers(app, "42", ["audit:read"])
+    operational = staff_headers(app, "42", ["requests:read"])
+    parameters = {p["name"]: p for p in specification["paths"]["/api/audit"]["get"]["parameters"]}
+    assert set(parameters["action"]["schema"]["enum"]) == set(AUDIT_ACTIONS)
+    assert set(parameters["entity_type"]["schema"]["enum"]) == {entity for entity, _ in AUDIT_ACTIONS.values()}
+    for path, actual in [("/api/audit", "/api/audit"), ("/api/audit/{event_id}", "/api/audit/4")]:
+        for status, response in [
+            (401, client.get(actual)),
+            (403, client.get(actual, headers=operational)),
+            (400, client.get(actual, headers=audit, query_string={"unknown": "synthetic"})),
+        ]:
+            assert_response(specification, path, "get", response, status)
+    assert_response(specification, "/api/audit/{event_id}", "get", client.get("/api/audit/4", headers=audit), 404)
+    app.config["API_JWT_SECRET"] = None
+    assert_response(specification, "/api/audit", "get", client.get("/api/audit", headers=audit), 503)
 
 
 def test_observed_error_bodies_match_documented_statuses(

@@ -18,6 +18,11 @@ def private_location_responses(get_response):
 
     def middleware(request):
         response = get_response(request)
+        if request.path_info == "/audit" or request.path_info.startswith("/audit/"):
+            # Also cover URL resolution, middleware redirects and access/CSRF errors.
+            add_never_cache_headers(response)
+            response.headers["Referrer-Policy"] = "no-referrer"
+            return response
         match = request.resolver_match
         if match is None and request.path_info.endswith("/closure-impact/"):
             # A middleware redirect or error can arrive before Django resolves the URL.

@@ -15,6 +15,7 @@ import jwt
 from flask import current_app, g, jsonify, request
 
 from backend.signing_keys import SigningKeyError, validate_signing_key
+from backend.validation import parse_canonical_id
 
 from .request_limits import enforce_request_body_limit
 
@@ -29,7 +30,7 @@ def access_error(code, message, status):
     }), status
 
 
-def require_permission(permission, *additional):
+def require_permission(permission, *additional, canonical_staff_id=False):
     """Verify the token once and require every declared permission."""
     required = (permission, *additional)
     if any(not isinstance(value, str) or not value.strip() for value in required):
@@ -115,6 +116,9 @@ def require_permission(permission, *additional):
                     "You do not have permission for this action.",
                     403,
                 )
+
+            if canonical_staff_id and parse_canonical_id(staff_id) is None:
+                return access_error("unauthenticated", "Invalid staff identity.", 401)
 
             # Store the verified identity for this request.
             g.staff_user_id = staff_id

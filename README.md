@@ -116,6 +116,15 @@ In `http://127.0.0.1:8000/admin/`, create these **exact** Django group names and
 | `HeatShield Booking Viewers` | `bookings:read` |
 | `HeatShield Booking Editors` | `bookings:read`, `bookings:write` |
 | `HeatShield Centre Managers` | `centres:write` |
+| `HeatShield Audit Viewers` | `audit:read` |
+
+To grant audit access, create the **HeatShield Audit Viewers** group under
+**Administration → Authentication and Authorization → Groups**. Add the group to
+the intended active staff account under **Users** and save. The group name is
+sufficient. Audit-only staff can sign in and open **Audit Trail** at `/audit/`.
+Removing membership prevents subsequent audit token issuance. Already-issued
+tokens remain valid until their five-minute expiration. See the
+[audit viewer guide](docs/frontend.md#audit-trail).
 
 Staff users must be active, marked as staff and assigned to the relevant groups. A Django superuser does not automatically receive Flask API permissions. There is **no public registration endpoint**; staff accounts are provisioned through Django administration. Django issues five-minute HS256 JWTs for authorised server-to-server API requests.
 
