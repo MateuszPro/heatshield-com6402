@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block title %}{% if booking %}Booking #{{ booking.id }}{% else %}Booking{% endif %} · HeatShield{% endblock %}
+
+{% block header_label %}Booking management{% endblock %}
+{% block header_title %}{% if booking %}Booking #{{ booking.id }}{% else %}Booking unavailable{% endif %}{% endblock %}
+{% block header_description %}Review the booking, its cooling centre and support request.{% endblock %}
+{% block header_actions %}
+    <a class="btn btn-outline-primary" href="{% url 'booking-list' %}">Back to bookings</a>
+    <a class="btn btn-outline-primary" href="{% url 'centres' %}">Cooling centres</a>
+{% endblock %}
+
+{% block content %}
+    {% if error %}
+        <div class="alert alert-{% if booking %}danger{% else %}warning{% endif %}" role="alert">{{ error }}</div>
+    {% endif %}
+
+    {% if booking %}
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <span class="request-badge booking-status-{{ booking.status }}">{{ booking.status_label }}</span>
+            {% if booking.needs_reassignment %}
+                <span class="request-badge priority-high">Needs reassignment</span>
+            {% endif %}
+        </div>
+
+        {% if booking.needs_reassignment %}
+            <div class="alert alert-warning" role="alert">
+                This booking is at a closed centre and needs reassignment. Use the
+                <a href="{% url 'centres' %}">reassignment panel on Cooling centres</a>
+                to move it to a destination with available places.
+            </div>
+        {% endif %}
+
+        <div class="row g-3">
+            <section class="col-12 col-xl-7" aria-labelledby="booking-summary-heading">
+                <div class="card request-card">
+                    <div class="card-body">
+                        <h2 class="h5" id="booking-summary-heading">Booking details</h2>
+                        <dl class="row mb-0">
+                            <dt class="col-sm-4">Booking</dt>
+                            <dd class="col-sm-8">#{{ booking.id }}</dd>
+                            <dt class="col-sm-4">Status</dt>
+                            <dd class="col-sm-8">{{ booking.status_label }}</dd>
+                            <dt class="col-sm-4">Created</dt>
+                            <dd class="col-sm-8">{{ booking.created_display|date:"j M Y, H:i"|default:"Not available" }}</dd>
+                            <dt class="col-sm-4">Last updated</dt>
+                            <dd class="col-sm-8">{{ booking.updated_display|date:"j M Y, H:i"|default:"Not available" }}</dd>
+                            <dt class="col-sm-4">Reassignment</dt>
+                            <dd class="col-sm-8">{% if booking.needs_reassignment %}Needs reassignment{% else %}No action needed{% endif %}</dd>
+                        </dl>
+                    </div>
+                </div>
+
+                <div class="card request-card mt-3">
+                    <div class="card-body">
+                        <h2 class="h5">Cooling centre</h2>
+                        <p class="mb-1"><strong>{{ booking.centre_name }}</strong></p>
+                        {% if booking.centre_open is not None %}
+                            <p class="mb-1">{% if booking.centre_open %}Open{% else %}Closed{% endif %}{% if booking.centre_capacity is not None %} · {{ booking.centre_available_places }} of {{ booking.centre_capacity }} places available{% endif %}</p>
+                        {% else %}
+                            <p class="text-secondary mb-0">Current availability is temporarily unavailable.</p>
+                        {% endif %}
+                        <a class="btn btn-outline-primary btn-sm mt-3" href="{% url 'centres' %}">Review centre availability</a>
+                    </div>
+                </div>
+
+                <div class="card request-card mt-3">
+                    <div class="card-body">
+                        <h2 class="h5">Support request</h2>
+                        {% if booking.request_details %}
+                            <p class="mb-1"><strong>Request #{{ booking.request_id }}</strong> · {{ booking.request_details.resident_name }}</p>
+                            <p class="mb-0">Status: {{ booking.request_details.status_label }} · Category: {{ booking.request_details.category_label }}</p>
+                            <a class="btn btn-outline-primary btn-sm mt-3" href="{% url 'request-detail' booking.request_id %}">Open support request</a>
+                        {% else %}
+                            <p class="mb-1"><strong>Request #{{ booking.request_id }}</strong></p>
+                            <p class="text-secondary mb-0">
+                                {% if request_error %}{{ request_error }}{% elif not can_view_requests %}Request details require support-request access.{% else %}Request details are unavailable.{% endif %}
+                            </p>
+                        {% endif %}
+                    </div>
+                </div>
+            </section>
+
+            <section class="col-12 col-xl-5" aria-labelledby="cancellation-heading">
+                <div class="card filter-card">
+                    <div class="card-body">
+                        <h2 class="h5" id="cancellation-heading">Cancellation</h2>
+                        {% if booking.status == "cancelled" %}
+                            <div class="alert alert-secondary mb-0" role="status">
+                                This booking was cancelled and is kept as a historical record. Its place
+                                is no longer counted as booked, and the support request status was not
+                                changed.
+                            </div>
+                        {% elif can_cancel %}
+                            <p class="text-secondary">
+                                Cancelling releases the place this booking holds at
+                                {{ booking.centre_name }}. The booking row and its audit history are
+                                kept, and the support request stays at its current status. A released
+                                place only becomes bookable while the centre is open.
+                            </p>
+                            <form method="post" action="{% url 'booking-detail' booking.id %}">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="cancel">
+                                <div class="form-check mb-3">
+                                    <input class="form-check-input" type="checkbox"
+                                           id="confirm-cancel-{{ booking.id }}"
+                                           name="confirm_cancel" value="on" required>
+                                    <label class="form-check-label" for="confirm-cancel-{{ booking.id }}">
+                                        I confirm I want to cancel booking #{{ booking.id }}.
+                                    </label>
+                                </div>
+                                <button class="btn btn-outline-danger" type="submit">Cancel booking</button>
+                            </form>
+                        {% else %}
+                            <p class="text-secondary mb-0">
+                                Booking editor access is required to cancel this booking. Cancelled
+                                bookings are kept as history.
+                            </p>
+                        {% endif %}
+                    </div>
+                </div>
+            </section>
+        </div>
+    {% endif %}
+{% endblock %}

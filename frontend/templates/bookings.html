@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Bookings · HeatShield{% endblock %}
+
+{% block header_label %}Bookings{% endblock %}
+{% block header_title %}Bookings{% endblock %}
+{% block header_description %}Review active and cancelled cooling-space bookings.{% endblock %}
+{% block header_actions %}
+    {% if bookings %}
+        <span class="results-count">Showing {{ result_count }} booking{{ result_count|pluralize }}{% if has_filters %} matching these filters{% endif %}</span>
+    {% endif %}
+    <a class="btn btn-outline-primary" href="{% url 'centres' %}">Cooling centres</a>
+{% endblock %}
+
+{% block content %}
+    {% for error in errors %}
+        <div class="alert alert-danger" role="alert">{{ error }}</div>
+    {% endfor %}
+    {% if error %}
+        <div class="alert alert-warning" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <section class="card filter-card mb-4" aria-labelledby="booking-filters-heading">
+        <div class="card-body">
+            <h2 class="h5 mb-1" id="booking-filters-heading">Find bookings</h2>
+            <p class="text-secondary small mb-3">Flask applies these filters. Combine them to narrow the list.</p>
+            <form method="get" action="{% url 'booking-list' %}">
+                <div class="row g-3">
+                    <div class="col-12 col-sm-6 col-xl-3">
+                        <label class="form-label" for="booking-status-filter">Status</label>
+                        <select class="form-select" id="booking-status-filter" name="status">
+                            <option value="">All statuses</option>
+                            {% for value, label in statuses %}
+                                <option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-12 col-sm-6 col-xl-4">
+                        <label class="form-label" for="booking-centre-filter">Cooling centre</label>
+                        <select class="form-select" id="booking-centre-filter" name="centre_id">
+                            <option value="">All cooling centres</option>
+                            {% for centre in centres %}
+                                <option value="{{ centre.id }}"{% if filters.centre_id == centre.id %} selected{% endif %}>{{ centre.name }}{% if centre.is_archived %} (archived){% elif not centre.is_open %} (closed){% endif %}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-12 col-sm-6 col-xl-3">
+                        <label class="form-label" for="booking-reassignment-filter">Reassignment</label>
+                        <select class="form-select" id="booking-reassignment-filter" name="needs_reassignment">
+                            <option value="">Active and cancelled</option>
+                            {% for value, label in reassignment_filters %}
+                                <option value="{{ value }}"{% if filters.needs_reassignment is not None and filters.needs_reassignment|yesno:"true,false" == value %} selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-12 d-flex flex-wrap gap-2">
+                        <button class="btn btn-primary" type="submit">Apply filters</button>
+                        <a class="btn btn-outline-secondary" href="{% url 'booking-list' %}">Clear filters</a>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    {% if bookings %}
+        <div class="card request-card d-none d-lg-block">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <caption class="visually-hidden">Cooling-space bookings and their current status</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Booking</th>
+                            <th scope="col">Support request</th>
+                            <th scope="col">Cooling centre</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Reassignment</th>
+                            <th scope="col">Created</th>
+                            <th scope="col">Updated</th>
+                            <th scope="col"><span class="visually-hidden">Details</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for booking in bookings %}
+                            <tr>
+                                <th scope="row">#{{ booking.id }}</th>
+                                <td>Request #{{ booking.request_id }}</td>
+                                <td>
+                                    {{ booking.centre_name }}
+                                    {% if booking.centre_open is False %}<span class="d-block small text-secondary">Centre closed</span>{% endif %}
+                                </td>
+                                <td><span class="request-badge booking-status-{{ booking.status }}">{{ booking.status_label }}</span></td>
+                                <td>{% if booking.needs_reassignment %}Needs reassignment{% else %}No action needed{% endif %}</td>
+                                <td>{{ booking.created_display|date:"j M Y, H:i"|default:"Not available" }}</td>
+                                <td>{{ booking.updated_display|date:"j M Y, H:i"|default:"Not available" }}</td>
+                                <td class="text-end">
+                                    <a class="btn btn-sm btn-outline-primary"
+                                       href="{% url 'booking-detail' booking.id %}"
+                                       aria-label="View booking {{ booking.id }}">View</a>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="request-mobile-list d-lg-none" aria-label="Cooling-space bookings">
+            {% for booking in bookings %}
+                <article class="card request-card request-mobile-card">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+                            <div>
+                                <h2 class="h6 mb-1">Booking #{{ booking.id }}</h2>
+                                <p class="text-secondary small mb-0">{{ booking.centre_name }}</p>
+                            </div>
+                            <span class="request-badge booking-status-{{ booking.status }}">{{ booking.status_label }}</span>
+                        </div>
+                        <dl class="request-mobile-details mb-3">
+                            <div><dt>Support request</dt><dd>Request #{{ booking.request_id }}</dd></div>
+                            <div><dt>Reassignment</dt><dd>{% if booking.needs_reassignment %}Needs reassignment{% else %}No action needed{% endif %}</dd></div>
+                            <div><dt>Created</dt><dd>{{ booking.created_display|date:"j M Y, H:i"|default:"Not available" }}</dd></div>
+                            <div><dt>Updated</dt><dd>{{ booking.updated_display|date:"j M Y, H:i"|default:"Not available" }}</dd></div>
+                        </dl>
+                        <a class="btn btn-outline-primary" href="{% url 'booking-detail' booking.id %}"
+                           aria-label="View booking {{ booking.id }}">View booking</a>
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% elif not errors and not error %}
+        <div class="empty-state text-center p-4 p-md-5">
+            <div class="empty-mark mb-3" aria-hidden="true">H</div>
+            {% if has_filters %}
+                <h2 class="h5">No bookings match these filters</h2>
+                <p class="text-secondary mb-3">Try changing or clearing the status, centre or reassignment filter.</p>
+                <a class="btn btn-outline-primary" href="{% url 'booking-list' %}">Show all bookings</a>
+            {% else %}
+                <h2 class="h5">No cooling-space bookings yet</h2>
+                <p class="text-secondary mb-0">Bookings appear here after staff allocate a cooling space.</p>
+            {% endif %}
+        </div>
+    {% endif %}
+{% endblock %}
