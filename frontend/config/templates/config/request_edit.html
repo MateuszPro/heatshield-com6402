@@ -30,6 +30,8 @@
                     <dd class="col-sm-8">{{ latest.resident_name }}</dd>
                     <dt class="col-sm-4">Phone number</dt>
                     <dd class="col-sm-8">{{ latest.phone_number }}</dd>
+                    <dt class="col-sm-4">Description</dt>
+                    <dd class="col-sm-8">{{ latest.description|default:"No description recorded" }}</dd>
                     <dt class="col-sm-4">Category</dt>
                     <dd class="col-sm-8">{{ latest.category_label }}</dd>
                     <dt class="col-sm-4">Priority</dt>

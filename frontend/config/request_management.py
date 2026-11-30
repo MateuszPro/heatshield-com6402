@@ -206,8 +206,9 @@ def _edit_failure(request, request_id, form, error):
     if error.status in (401, 403):
         raise PermissionDenied("Support request editor access has not been granted.")
 
-    for name, message in (error.fields or {}).items():
-        if name in form.fields:
+    fields = error.fields if isinstance(error.fields, dict) else {}
+    for name, message in fields.items():
+        if name in form.fields and isinstance(message, str) and message.strip():
             form.add_error(name, message)
     if not form.errors:
         form.add_error(
@@ -254,7 +255,17 @@ def request_delete(request, request_id):
             )
         return _render_delete(request, request_id, record)
 
-    if not request.POST.get("confirm_delete"):
+    confirmation = request.POST.getlist("confirm_delete")
+    versions = request.POST.getlist("expected_request_updated_at")
+    error = None
+    if confirmation != ["on"]:
+        error = "Confirm that you want to delete this request."
+    elif len(versions) != 1 or not versions[0].strip():
+        error = (
+            "The reviewed request version is missing or invalid. Reload the "
+            "request and try again."
+        )
+    if error:
         try:
             record = fetch_request(request.user, request_id)
         except (RequestNotFound, APIError):
@@ -263,16 +274,12 @@ def request_delete(request, request_id):
             request,
             request_id,
             record,
-            error="Confirm that you want to delete this request.",
+            error=error,
             status=400,
         )
 
     try:
-        delete_request(
-            request.user,
-            request_id,
-            request.POST.get("expected_request_updated_at", ""),
-        )
+        delete_request(request.user, request_id, versions[0])
     except APIError as error:
         return _delete_failure(request, request_id, error)
 

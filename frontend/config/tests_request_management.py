@@ -281,7 +281,11 @@ class RequestManagementTests(TestCase):
     def test_stale_edit_shows_latest_information_without_retrying(self):
         self.client.force_login(self.editor)
         stale = self.record
-        latest = self.flask_patch(stale["id"], priority="urgent")
+        latest = self.flask_patch(
+            stale["id"],
+            priority="urgent",
+            description="Latest concurrent description.",
+        )
         with self.api():
             response = self.client.post(
                 reverse("request-edit", args=[self.record["id"]]),
@@ -295,6 +299,7 @@ class RequestManagementTests(TestCase):
             status_code=409,
         )
         self.assertContains(response, "Latest stored information", status_code=409)
+        self.assertContains(response, "Latest concurrent description.", status_code=409)
         self.assertContains(
             response, "Your proposed changes (not saved)", status_code=409
         )
@@ -307,6 +312,7 @@ class RequestManagementTests(TestCase):
         current = self.flask_get(stale["id"])
         self.assertEqual(current["resident_name"], "Fictional Resident")
         self.assertEqual(current["priority"], "urgent")
+        self.assertEqual(current["description"], "Latest concurrent description.")
         self.assertEqual(current["updated_at"], latest["updated_at"])
 
     def test_description_change_runs_the_emergency_check(self):
@@ -393,6 +399,34 @@ class RequestManagementTests(TestCase):
         )
         self.assertIsNone(self.row(self.record["id"])["deleted_at"])
 
+    def test_delete_requires_exactly_one_confirmation_and_version(self):
+        self.client.force_login(self.editor)
+        url = reverse("request-delete", args=[self.record["id"]])
+        version = self.record["updated_at"]
+        cases = (
+            {"confirm_delete": ["on", "on"], "expected_request_updated_at": version},
+            {"confirm_delete": "false", "expected_request_updated_at": version},
+            {"confirm_delete": "off", "expected_request_updated_at": version},
+            {"confirm_delete": "on", "expected_request_updated_at": ""},
+            {"confirm_delete": "on", "expected_request_updated_at": "   "},
+            {
+                "confirm_delete": "on",
+                "expected_request_updated_at": [version, version],
+            },
+            {"confirm_delete": "on"},
+        )
+        for data in cases:
+            self.outgoing.clear()
+            with self.api():
+                response = self.client.post(url, data)
+            self.assertEqual(response.status_code, 400, data)
+            self.assertEqual(
+                [call for call in self.outgoing if call.get_method() == "DELETE"],
+                [],
+                data,
+            )
+            self.assertIsNone(self.row(self.record["id"])["deleted_at"], data)
+
     def test_successful_delete_hides_the_request_and_preserves_history(self):
         self.client.force_login(self.editor)
         with self.api():
@@ -417,7 +451,11 @@ class RequestManagementTests(TestCase):
     def test_stale_delete_shows_the_latest_version_and_requires_new_confirmation(self):
         self.client.force_login(self.editor)
         stale = self.record
-        latest = self.flask_patch(stale["id"], priority="high")
+        latest = self.flask_patch(
+            stale["id"],
+            priority="high",
+            description="Changed description before deletion.",
+        )
         with self.api():
             response = self.client.post(
                 reverse("request-delete", args=[self.record["id"]]),
@@ -425,6 +463,9 @@ class RequestManagementTests(TestCase):
             )
         self.assertEqual(response.status_code, 409)
         self.assertContains(response, "Nothing was deleted", status_code=409)
+        self.assertContains(
+            response, "Changed description before deletion.", status_code=409
+        )
         self.assertContains(
             response, f'value="{latest["updated_at"]}"', status_code=409
         )
@@ -576,6 +617,26 @@ class RequestManagementTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertContains(response, "Must be a valid phone number.", status_code=400)
         self.assertIn("phone_number", response.context["form"].errors)
+
+    def test_malformed_error_fields_do_not_crash_the_edit_page(self):
+        self.client.force_login(self.editor)
+        for fields in (
+            ["unexpected"],
+            "unexpected",
+            {"phone_number": ["unexpected"]},
+            {"phone_number": "   "},
+            {"unknown_field": "Ignored"},
+        ):
+            with patch(
+                "config.request_management.update_request",
+                side_effect=APIError("invalid_request", "Bad", 400, fields=fields),
+            ):
+                response = self.client.post(
+                    reverse("request-edit", args=[self.record["id"]]),
+                    self.edit_payload(self.record),
+                )
+            self.assertEqual(response.status_code, 400, fields)
+            self.assertContains(response, "could not be updated", status_code=400)
 
     def test_edit_business_conflict_is_explained(self):
         self.client.force_login(self.editor)

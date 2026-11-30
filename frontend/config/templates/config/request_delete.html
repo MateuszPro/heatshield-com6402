@@ -37,6 +37,8 @@
                 <dd class="col-sm-8">{{ record.resident_name }}</dd>
                 <dt class="col-sm-4">Phone number</dt>
                 <dd class="col-sm-8">{{ record.phone_number }}</dd>
+                <dt class="col-sm-4">Description</dt>
+                <dd class="col-sm-8">{{ record.description|default:"No description recorded" }}</dd>
                 <dt class="col-sm-4">Category</dt>
                 <dd class="col-sm-8">{{ record.category_label }}</dd>
                 <dt class="col-sm-4">Priority</dt>
