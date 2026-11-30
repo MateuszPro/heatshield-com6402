@@ -634,6 +634,54 @@ Integrity attributes. Internet access is needed for those assets; the custom
 stylesheet now supplies the HeatShield design tokens, compact components,
 responsive layouts and login split-screen, alongside smaller branding details.
 
+## Django Report Export Integration
+
+On the staff dashboard, **Export Reports** provides **Download CSV** and
+**Download JSON** links. Both are keyboard-accessible, wrap on narrow screens
+and work with JavaScript disabled. An ordinary dashboard load requests only
+the existing authorised US12 panels. Each download initiates a new snapshot.
+
+An active staff account must belong to **HeatShield Request Viewers** or
+**HeatShield Request Editors** and also to **HeatShield Booking Viewers** or
+**HeatShield Booking Editors**. Both the controls and the download require
+`requests:read` and `bookings:read`. Superuser status alone confers neither
+grant. Django checks membership again on the next request.
+
+Use `GET /reports/export/?format=csv` or `GET /reports/export/?format=json`.
+Supply exactly one format. The raw query is limited to 128 ASCII bytes.
+Django uses a five-minute server-side staff JWT restricted to those two reads
+to request `/api/reports/summary` from Flask. The transfer uses the configured
+API timeout and rejects redirects. Both success and error bodies are limited
+to 16 KiB. A download is released only after the complete UTF-8 response has
+passed media-type, structure, count and consistency checks.
+
+CSV contains the header `metric,category,count` and 14 ordered aggregate rows.
+JSON contains the UTC generation timestamp and the request and booking totals
+and breakdowns. An empty dataset has the complete schema and zero counts.
+Soft-deleted requests are excluded and historical bookings are retained.
+The export contract has no resident names, telephone numbers, locations,
+descriptions or individual records. Tokens and upstream headers stay on the server.
+
+The browser receives an attachment named `heatshield-summary.csv` (`text/csv`,
+UTF-8) or `heatshield-summary.json` (`application/json`). Both downloads and
+errors carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`
+and `Referrer-Policy: no-referrer`. Staff sign-in follows the usual redirect.
+Insufficient permissions return 403 and invalid parameters return 400. Only
+GET is supported, including a 405 response to HEAD. CSRF middleware can reject
+an unsafe method before the view. An unverifiable upstream response returns
+502, a service or connection outage returns 503, and an upstream permission
+denial returns 403. Errors have no attachment.
+
+After configuring isolated test settings, run the feature tests from the
+repository root:
+
+```bash
+python frontend/manage.py test config.tests_report_export config.tests_report_export_transport config.tests_report_export_validation config.tests_report_export_integration
+```
+
+The [verification guide](report-export-verification.md) provides the Git Bash
+setup, regression commands, manual scenarios and results record.
+
 ## Staff dashboard (US07d and US12)
 
 At `/`, Django reads `GET /api/reports/demand` server-side for active staff with

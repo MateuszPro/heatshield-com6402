@@ -260,6 +260,17 @@ concurrent changes. These are design options, not implemented API features.
 
 ### Staff dashboard reports
 
+The US15 download is an on-demand read, independent of the US12 panels.
+The browser follows a same-origin dashboard link to Django. Django checks
+the active staff account and both read grants, issues a five-minute JWT scoped
+to request and booking reads, and calls the configured Flask summary endpoint.
+Flask owns the database snapshot, statistics and serialisation. Django bounds
+the response before validating the returned format, fixed aggregate fields or
+CSV rows, numeric range and consistency. Only validated bytes become an
+attachment with a server-defined filename and private response headers.
+Malformed data and upstream failures produce a local error response. The
+browser never receives the JWT, upstream error text or individual records.
+
 On a staff home-page request with request-read access, Django reads demand
 through its authenticated Flask client. It fetches occupancy only when the
 staff member also has booking-read access.

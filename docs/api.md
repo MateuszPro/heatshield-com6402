@@ -488,6 +488,12 @@ The two `expected_*` values must be copied exactly from the current request reco
 
 ### Summary and CSV export (US15)
 
+The Django dashboard downloads this summary through its own
+`GET /reports/export/?format=csv` or `?format=json` route. Django checks both
+read grants, obtains a scoped staff token and validates the complete Flask
+response before returning an attachment. For staff groups and download error
+handling, see the [frontend guide](frontend.md#django-report-export-integration).
+
 `GET /api/reports/summary` defaults to JSON. `?format=csv` returns a downloadable `heatshield-summary.csv` with the fixed columns `metric,category,count`. Both representations contain request totals and counts by request status/category, booking totals and active reassignment counts.
 
 The summary requires **both** `requests:read` and `bookings:read`. Request totals exclude soft-deleted requests, while booking totals retain historical records. Each export reads one SQLite snapshot. It contains only the generation timestamp and aggregate counts in JSON, or the fixed count rows in CSV. Flask accepts a single `format=json` or `format=csv` option. An unsupported value, another parameter or a repeated parameter returns HTTP 400.
