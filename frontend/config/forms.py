@@ -9,6 +9,12 @@ CATEGORIES = (
     ("welfare_visit", "Welfare visit"),
     ("practical_assistance", "Practical assistance"),
 )
+STATUSES = (
+    ("open", "Open"),
+    ("in_progress", "In progress"),
+    ("resolved", "Resolved"),
+    ("cancelled", "Cancelled"),
+)
 PRIORITIES = (
     ("low", "Low"),
     ("medium", "Medium"),

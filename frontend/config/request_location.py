@@ -19,8 +19,12 @@ def private_location_responses(get_response):
     def middleware(request):
         response = get_response(request)
         is_export = request.path_info in {"/reports/export", "/reports/export/"}
+        is_duplicate_action = request.path_info.startswith(
+            "/requests/"
+        ) and request.path_info.rstrip("/").endswith("/duplicate-reviews")
         if (
             is_export
+            or is_duplicate_action
             or request.path_info == "/audit"
             or request.path_info.startswith("/audit/")
         ):

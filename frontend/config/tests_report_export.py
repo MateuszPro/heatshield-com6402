@@ -55,7 +55,9 @@ class ReportExportAccessTests(TestCase):
                 "/api/reports/occupancy": occupancy,
             }[path]()
 
-        with patch("config.dashboard_reports.request_json", side_effect=panel) as panels:
+        with patch(
+            "config.dashboard_reports.request_json", side_effect=panel
+        ) as panels:
             for request_group in (REQUEST_VIEWERS_GROUP, REQUEST_EDITORS_GROUP):
                 for booking_group in (VIEWERS_GROUP, EDITORS_GROUP):
                     with self.subTest(groups=(request_group, booking_group)):

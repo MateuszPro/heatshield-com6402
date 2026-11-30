@@ -13,10 +13,12 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 | OpenAPI (`docs/openapi.json`) | Machine-readable contract for 36 implemented API operations |
 | GitHub Actions | Python 3.12 linting, security, dependency, backend/Django and coverage checks |
 
-Django supports request management, booking creation, centre creation/editing,
+Django supports request management, duplicate review, booking creation, centre creation/editing,
 closure, reopening, archival and manual booking reassignment. Booking cancellation,
-request deletion, duplicate review and emergency flag review
+request deletion and emergency flag review
 are available through the Flask API.
+Staff can review possible matches and previous decisions on each request's
+detail page. [Duplicate review workflow](docs/frontend.md#possible-duplicate-requests-us11)
 Staff with both request-read and booking-read access can download the anonymised
 operational summary from **Export Reports** on the Django dashboard. For a local
 check, sign in with both read grants, download both formats and compare the counts

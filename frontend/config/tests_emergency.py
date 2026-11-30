@@ -79,6 +79,7 @@ class InterfaceTestBase(TestCase):
         cls.viewer.groups.add(viewers)
 
     def setUp(self):
+        self.enterContext(patch("config.views.duplicate_context", return_value={}))
         self.client.force_login(self.editor)
         self.list_url = reverse("request-list")
         self.detail_url = reverse("request-detail", args=[1])

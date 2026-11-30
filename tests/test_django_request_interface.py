@@ -46,6 +46,7 @@ def staff_authentication():
         override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies"),
         patch("django.contrib.auth.middleware.get_user", return_value=staff),
         patch("config.api.issue_request_token", return_value="test-token"),
+        patch("config.views.duplicate_context", return_value={}),
     ):
         yield staff
 
@@ -147,20 +148,18 @@ def test_request_list_shows_empty_state(client):
     assert b"No support requests have been created yet" in response.content
 
 
-def test_details_are_loaded_from_list_api_not_an_individual_get(
+def test_details_load_only_the_requested_record(
     client, fictional_request
 ):
-    with patch("config.api.request_json", return_value={
-        "count": 1,
-        "results": [fictional_request],
-    }) as request_json:
+    with patch("config.api.request_json", return_value=fictional_request) as request_json:
         response = client.get("/requests/17/")
 
     assert response.status_code == 200
     assert b"Casey Example" in response.content
     assert b"07700 900123" in response.content
     assert b'name="csrfmiddlewaretoken"' in response.content
-    request_json.assert_called_once_with(ANY, "/api/requests", params=None)
+    request_json.assert_called_once()
+    assert request_json.call_args.args == (ANY, "/api/requests/17")
 
 
 def test_missing_detail_returns_branded_404(client):

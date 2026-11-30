@@ -1,18 +1,21 @@
 import json
 import re
 from contextlib import closing
+from functools import partial
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
 from backend.centre_location import canonical_postcode
+from backend.validation import is_valid_id
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
 from .centre_locations import valid_location_record
 from .api_tokens import issue_booking_token, issue_request_token, issue_centre_token
 from .flask_client import CENTRE_PUBLIC_FIELDS, _api_endpoint, _NoRedirects
+from .forms import CATEGORIES, STATUSES
 
 
 REQUEST_FIELDS = (
@@ -69,7 +72,7 @@ def _read_response(stream, byte_limit):
     return body
 
 
-def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None, expected_status=None, *, timeout=None, lookup_outcome=False, response_byte_limit=None, explicit_empty_body=False):
+def request_json(user, path, method="GET", params=None, payload=None, token_issuer=None, expected_status=None, *, timeout=None, lookup_outcome=False, response_byte_limit=None, explicit_empty_body=False, include_status=False):
     try:
         url, direct_http = _api_endpoint(settings.HEATSHIELD_FLASK_API_URL, path)
     except ValueError as error:
@@ -130,6 +133,8 @@ def request_json(user, path, method="GET", params=None, payload=None, token_issu
             raise APIError("invalid_api_response", "Unexpected response from the Flask API.", 502)
         return None
     decoded = _decode_json(body)
+    if include_status:
+        return decoded, actual_status
     if lookup_outcome:
         if outcome is not None and outcome not in LOCATION_LOOKUP_OUTCOMES:
             raise _invalid_api_response()
@@ -141,6 +146,11 @@ def _invalid_api_response():
     return APIError(
         "invalid_api_response", "Unexpected response from the Flask API.", 502
     )
+
+
+def valid_response_text(value):
+    """HTML and UTF-8 responses cannot represent NUL or unpaired JSON surrogates."""
+    return isinstance(value, str) and re.search(r"[\x00\ud800-\udfff]", value) is None
 
 
 def _validated_emergency(flag, history=False):
@@ -155,19 +165,19 @@ def _validated_emergency(flag, history=False):
         or status not in EMERGENCY_STATUSES
         or not isinstance(flag.get("groups"), list)
         or not flag["groups"]
-        or any(not isinstance(group, str) or not group.strip() for group in flag["groups"])
+        or any(not valid_response_text(group) or not group.strip() for group in flag["groups"])
         or type(flag.get("raised_for_revision")) is not int
         or flag["raised_for_revision"] < 1
-        or not isinstance(flag.get("raised_at"), str)
+        or not valid_response_text(flag.get("raised_at"))
         or not flag["raised_at"]
     ):
         raise _invalid_api_response()
 
     if closed:
         if (
-            not isinstance(flag.get("closed_by"), str)
+            not valid_response_text(flag.get("closed_by"))
             or not flag["closed_by"]
-            or not isinstance(flag.get("closed_at"), str)
+            or not valid_response_text(flag.get("closed_at"))
             or not flag["closed_at"]
             or type(flag.get("closed_for_revision")) is not int
             or flag["closed_for_revision"] < 1
@@ -182,7 +192,7 @@ def _validated_emergency(flag, history=False):
         note = flag.get("note")
         if status != "open" and (not isinstance(note, str) or not note.strip()):
             raise _invalid_api_response()
-        if note is not None and not isinstance(note, str):
+        if note is not None and not valid_response_text(note):
             raise _invalid_api_response()
     return flag
 
@@ -192,9 +202,9 @@ def _validated_request(record):
         raise _invalid_api_response()
     if {"postcode", "latitude", "longitude"}.intersection(record):
         raise _invalid_api_response()
-    if any(not isinstance(record.get(field), str) for field in REQUEST_FIELDS):
+    if any(not valid_response_text(record.get(field)) for field in REQUEST_FIELDS):
         raise _invalid_api_response()
-    if record.get("description") is not None and not isinstance(record["description"], str):
+    if record.get("description") is not None and not valid_response_text(record["description"]):
         raise _invalid_api_response()
 
     # Both fields are optional together for compatibility with the currently
@@ -262,11 +272,33 @@ def fetch_requests(user, params=None):
     return [_validated_request(record) for record in payload["results"]]
 
 
+def read_request_json(user, request_id, suffix=""):
+    """Use a read-only token for one support request or its duplicate-review data."""
+    if not is_valid_id(request_id):
+        raise APIError("invalid_request", "Invalid support request ID.", 400)
+    return request_json(
+        user, f"/api/requests/{request_id}{suffix}",
+        expected_status=200, token_issuer=partial(issue_request_token, read_only=True),
+        response_byte_limit=1024 * 1024,
+    )
+
+
 def fetch_request(user, request_id):
-    for record in fetch_requests(user):
-        if record["id"] == request_id:
-            return record
-    raise RequestNotFound()
+    try:
+        payload = read_request_json(user, request_id)
+    except APIUnavailable as error:
+        raise APIUnavailable("Support request details are temporarily unavailable.") from error
+    except APIError as error:
+        if error.status == 404:
+            raise RequestNotFound() from error
+        raise APIError(error.code, "Support request details could not be loaded.", error.status) from error
+    record = _validated_request(payload)
+    if (
+        record["id"] != request_id or record["category"] not in dict(CATEGORIES)
+        or record["status"] not in dict(STATUSES)
+    ):
+        raise _invalid_api_response()
+    return record
 
 
 def create_support_request(user, values):

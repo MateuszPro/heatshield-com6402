@@ -972,7 +972,10 @@ class RequestInterfaceIntegrationTests(TestCase):
     def test_details_empty_description_and_invalid_timestamp(self):
         record = {**self.record, "description": None, "created_at": "not-a-date"}
         self.client.force_login(self.viewer)
-        with patch("config.views.fetch_request", return_value=record):
+        with (
+            patch("config.views.fetch_request", return_value=record),
+            patch("urllib.request.OpenerDirector.open", side_effect=self.flask_transport),
+        ):
             response = self.client.get(f"/requests/{record['id']}/")
         self.assertContains(response, "No description provided.")
         self.assertContains(response, "Unavailable")
@@ -1019,8 +1022,8 @@ class RequestInterfaceIntegrationTests(TestCase):
     HEATSHIELD_API_JWT_SECRET="test-only-integration-secret-123456789",
     HEATSHIELD_FLASK_API_URL="http://127.0.0.1:5000",
 )
-class BookingInterfaceIntegrationTests(TestCase):
-    """Exercise Django booking forms against the real Flask routes."""
+class BookingInterfaceFixture(TestCase):
+    """Provide isolated Django staff, Flask requests, cooling centres and transport."""
 
     @classmethod
     def setUpTestData(cls):
@@ -1094,6 +1097,10 @@ class BookingInterfaceIntegrationTests(TestCase):
                 get_session().add(CoolingCentre(
                     id=4, name="Centre Destination", capacity=capacity, is_open=True,
                 ))
+
+
+class BookingInterfaceIntegrationTests(BookingInterfaceFixture):
+    """Exercise Django booking forms against the real Flask routes."""
 
     def test_dashboard_refreshes_demand_and_occupancy_from_real_flask_mutations(self):
         self.client.force_login(self.ai_booker)

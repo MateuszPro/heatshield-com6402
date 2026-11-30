@@ -72,6 +72,7 @@ class AIReviewTests(TestCase):
         cls.viewer.groups.add(request_viewers)
 
     def setUp(self):
+        self.enterContext(patch("config.views.duplicate_context", return_value={}))
         self.client.force_login(self.editor)
         self.detail = reverse("request-detail", args=[1])
         self.action = reverse("suggestion-action", args=[1])
@@ -975,6 +976,7 @@ class E05UnassessedPriorityTests(TestCase):
         cls.editor.groups.add(editors)
 
     def setUp(self):
+        self.enterContext(patch("config.views.duplicate_context", return_value={}))
         self.client.force_login(self.editor)
         self.detail = reverse("request-detail", args=[1])
         self.action = reverse("suggestion-action", args=[1])
