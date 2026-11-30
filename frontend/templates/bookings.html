@@ -50,7 +50,7 @@
                         <select class="form-select" id="booking-reassignment-filter" name="needs_reassignment">
                             <option value="">Active and cancelled</option>
                             {% for value, label in reassignment_filters %}
-                                <option value="{{ value }}"{% if filters.needs_reassignment|stringformat:"s" == value %} selected{% endif %}>{{ label }}</option>
+                                <option value="{{ value }}"{% if filters.needs_reassignment is not None and filters.needs_reassignment|yesno:"true,false" == value %} selected{% endif %}>{{ label }}</option>
                             {% endfor %}
                         </select>
                     </div>

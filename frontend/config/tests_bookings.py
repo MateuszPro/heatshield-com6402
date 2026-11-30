@@ -270,12 +270,31 @@ class BookingManagementTests(TestCase):
         self.assertEqual(empty.context["bookings"], [])
         self.assertContains(empty, "No bookings match these filters")
 
+    def test_reassignment_filter_remains_selected(self):
+        self.client.force_login(self.viewer)
+        with self.api():
+            flagged = self.client.get(
+                reverse("booking-list"), {"needs_reassignment": "true"}
+            )
+            unflagged = self.client.get(
+                reverse("booking-list"), {"needs_reassignment": "false"}
+            )
+            default = self.client.get(reverse("booking-list"))
+
+        self.assertContains(flagged, '<option value="true" selected>')
+        self.assertContains(unflagged, '<option value="false" selected>')
+        # Without a filter neither explicit choice is presented as selected.
+        self.assertContains(default, '<option value="true">')
+        self.assertContains(default, '<option value="false">')
+
     def test_invalid_filters_are_rejected_before_any_api_call(self):
         self.client.force_login(self.viewer)
         for query in (
             {"status": "archived"},
             {"centre_id": "abc"},
             {"centre_id": "0"},
+            {"centre_id": "\u00b2"},
+            {"centre_id": "9" * 5000},
             {"needs_reassignment": "yes"},
             {"unknown": "1"},
             {"status": ["active", "cancelled"]},
@@ -352,6 +371,21 @@ class BookingManagementTests(TestCase):
         self.assertEqual(self.cancellation_posts(), [])
         self.assertEqual(self.booking_row(self.booking_one["id"])["status"], "active")
 
+    def test_cancellation_requires_exactly_one_explicit_confirmation(self):
+        self.client.force_login(self.editor)
+        with self.api():
+            for confirm in ("false", "off", "0", "on ", ["on", "on"], ["on", "off"]):
+                response = self.client.post(
+                    reverse("booking-detail", args=[self.booking_one["id"]]),
+                    {"action": "cancel", "confirm_cancel": confirm},
+                )
+                self.assertEqual(response.status_code, 400, confirm)
+                self.assertContains(
+                    response, "Confirm that you want to cancel", status_code=400
+                )
+        self.assertEqual(self.cancellation_posts(), [])
+        self.assertEqual(self.booking_row(self.booking_one["id"])["status"], "active")
+
     def test_editor_cancels_booking_and_capacity_is_restored(self):
         before_available = self.centre_available(self.centre_a)
         audit_before = self.audit_actions()
@@ -365,7 +399,9 @@ class BookingManagementTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "cancelled. The cooling place is available again")
+        self.assertContains(
+            response, "cancelled. Its place is no longer counted as booked"
+        )
         self.assertContains(response, "Cancelled")
         row = self.booking_row(self.booking_one["id"])
         self.assertEqual(row["status"], "cancelled")
@@ -377,6 +413,27 @@ class BookingManagementTests(TestCase):
             [(action, entity) for action, entity in new_audit],
             [("booking.cancelled", self.booking_one["id"])],
         )
+
+    def test_cancelling_at_a_closed_centre_does_not_promise_capacity(self):
+        self.assertEqual(self.centre_available(self.centre_c), 0)
+
+        self.client.force_login(self.editor)
+        with self.api():
+            response = self.client.post(
+                reverse("booking-detail", args=[self.booking_four["id"]]),
+                {"action": "cancel", "confirm_cancel": "on"},
+                follow=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "no longer counted as booked")
+        self.assertNotContains(response, "available again")
+        self.assertEqual(
+            self.booking_row(self.booking_four["id"])["status"], "cancelled"
+        )
+        # Gamma is still closed, so releasing the booking does not create a
+        # bookable place even though the allotment is updated.
+        self.assertEqual(self.centre_available(self.centre_c), 0)
 
     def test_cancelled_booking_remains_visible_in_history(self):
         self.client.force_login(self.editor)

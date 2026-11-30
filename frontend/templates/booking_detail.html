@@ -88,13 +88,15 @@
                         {% if booking.status == "cancelled" %}
                             <div class="alert alert-secondary mb-0" role="status">
                                 This booking was cancelled and is kept as a historical record. Its place
-                                is available again and the support request status was not changed.
+                                is no longer counted as booked, and the support request status was not
+                                changed.
                             </div>
                         {% elif can_cancel %}
                             <p class="text-secondary">
-                                Cancelling frees one place at {{ booking.centre_name }}. The booking row
-                                and its audit history are kept, and the support request stays at its
-                                current status.
+                                Cancelling releases the place this booking holds at
+                                {{ booking.centre_name }}. The booking row and its audit history are
+                                kept, and the support request stays at its current status. A released
+                                place only becomes bookable while the centre is open.
                             </p>
                             <form method="post" action="{% url 'booking-detail' booking.id %}">
                                 {% csrf_token %}

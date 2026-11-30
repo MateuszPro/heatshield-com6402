@@ -9,6 +9,8 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from backend.validation import parse_path_id
+
 from .api import (
     APIError,
     RequestNotFound,
@@ -34,7 +36,6 @@ REASSIGNMENT_FILTERS = (
     ("false", "No reassignment"),
 )
 ALLOWED_FILTERS = {"status", "centre_id", "needs_reassignment"}
-MAX_CENTRE_ID = 9223372036854775807
 
 
 def _booking_filters(query):
@@ -61,10 +62,11 @@ def _booking_filters(query):
 
     centre_id = query.get("centre_id", "").strip()
     if centre_id:
-        if not centre_id.isdigit() or not 1 <= int(centre_id) <= MAX_CENTRE_ID:
+        parsed_centre_id = parse_path_id(centre_id)
+        if parsed_centre_id is None:
             errors.append("Choose a valid cooling centre.")
         else:
-            filters["centre_id"] = int(centre_id)
+            filters["centre_id"] = parsed_centre_id
     return filters, errors
 
 
@@ -265,7 +267,7 @@ def booking_detail(request, booking_id):
         )
         return redirect("booking-detail", booking_id=booking_id)
 
-    if not request.POST.get("confirm_cancel"):
+    if request.POST.getlist("confirm_cancel") != ["on"]:
         return _render_booking(
             request,
             booking_id,
@@ -290,7 +292,7 @@ def booking_detail(request, booking_id):
 
     messages.success(
         request,
-        f"Booking #{booking_id} cancelled. The cooling place is available again "
-        "and the support request status was not changed.",
+        f"Booking #{booking_id} cancelled. Its place is no longer counted as "
+        "booked at the centre, and the support request status was not changed.",
     )
     return redirect("booking-detail", booking_id=booking_id)
