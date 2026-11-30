@@ -27,7 +27,7 @@ SAFETY_LABELS = {
 
 
 # AI failures that Flask reports when generating, before anything is saved.
-GENERATION_REFUSED_CODES = frozenset({"ai_unavailable", "ai_invalid_response"})
+GENERATION_REFUSED = frozenset({(503, "ai_unavailable"), (502, "ai_invalid_response")})
 
 
 def _detail_url(request_id, suggestion_id=None):
@@ -375,7 +375,7 @@ def suggestion_action(request, request_id):
             except APIError:
                 pass
             messages.error(request, "A suggestion is already pending but could not be retrieved. Refresh before trying again.")
-        elif action == "generate" and error.code in GENERATION_REFUSED_CODES:
+        elif action == "generate" and (error.status, error.code) in GENERATION_REFUSED:
             # Flask returns these before saving anything, so the outcome is
             # known: nothing was created and staff continue manually (US10a).
             messages.error(request, _error_message(error))

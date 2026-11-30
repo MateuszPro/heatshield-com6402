@@ -286,6 +286,10 @@ class AIReviewTests(TestCase):
             "timeout": APIUnavailable(),
             "server error": APIError("internal_error", "error", 500),
             "unreadable reply": APIError("invalid_api_response", "invalid", 502),
+            # The code alone is not enough: it must come with its usual status.
+            "unavailable with 500": APIError("ai_unavailable", "error", 500),
+            "unavailable with 502": APIError("ai_unavailable", "error", 502),
+            "invalid AI response with 503": APIError("ai_invalid_response", "error", 503),
         }
         for name, error in failures.items():
             with self.subTest(failure=name):
