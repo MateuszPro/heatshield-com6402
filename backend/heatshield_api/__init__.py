@@ -26,6 +26,7 @@ from .failure_handling import configure_error_handlers
 from .observability import SafeFlask, configure_observability
 from .request_limits import DEFAULT_MAX_CONTENT_LENGTH, configure_request_limits
 from .routes.health import health_bp
+from .routes.audit import audit_bp
 from .routes.requests import requests_bp
 from .routes.centres import centres_bp
 from .routes.bookings import bookings_bp
@@ -74,6 +75,7 @@ def create_app(test_config=None):
 
     # Register the API routes.
     app.register_blueprint(health_bp)
+    app.register_blueprint(audit_bp)
     app.register_blueprint(requests_bp)
     # Make the sample-data command available through Flask.
     app.cli.add_command(seed_centres_command)

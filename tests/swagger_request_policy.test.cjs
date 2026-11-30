@@ -279,6 +279,7 @@ for (const [method, route] of [
   ['GET', '/api/centres?archived=true'],
   ['GET', '/api/requests/7/emergency-flags'], ['POST', '/api/emergency-flags/3/close'],
   ['GET', '/api/requests/7/location'], ['PATCH', '/api/requests/7/location'],
+  ['GET', '/api/audit?action=booking.created&page=1'], ['GET', '/api/audit/7'],
 ]) {
   test(`real Swagger transport permits documented operation ${method} ${route}`, async () => {
     const apply = require(path.join(swaggerDirectory, 'request_policy.js')).createInterceptor(

@@ -23,6 +23,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateIndex, CreateTable
 
+from backend.audit_representation import audit_timestamp
 from backend.report_metrics import unicode_casefold
 from backend.sqlite_connections import configure_sqlite_writer
 
@@ -161,6 +162,12 @@ def init_db(app):
         configure_sqlite_writer(connection)
         connection.create_function(
             'heatshield_casefold', 1, unicode_casefold, deterministic=True,
+        )
+        # The audit reader supplies bounded bytes to handle legacy invalid UTF-8.
+        connection.create_function(
+            'heatshield_audit_timestamp', 1,
+            lambda raw: audit_timestamp(raw.decode('ascii', 'replace')) if isinstance(raw, bytes) else None,
+            deterministic=True,
         )
 
     @event.listens_for(engine, 'begin')

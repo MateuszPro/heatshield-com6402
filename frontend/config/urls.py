@@ -10,6 +10,7 @@ from django.contrib.auth.views import LoginView, LogoutView
 from django.urls import path
 
 from .ai_review import suggestion_action
+from .audit import audit_detail, audit_list
 from .centre_maps import allocation_basemap
 from .closure_impact import closure_impact
 from .views import centre_map, cooling_centres, home, request_create, request_detail, request_list, centre_form, centre_action
@@ -35,6 +36,8 @@ urlpatterns = [
     ),
 
     path("", home, name="home"),
+    path("audit/", audit_list, name="audit-list"),
+    path("audit/<str:event_id>/", audit_detail, name="audit-detail"),
     path("requests/", request_list, name="request-list"),
     path("requests/new/", request_create, name="request-create"),
     path("requests/<int:request_id>/", request_detail, name="request-detail"),

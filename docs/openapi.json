@@ -40,6 +40,9 @@
     },
     {
       "name": "Emergency flags"
+    },
+    {
+      "name": "Audit"
     }
   ],
   "paths": {
@@ -5578,6 +5581,318 @@
           }
         }
       }
+    },
+    "/api/audit": {
+      "get": {
+        "operationId": "listAuditEvents",
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Read a page of audit events",
+        "description": "All filters combine with AND before pagination. Empty optional filters are ignored. Unknown or repeated parameters are invalid. Numeric inputs use canonical ASCII digits. The UTC instant and event ID both sort descending. Unavailable timestamps sort last and are excluded by date filters. Offset pages reflect the history committed at each request. A valid audit token carries the canonical positive decimal Django account ID as its subject.",
+        "x-required-permissions": [
+          "audit:read"
+        ],
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "booking.cancelled",
+                "booking.created",
+                "booking.reassigned",
+                "booking.reassignment_required",
+                "centre.archived",
+                "centre.closed",
+                "centre.created",
+                "centre.reopened",
+                "centre.updated",
+                "duplicate.reviewed",
+                "emergency_flag.closed",
+                "request.deleted",
+                "request.status_changed",
+                "request.updated",
+                "suggestion.approved",
+                "suggestion.edited",
+                "suggestion.rejected"
+              ]
+            },
+            "description": "Exact audit action.",
+            "allowEmptyValue": true
+          },
+          {
+            "name": "entity_type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ai_suggestion",
+                "booking",
+                "cooling_centre",
+                "duplicate_review",
+                "emergency_flag",
+                "support_request"
+              ]
+            },
+            "description": "Exact affected entity type.",
+            "allowEmptyValue": true
+          },
+          {
+            "name": "entity_id",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "description": "Canonical positive record ID.",
+            "allowEmptyValue": true
+          },
+          {
+            "name": "staff_user_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 19,
+              "pattern": "^[1-9][0-9]{0,18}$",
+              "description": "Canonical decimal identifier, up to 9223372036854775807."
+            },
+            "description": "Canonical decimal staff identifier recorded in history. Retrieval checks its format without looking up a current Django account.",
+            "allowEmptyValue": true
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Inclusive UTC calendar date, YYYY-MM-DD.",
+            "allowEmptyValue": true
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "Include the entire selected UTC day.",
+            "allowEmptyValue": true
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "default": 1
+            },
+            "description": "One-based page number."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            },
+            "description": "Maximum number of summaries per page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read a page of audit events",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Content-Type-Options": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                },
+                "example": {
+                  "pagination": {
+                    "page": 1,
+                    "page_size": 25,
+                    "total": 1
+                  },
+                  "events": [
+                    {
+                      "id": 17,
+                      "action": "booking.cancelled",
+                      "entity_type": "booking",
+                      "entity_id": 8,
+                      "staff_user_id": "3",
+                      "created_at": "2026-01-02T10:45:30.000000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuditUnauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuditForbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/AuditUnexpectedFailure"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuditAuthenticationUnavailable"
+          }
+        }
+      }
+    },
+    "/api/audit/{event_id}": {
+      "get": {
+        "operationId": "getAuditEvent",
+        "tags": [
+          "Audit"
+        ],
+        "summary": "Inspect a recorded audit event",
+        "description": "Requires audit:read. Accepts no query parameters. Each historical state has an explicit disclosure status. The verified subject is a canonical positive decimal Django account ID. states_complete indicates whether the disclosed before/after pair satisfies current audit-recording rules.",
+        "x-required-permissions": [
+          "audit:read"
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 19,
+              "pattern": "^[1-9][0-9]{0,18}$",
+              "description": "Canonical decimal identifier, up to 9223372036854775807."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inspect a recorded audit event",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Content-Type-Options": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditDetail"
+                },
+                "example": {
+                  "id": 17,
+                  "action": "booking.cancelled",
+                  "entity_type": "booking",
+                  "entity_id": 8,
+                  "staff_user_id": "3",
+                  "created_at": "2026-01-02T10:45:30.000000Z",
+                  "before": {
+                    "status": "available",
+                    "fields": {
+                      "status": "active"
+                    }
+                  },
+                  "after": {
+                    "status": "available",
+                    "fields": {
+                      "status": "cancelled"
+                    }
+                  },
+                  "states_complete": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AuditInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/AuditUnauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuditForbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/AuditUnexpectedFailure"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuditAuthenticationUnavailable"
+          },
+          "404": {
+            "description": "No event has this identifier.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Content-Type-Options": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                }
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "Audit event not found."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5586,7 +5901,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
-        "description": "Existing Django-issued HS256 staff token, valid for five minutes. Flask verifies signature, issuer heatshield-django, audience heatshield-flask, subject and time claims. Explicit Django groups determine the custom permissions claim. x-required-permissions lists the permissions that must ALL be present; these are not OAuth scopes. This specification contains no signing secret or usable token. In explicitly enabled local interactive documentation, Authorize accepts the JWT itself without the Bearer prefix. Authorisation remains in memory and is removed by logging out of Authorize or reloading the page. Obtain a short-lived token through the documented local Django procedure for an existing active staff account; its real group memberships determine permissions. HeatShield Centre Managers grants centres:write only; accessing the Django centre workspace also requires explicit Booking Viewer or Booking Editor membership."
+        "description": "Existing Django-issued HS256 staff token, valid for five minutes. Flask verifies signature, issuer heatshield-django, audience heatshield-flask, subject and time claims. Explicit Django groups determine the custom permissions claim. x-required-permissions lists the permissions that must ALL be present; these are not OAuth scopes. This specification contains no signing secret or usable token. In explicitly enabled local interactive documentation, Authorize accepts the JWT itself without the Bearer prefix. Authorisation remains in memory and is removed by logging out of Authorize or reloading the page. Obtain a short-lived token through the documented local Django procedure for an existing active staff account; its real group memberships determine permissions. HeatShield Centre Managers grants centres:write only; accessing the Django centre workspace also requires explicit Booking Viewer or Booking Editor membership. HeatShield Audit Viewers grants audit:read. Django signs audit requests with that single permission."
       }
     },
     "schemas": {
@@ -8302,6 +8617,383 @@
             }
           }
         }
+      },
+      "AuditSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "action",
+          "entity_type",
+          "entity_id",
+          "staff_user_id",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807,
+            "nullable": true
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "booking.cancelled",
+              "booking.created",
+              "booking.reassigned",
+              "booking.reassignment_required",
+              "centre.archived",
+              "centre.closed",
+              "centre.created",
+              "centre.reopened",
+              "centre.updated",
+              "duplicate.reviewed",
+              "emergency_flag.closed",
+              "request.deleted",
+              "request.status_changed",
+              "request.updated",
+              "suggestion.approved",
+              "suggestion.edited",
+              "suggestion.rejected",
+              null
+            ],
+            "nullable": true
+          },
+          "entity_type": {
+            "type": "string",
+            "enum": [
+              "ai_suggestion",
+              "booking",
+              "cooling_centre",
+              "duplicate_review",
+              "emergency_flag",
+              "support_request",
+              null
+            ],
+            "nullable": true
+          },
+          "entity_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807,
+            "nullable": true
+          },
+          "staff_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 19,
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical decimal staff identifier recorded in history. Retrieval checks its format without looking up a current Django account.",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "nullable": true
+          }
+        },
+        "description": "Unsupported historical metadata is null. Action and entity type are validated as a pair. A record with an unusable historical primary key is counted and has a null id. It cannot be opened individually."
+      },
+      "AuditState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "fields"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "missing",
+              "partial",
+              "redacted"
+            ]
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "booking_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "centre_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "request_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "request_id_high": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "request_id_low": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "is_open": {
+                "type": "boolean"
+              },
+              "needs_reassignment": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "approved",
+                  "cancelled",
+                  "dismissed",
+                  "escalated",
+                  "in_progress",
+                  "open",
+                  "pending",
+                  "rejected",
+                  "resolved"
+                ]
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "cooling_space",
+                  "practical_assistance",
+                  "welfare_visit"
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "low",
+                  "medium",
+                  "urgent"
+                ]
+              },
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "accepted",
+                  "rejected"
+                ]
+              },
+              "capacity": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              },
+              "opening_hours": {
+                "type": "string",
+                "nullable": true,
+                "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+              },
+              "deleted_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "nullable": true
+              },
+              "changed_fields": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "address",
+                    "area",
+                    "description",
+                    "latitude",
+                    "location_source",
+                    "longitude",
+                    "name",
+                    "phone_number",
+                    "postcode",
+                    "resident_name",
+                    "town_city"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Each event and entity admits a subset of fields and values. Missing means no recorded state. Redacted means all data was withheld. Partial retains the approved portion.",
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "redacted"
+                ]
+              },
+              "fields": {
+                "type": "object",
+                "maxProperties": 0
+              }
+            }
+          },
+          {
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "available",
+                  "partial"
+                ]
+              },
+              "fields": {
+                "type": "object",
+                "minProperties": 1
+              }
+            }
+          }
+        ]
+      },
+      "AuditDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "action",
+          "entity_type",
+          "entity_id",
+          "staff_user_id",
+          "created_at",
+          "before",
+          "after",
+          "states_complete"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "booking.cancelled",
+              "booking.created",
+              "booking.reassigned",
+              "booking.reassignment_required",
+              "centre.archived",
+              "centre.closed",
+              "centre.created",
+              "centre.reopened",
+              "centre.updated",
+              "duplicate.reviewed",
+              "emergency_flag.closed",
+              "request.deleted",
+              "request.status_changed",
+              "request.updated",
+              "suggestion.approved",
+              "suggestion.edited",
+              "suggestion.rejected",
+              null
+            ],
+            "nullable": true
+          },
+          "entity_type": {
+            "type": "string",
+            "enum": [
+              "ai_suggestion",
+              "booking",
+              "cooling_centre",
+              "duplicate_review",
+              "emergency_flag",
+              "support_request",
+              null
+            ],
+            "nullable": true
+          },
+          "entity_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807,
+            "nullable": true
+          },
+          "staff_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 19,
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical decimal staff identifier recorded in history. Retrieval checks its format without looking up a current Django account.",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{6}Z$",
+            "nullable": true
+          },
+          "before": {
+            "$ref": "#/components/schemas/AuditState"
+          },
+          "after": {
+            "$ref": "#/components/schemas/AuditState"
+          },
+          "states_complete": {
+            "type": "boolean",
+            "description": "True when the disclosed states satisfy the current recording rules for the action. False when completeness cannot be confirmed. Approved fields remain available independently of this flag."
+          }
+        }
+      },
+      "AuditPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pagination",
+          "events"
+        ],
+        "properties": {
+          "pagination": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "page",
+              "page_size",
+              "total"
+            ],
+            "properties": {
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647,
+                "default": 1
+              },
+              "page_size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 25
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              }
+            }
+          },
+          "events": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/AuditSummary"
+            }
+          }
+        }
       }
     },
     "responses": {
@@ -8468,6 +9160,185 @@
         "headers": {
           "X-Request-ID": {
             "$ref": "#/components/headers/RequestId"
+          }
+        }
+      },
+      "AuditUnauthenticated": {
+        "description": "Missing, invalid or expired staff authentication, invalid subject or malformed permissions claim.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "unauthenticated": {
+                "value": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "Staff authentication is required."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "X-Content-Type-Options": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nosniff"
+              ]
+            }
+          },
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        }
+      },
+      "AuditForbidden": {
+        "description": "Valid staff token does not contain the required permission(s).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "forbidden": {
+                "value": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "You do not have permission for this action."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "X-Content-Type-Options": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nosniff"
+              ]
+            }
+          },
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        }
+      },
+      "AuditUnexpectedFailure": {
+        "description": "Unexpected internal failures return generic JSON without exception, SQL or private data. Transactional operations roll back before rendering; test exception propagation is preserved. Integrity violations, invalid SQL, read-only failures and programming errors remain internal failures.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "internal_error",
+                "message": "An internal error occurred."
+              }
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "X-Content-Type-Options": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nosniff"
+              ]
+            }
+          },
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        }
+      },
+      "AuditAuthenticationUnavailable": {
+        "description": "Staff authentication is not configured, or SQLite reports verified SQLITE_BUSY contention (including extended BUSY codes). Database contention is classified by DBAPI numeric result code after rollback; SQLITE_LOCKED and unrelated failures are not automatically classified as temporary. No automatic retry is performed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "auth_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "auth_unavailable",
+                    "message": "Authentication is not configured."
+                  }
+                }
+              },
+              "database_unavailable": {
+                "value": {
+                  "error": {
+                    "code": "database_unavailable",
+                    "message": "Database temporarily unavailable. Please try again."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "X-Content-Type-Options": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nosniff"
+              ]
+            }
+          },
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        }
+      },
+      "AuditInvalidRequest": {
+        "description": "Invalid filter, pagination parameter or identifier.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "X-Content-Type-Options": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "nosniff"
+              ]
+            }
+          },
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
           }
         }
       }

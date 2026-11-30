@@ -71,6 +71,40 @@ are preserved. No blanket ASCII/control-character policy or repair of historical
 values is implied. Explicit response mappings and audit allowlists prevent
 future ORM fields from becoming public merely because they are mapped.
 
+## Read-only audit retrieval
+
+The audit blueprint authenticates each read before parsing the query. The
+reader opens an explicit SQLite read transaction using the existing SQLAlchemy
+session. Listing performs a filtered count and, when the offset has matches,
+one bounded projection of metadata. Detail uses a single primary-key lookup
+with bounded snapshot columns. Both queries operate solely on `audit_logs`.
+Each request sees committed history independently of the current state of any
+referenced business record.
+
+A deterministic connection function normalises supported historical times to
+sortable UTC strings at microsecond precision. This lets differently formatted
+timestamps share a chronology. The existing indexes cannot supply that
+normalised ordering. On a synthetic history of 2,400 events, SQLite used the staff
+index for staff equality and the composite entity index for entity type and
+record ID. The page queries required a temporary sort. Counts and later offsets
+can therefore cost more as history grows. Schema and writer transactions use
+the existing migration and immutability protections.
+
+The shared policy in `backend/audit_values.py` defines actions and permitted
+values for the writer and reader. The historical representation bounds input,
+validates both states and checks the disclosed pair against the writer's state
+requirements. A well-formed historical staff ID can be displayed independently
+of the Django account's current existence.
+Django checks each response page against the requested filters and the verifiable
+ordering before rendering it. For tied timestamps, visible IDs must descend,
+including across intervening rows with unavailable IDs. Django rejects an
+inconsistent page in full.
+Flask application diagnostics use the existing server request ID and route template.
+The bundled Django and Werkzeug logging paths replace audit URLs with the
+route family and HTTP status.
+Configure deployment access logs to omit query strings, raw paths and
+Authorization headers for the audit namespace.
+
 ## Local API documentation boundary
 
 `routes/documentation.py` owns documentation access and protected local asset
@@ -175,9 +209,9 @@ on the application logger under normal configuration; 5xx completions and
 approved metadata so the correlation ID is useful without a custom collector.
 
 Diagnostics are not business audit events. They never include resident/AI/staff
-text, credentials, raw bodies, request paths or query strings. Root, dependency
-and deployment-server logging configuration remains separate: operators must
-review collection, access, retention and redaction, and keep production debug
+text, credentials, raw bodies, request paths or query strings. In addition to
+audit URL redaction in the bundled servers, operators must review collection,
+access, retention and redaction for deployment loggers and keep production debug
 tracebacks disabled. Request processing outside the Flask error-handling
 boundary is not made safe by an API JSON handler alone.
 

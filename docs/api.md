@@ -7,6 +7,8 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | Method | Path | Purpose | Permission |
 | --- | --- | --- | --- |
 | GET | `/api/health` | Health check | Public |
+| GET | `/api/audit` | Filter and page through recorded staff actions | `audit:read` |
+| GET | `/api/audit/{event_id}` | Inspect one event and its approved state changes | `audit:read` |
 | GET | `/api/requests` | List and filter support requests | `requests:read` |
 | POST | `/api/requests` | Create a support request | `requests:write` |
 | GET | `/api/requests/{id}` | Read one request | `requests:read` |
@@ -56,8 +58,74 @@ Django issues staff JWTs signed with the shared `HEATSHIELD_API_JWT_SECRET`. Fla
 | `HeatShield Booking Viewers` | `bookings:read` |
 | `HeatShield Booking Editors` | `bookings:read`, `bookings:write` |
 | `HeatShield Centre Managers` | `centres:write` |
+| `HeatShield Audit Viewers` | `audit:read` |
 
 Centre Managers need explicit Booking Viewer or Booking Editor membership to access the Django centre workspace. Centre management alone grants neither booking nor request permissions. Provision the exact group name through Django administration and assign it only to intended active staff. Combined membership grants the corresponding permissions. An account does not receive these claims merely because it is a Django superuser. The server uses the verified JWT subject for audit attribution, never a staff ID supplied in JSON. Protected routes return `401 unauthenticated` for missing/invalid tokens and `403 forbidden` for insufficient permissions.
+
+## Audit trail
+
+`GET /api/audit` returns `events` and `pagination`. Each summary has
+`id`, `action`, `entity_type`, `entity_id`, `staff_user_id` and `created_at`.
+The count in `pagination.total` covers the whole filtered result.
+
+| Query parameter | Meaning |
+| --- | --- |
+| `action`, `entity_type` | Exact supported identifiers from the OpenAPI enumerations. Action and entity must form a recognised pair in the stored event. |
+| `entity_id`, `staff_user_id` | Exact positive decimal IDs up to 9223372036854775807. The staff filter matches the identifier recorded in the event. |
+| `start_date`, `end_date` | UTC dates in `YYYY-MM-DD`. Start includes midnight. End includes every instant before the next UTC midnight. |
+| `page`, `page_size` | One-based page through 2147483647, default 1. Page size 1–100, default 25. A page beyond the last returns 200 with an empty array and the actual total. |
+
+Filters combine with AND before counting and paging. Optional filters may be
+empty. Repeated keys, unknown keys, noncanonical numbers (including leading
+zeroes), blank pagination values and reversed dates return 400. Each value is
+limited to 64 characters and the raw query to 2048 bytes. Sorting uses the
+recorded instant descending, then event ID descending. Legacy timestamps may
+use a space or T separator, whole seconds or up to six fractional digits,
+and a Z or numeric offset. Supported naive timestamps mean UTC. Date-only,
+malformed and unrepresentable values display as unavailable, sort after valid
+times and drop out of date-filtered results. A response represents one
+database snapshot. A new matching event can shift later offset pages between
+requests, so refresh page one to see newly committed work.
+
+`GET /api/audit/{event_id}` takes a single canonical positive event ID and
+accepts no query string. It adds `before` and `after`, each with a `status` and
+a `fields` object. SQL NULL produces `missing`. Fully approved fields produce
+`available`. A mix of approved and withheld values produces `partial`.
+Unusable or fully withheld state produces `redacted`. The machine-readable
+contract includes an example of a booking cancellation. [OpenAPI](openapi.json)
+
+The detail also returns the required boolean `states_complete`. It is true
+when the disclosed before-and-after pair meets the current recording rules
+for that action. For example, a booking creation can legitimately have no
+before-state. If its after-state contains only a valid `request_id`, that
+value is available and `states_complete` is false. Withheld fields also
+prevent confirmation. The flag describes the recorded state pair and makes
+no claim about the historical accuracy of the underlying operation.
+Deploy the Flask and Django detail-contract updates together. The Django
+consumer validates the exact set of response fields.
+
+The viewer exposes only the applicable action's approved state fields, their
+validated values and recognised changed-field names. This covers bookings,
+centres, requests, duplicate decisions, AI reviews and emergency flag closure.
+The writer attributes new events to the authenticated JWT subject. When
+reading history, the viewer checks only the canonical numeric form of the
+stored staff ID. This preserves attribution after an account is removed.
+A displayed ID does not establish that the account exists today or that a
+legacy record originated from it. Unsupported IDs and unsafe metadata become JSON null.
+Snapshots above 8 KiB, malformed JSON and ambiguous duplicate keys are withheld.
+A numeric event ID remains inspectable after the business record is archived
+or deleted. A historical event with an invalid primary key still contributes
+to list totals. Its summary shows a null event ID and individual inspection is
+unavailable. Audit reads leave the history and business records untouched.
+
+Each endpoint requires a signed audit grant and a canonical positive decimal
+Django account ID in the JWT subject. Missing or invalid authentication
+returns 401, insufficient permission returns 403, malformed input returns 400
+and an absent event returns 404. Internal failures return generic 500 errors.
+Unavailable authentication or SQLite contention can return 503. Handled errors
+use the existing `error.code` and `error.message` envelope. Unsupported methods
+receive Flask's 405 response. The audit namespace sets `Cache-Control: no-store`
+and `X-Content-Type-Options: nosniff`, including on errors.
 
 ## Request-body size
 

@@ -7,6 +7,8 @@ from uuid import uuid4
 
 from flask import Flask, g, has_request_context, request
 
+from backend.audit_access_logging import AuditAccessFilter
+
 from .failure_handling import safe_failure_details
 
 
@@ -111,7 +113,10 @@ class SafeFlask(Flask):
 
 
 def configure_observability(app):
-    """Emit safe structured records without changing root/dependency loggers."""
+    """Emit safe diagnostics and redact private URLs in the built-in server."""
+    server_logger = logging.getLogger('werkzeug')
+    if not any(isinstance(item, AuditAccessFilter) for item in server_logger.filters):
+        server_logger.addFilter(AuditAccessFilter())
     app.logger.setLevel(logging.INFO)
     if not any(isinstance(item, _SafeExceptionFilter) for item in app.logger.filters):
         app.logger.addFilter(_SafeExceptionFilter())

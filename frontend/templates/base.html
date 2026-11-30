@@ -16,7 +16,7 @@
     <a class="skip-link" href="#main-content">Skip to main content</a>
     <nav class="navbar navbar-expand-xl navbar-dark heatshield-navbar" aria-label="Main navigation">
       <div class="container workspace-navigation">
-        <a class="navbar-brand fw-semibold" href="{% url 'home' %}">
+        <a class="navbar-brand fw-semibold" href="{% if audit_only %}{% url 'audit-list' %}{% else %}{% url 'home' %}{% endif %}">
           <span class="brand-mark" aria-hidden="true">H</span> HeatShield
         </a>
         {% if request.user.is_authenticated %}
@@ -27,11 +27,16 @@
           </button>
           <div class="collapse navbar-collapse" id="workspace-menu">
             <div class="workspace-links">
-              <a class="workspace-link" href="{% url 'home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#home"></use></svg>Dashboard</a>
-              {% if can_view_requests or request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' or request.resolver_match.url_name == 'request-create' %}
-                <a class="workspace-link" href="{% url 'request-list' %}"{% if request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' or request.resolver_match.url_name == 'request-create' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#requests"></use></svg>Support requests</a>
+              {% if not audit_only %}
+                <a class="workspace-link" href="{% url 'home' %}"{% if request.resolver_match.url_name == 'home' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#home"></use></svg>Dashboard</a>
+                {% if can_view_requests or request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' or request.resolver_match.url_name == 'request-create' %}
+                  <a class="workspace-link" href="{% url 'request-list' %}"{% if request.resolver_match.url_name == 'request-list' or request.resolver_match.url_name == 'request-detail' or request.resolver_match.url_name == 'request-create' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#requests"></use></svg>Support requests</a>
+                {% endif %}
+                <a class="workspace-link" href="{% url 'centres' %}"{% if request.resolver_match.url_name == 'centres' or request.resolver_match.url_name == 'centre-create' or request.resolver_match.url_name == 'centre-edit' or request.resolver_match.url_name == 'centre-reopen' or request.resolver_match.url_name == 'centre-archive' or request.resolver_match.url_name == 'centre-map' or request.resolver_match.url_name == 'closure-impact' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#pin"></use></svg>Cooling centres</a>
               {% endif %}
-              <a class="workspace-link" href="{% url 'centres' %}"{% if request.resolver_match.url_name == 'centres' or request.resolver_match.url_name == 'centre-create' or request.resolver_match.url_name == 'centre-edit' or request.resolver_match.url_name == 'centre-reopen' or request.resolver_match.url_name == 'centre-archive' or request.resolver_match.url_name == 'centre-map' or request.resolver_match.url_name == 'closure-impact' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#pin"></use></svg>Cooling centres</a>
+              {% if can_view_audit %}
+                <a class="workspace-link" href="{% url 'audit-list' %}"{% if request.resolver_match.url_name == 'audit-list' or request.resolver_match.url_name == 'audit-detail' %} aria-current="page"{% endif %}><svg class="nav-icon" aria-hidden="true"><use href="{% static 'config/icons.svg' %}#audit"></use></svg>Audit Trail</a>
+              {% endif %}
             </div>
             <div class="dropdown staff-menu">
               <button class="staff-toggle dropdown-toggle" type="button" data-bs-toggle="dropdown"

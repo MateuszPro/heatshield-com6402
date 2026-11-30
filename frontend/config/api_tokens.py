@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 
 from backend.signing_keys import SigningKeyError, validate_signing_key
+from backend.audit_representation import valid_staff_id
 
 
 VIEWERS_GROUP = "HeatShield Booking Viewers"
@@ -20,11 +21,37 @@ EDITORS_GROUP = "HeatShield Booking Editors"
 REQUEST_VIEWERS_GROUP = "HeatShield Request Viewers"
 REQUEST_EDITORS_GROUP = "HeatShield Request Editors"
 CENTRE_MANAGERS_GROUP = "HeatShield Centre Managers"
+AUDIT_VIEWERS_GROUP = "HeatShield Audit Viewers"
 
 
 def issue_api_token(user):
     """Create a token with all API permissions granted by staff groups."""
     return _sign_token(user, _staff_permissions(user))
+
+
+def issue_audit_token(user):
+    """Issue only the audit read grant for an explicitly authorised staff member."""
+    if "audit:read" not in _staff_permissions(user):
+        raise PermissionDenied("Audit access has not been granted.")
+    return _sign_token(user, ["audit:read"])
+
+
+def request_staff_permissions(request):
+    """Read current group grants once for access checks and navigation on this request."""
+    if not hasattr(request, "_staff_api_permissions"):
+        try:
+            request._staff_api_permissions = _staff_permissions(getattr(request, "user", None))
+        except PermissionDenied:
+            request._staff_api_permissions = []
+    return request._staff_api_permissions
+
+
+def audit_navigation(request):
+    permissions = request_staff_permissions(request)
+    navigation = {"can_view_audit": "audit:read" in permissions, "audit_only": permissions == ["audit:read"]}
+    if request.resolver_match and request.resolver_match.url_name in {"audit-list", "audit-detail"}:
+        navigation["can_view_requests"] = "requests:read" in permissions
+    return navigation
 
 
 def issue_booking_token(user, *, read_only=False):
@@ -102,6 +129,9 @@ def _staff_permissions(user):
 
     if CENTRE_MANAGERS_GROUP in groups:
         permissions.append("centres:write")
+
+    if AUDIT_VIEWERS_GROUP in groups and valid_staff_id(str(user.pk)):
+        permissions.append("audit:read")
 
     if not permissions:
         raise PermissionDenied("Staff API access has not been granted.")
