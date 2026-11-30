@@ -400,6 +400,84 @@ def _validated_booking(record):
     return record
 
 
+def fetch_bookings(user, filters=None):
+    """Return bookings using the documented server-side filters.
+
+    Filter values are checked again here so a malformed reply is never shown
+    as a valid result for the filters the staff member asked for.
+    """
+    filters = filters or {}
+    params = {}
+    for field in ("request_id", "centre_id"):
+        if filters.get(field) is not None:
+            params[field] = filters[field]
+    if filters.get("status") is not None:
+        params["status"] = filters["status"]
+    if filters.get("needs_reassignment") is not None:
+        params["needs_reassignment"] = (
+            "true" if filters["needs_reassignment"] else "false"
+        )
+    payload = request_json(
+        user,
+        "/api/bookings",
+        params=params or None,
+        token_issuer=issue_booking_token,
+        expected_status=200,
+    )
+    if not isinstance(payload, list):
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    bookings = [_validated_booking(record) for record in payload]
+    for field in ("request_id", "centre_id"):
+        if filters.get(field) is not None and any(
+            booking[field] != filters[field] for booking in bookings
+        ):
+            raise APIError(
+                "invalid_api_response", "Unexpected response from the Flask API.", 502
+            )
+    for field in ("status", "needs_reassignment"):
+        if filters.get(field) is not None and any(
+            booking[field] != filters[field] for booking in bookings
+        ):
+            raise APIError(
+                "invalid_api_response", "Unexpected response from the Flask API.", 502
+            )
+    return bookings
+
+
+def fetch_booking(user, booking_id):
+    """Return one booking, rejecting a reply that identifies another record."""
+    booking = _validated_booking(request_json(
+        user,
+        f"/api/bookings/{booking_id}",
+        token_issuer=issue_booking_token,
+        expected_status=200,
+    ))
+    if booking["id"] != booking_id:
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return booking
+
+
+def cancel_booking(user, booking_id):
+    """Cancel one active booking without retrying an uncertain write."""
+    booking = _validated_booking(request_json(
+        user,
+        f"/api/bookings/{booking_id}",
+        method="PATCH",
+        payload={"status": "cancelled"},
+        token_issuer=issue_booking_token,
+        expected_status=200,
+    ))
+    if booking["id"] != booking_id or booking["status"] != "cancelled":
+        raise APIError(
+            "invalid_api_response", "Unexpected response from the Flask API.", 502
+        )
+    return booking
+
+
 def fetch_active_bookings(user, request_id=None):
     params = {"request_id": request_id} if request_id is not None else None
     payload = request_json(

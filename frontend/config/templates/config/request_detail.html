@@ -123,7 +123,8 @@
             {% else %}
               {% for booking in bookings %}
                 <p class="mb-1">Booking #{{ booking.id }} · {{ booking.centre_name }}</p>
-                {% if booking.needs_reassignment %}<p class="mb-0">This booking needs reassignment.</p>{% endif %}
+                {% if booking.needs_reassignment %}<p class="mb-1">This booking needs reassignment.</p>{% endif %}
+                <a class="btn btn-sm btn-outline-primary mt-2" href="{% url 'booking-detail' booking.id %}">Manage or cancel booking<span class="visually-hidden"> #{{ booking.id }}</span></a>
               {% empty %}
                 <p class="text-secondary mb-0">No active cooling-space booking.</p>
               {% endfor %}

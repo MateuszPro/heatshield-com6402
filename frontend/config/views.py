@@ -1,8 +1,6 @@
 
 from collections import Counter
-from datetime import timezone as datetime_timezone
 from secrets import token_urlsafe
-from zoneinfo import ZoneInfo
 
 from backend.centre_location import LOCATION_FIELDS
 from backend.report_metrics import occupancy_percent
@@ -13,13 +11,12 @@ from django.core.exceptions import ValidationError
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.shortcuts import redirect, render
-from django.utils import timezone
-from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from .ai_review import suggestion_context
 from .dashboard_reports import fetch_demand, fetch_occupancy
+from .display import status_for_api_error, uk_timestamp
 from .request_location import detail_location_url, location_context, report_lookup_outcome, request_location_action
 from .centre_maps import render_location_preview, render_workspace_map
 from .api import APIError, APIUnavailable, RequestNotFound
@@ -468,13 +465,7 @@ def _search_location(value, options):
 
 
 def _status_for_api_error(error):
-    if isinstance(error, APIUnavailable):
-        return 503
-    if error.status == 404:
-        return 404
-    if error.status in (400, 401, 403, 409):
-        return error.status
-    return 502
+    return status_for_api_error(error)
 
 
 def _display_request(record):
@@ -484,15 +475,7 @@ def _display_request(record):
 
 
 def _uk_timestamp(value):
-    try:
-        parsed = parse_datetime(value)
-    except ValueError:
-        parsed = None
-    if parsed is None:
-        return None
-    if timezone.is_naive(parsed):
-        parsed = timezone.make_aware(parsed, datetime_timezone.utc)
-    return parsed.astimezone(ZoneInfo("Europe/London"))
+    return uk_timestamp(value)
 
 
 def _emergency_supported(records):

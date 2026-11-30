@@ -54,6 +54,13 @@ def audit_navigation(request):
     return navigation
 
 
+def booking_navigation(request):
+    """Expose the booking-read grant so the workspace navigation stays scoped."""
+    return {
+        "can_view_bookings": "bookings:read" in request_staff_permissions(request),
+    }
+
+
 def issue_booking_token(user, *, read_only=False):
     """Require booking-read access and issue only booking permissions."""
     permissions = _staff_permissions(user)

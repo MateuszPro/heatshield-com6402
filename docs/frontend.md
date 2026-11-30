@@ -703,6 +703,39 @@ duplicates and availability atomically at submission time. If a connection
 fails during submission, the page warns that the outcome is unknown; check
 the booking before retrying.
 
+### Booking management and cancellation
+
+Staff with `bookings:read` can open **Bookings** in the workspace navigation.
+The page lists active and cancelled bookings from `GET /api/bookings`, including
+bookings flagged for reassignment. Flask applies the filters: booking status,
+cooling centre and reassignment requirement. Unknown, repeated or unsupported
+filter values are rejected before any API call. Centre names come from the
+current and archived centre lists, so historical bookings keep a readable name.
+Each row links to `/bookings/<id>/` and shows the support request ID, centre,
+status, reassignment state and created and updated timestamps in UK local time.
+The list is a table on desktop and cards on narrow screens; empty and
+filtered-empty results have separate messages.
+
+The detail page shows the booking and centre availability, the linked support
+request when the staff member also has `requests:read`, and the timestamps.
+Cancellation is available only to **HeatShield Booking Editors** and only for an
+active booking. It requires an explicit confirmation checkbox, is a
+CSRF-protected POST, and is reachable from the active-booking section of the
+support request detail page. Django sends `PATCH /api/bookings/{id}` with
+exactly `{"status": "cancelled"}` on the staff member's behalf; the browser never
+receives a token.
+
+Flask remains authoritative: it frees the place, keeps the cancelled row and
+audit record, and leaves the support request at its current status. Dashboard
+occupancy and centre availability are read again from Flask, so the freed place
+appears immediately on the next page load. Cancelling an already cancelled
+booking shows a no-change message and does not write again. When Flask returns a
+confirmed error, staff see a safe message. A timeout, server error or
+unreadable reply is treated as an uncertain outcome: the page refreshes the
+booking and asks staff to verify before retrying, because Flask may already have
+completed the cancellation. Booking-only staff see the request ID but no request
+details, and viewers cannot cancel.
+
 ### Centre closure and manual reassignment (US07e)
 
 Booking editors can close an open centre from `/centres/` after explicitly
