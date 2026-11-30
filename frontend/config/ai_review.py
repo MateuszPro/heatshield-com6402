@@ -26,6 +26,10 @@ SAFETY_LABELS = {
 }
 
 
+# AI failures that Flask reports when generating, before anything is saved.
+GENERATION_REFUSED = frozenset({(503, "ai_unavailable"), (502, "ai_invalid_response")})
+
+
 def _detail_url(request_id, suggestion_id=None):
     url = reverse("request-detail", args=[request_id])
     return f"{url}?suggestion={suggestion_id}" if suggestion_id else url
@@ -371,6 +375,10 @@ def suggestion_action(request, request_id):
             except APIError:
                 pass
             messages.error(request, "A suggestion is already pending but could not be retrieved. Refresh before trying again.")
+        elif action == "generate" and (error.status, error.code) in GENERATION_REFUSED:
+            # Flask returns these before saving anything, so the outcome is
+            # known: nothing was created and staff continue manually (US10a).
+            messages.error(request, _error_message(error))
         elif isinstance(error, APIUnavailable) or error.status >= 500 or 300 <= error.status < 400:
             _remember_uncertain(request, request_id, suggestion_id)
             messages.warning(request, "The AI action could not be confirmed and may have completed. The latest state must be retrieved before another attempt; check it carefully.")

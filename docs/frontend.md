@@ -555,6 +555,11 @@ reject the stale suggestion and ask for a fresh assessment.
 Failed or unavailable AI reads do not disable manual actions. Write failures
 with uncertain outcomes are never retried automatically: further AI actions
 in that session are blocked until the latest suggestion state can be retrieved.
+Generating is different when Flask answers `503 ai_unavailable` or
+`502 ai_invalid_response`: Flask returns these before saving anything, so the
+outcome is known. Staff see that the AI failed and to continue managing the
+request manually, and nothing is blocked (US10a). A timeout, another server
+error or an unreadable reply while generating is still treated as uncertain.
 If an edit, approval or rejection receives a successful write response but
 the updated state cannot be confirmed, the interface distinguishes that from
 a rejected write and asks staff to refresh and verify the suggestion, request

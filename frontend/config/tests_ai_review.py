@@ -256,6 +256,55 @@ class AIReviewTests(TestCase):
         self.assertContains(page, "AI review information is unavailable")
         self.assertContains(page, "Continue managing the request manually")
 
+    def test_generation_refused_by_the_ai_offers_manual_fallback_without_blocking(self):
+        # US10a: Flask returns these before saving anything, so the outcome is
+        # known. Staff see a manual next step and can try again later.
+        cases = {
+            ("ai_unavailable", 503): "The AI service is unavailable.",
+            ("ai_invalid_response", 502): "The AI service returned an invalid response.",
+        }
+        for (code, status), text in cases.items():
+            with self.subTest(code=code):
+                self.client = Client()
+                self.client.force_login(self.editor)
+                with patch("config.ai_review.fetch_pending_suggestion", return_value=None), patch(
+                    "config.ai_review.generate_suggestion", side_effect=APIError(code, "refused", status)
+                ) as generate:
+                    response = self.client.post(self.action, payload("generate"))
+                    shown = messages_text(response)
+                    self.client.post(self.action, payload("generate"))
+                self.assertEqual(response["Location"], self.detail)
+                self.assertIn(text, shown)
+                self.assertIn("Continue managing the request manually", shown)
+                self.assertNotIn("may have completed", shown)
+                self.assertNotIn("1", self.client.session.get("ai_uncertain", {}))
+                self.assertEqual(generate.call_count, 2)
+
+    def test_generation_with_an_unknown_outcome_still_requires_a_refresh(self):
+        # A lost connection or an unreadable reply may hide a saved suggestion.
+        failures = {
+            "timeout": APIUnavailable(),
+            "server error": APIError("internal_error", "error", 500),
+            "unreadable reply": APIError("invalid_api_response", "invalid", 502),
+            # The code alone is not enough: it must come with its usual status.
+            "unavailable with 500": APIError("ai_unavailable", "error", 500),
+            "unavailable with 502": APIError("ai_unavailable", "error", 502),
+            "invalid AI response with 503": APIError("ai_invalid_response", "error", 503),
+        }
+        for name, error in failures.items():
+            with self.subTest(failure=name):
+                self.client = Client()
+                self.client.force_login(self.editor)
+                with patch("config.ai_review.fetch_pending_suggestion", return_value=None), patch(
+                    "config.ai_review.generate_suggestion", side_effect=error
+                ) as generate:
+                    response = self.client.post(self.action, payload("generate"))
+                    shown = messages_text(response)
+                    self.client.post(self.action, payload("generate"))
+                self.assertIn("may have completed", shown)
+                self.assertIn("1", self.client.session["ai_uncertain"])
+                self.assertEqual(generate.call_count, 1)
+
     def test_page_version_is_carried_into_write_payloads(self):
         item = suggestion(edited_at=EDITED_AT, staff_values=STAFF_VALUES)
         with patch("config.ai_review.fetch_suggestions", return_value=[item]):
