@@ -378,6 +378,36 @@ def update_request_status(user, request_id, status):
     return _validated_request(payload)
 
 
+def update_request(user, request_id, values, expected_version):
+    """Save edited request fields against the staff-reviewed version."""
+    if not is_valid_id(request_id):
+        raise APIError("invalid_request", "Invalid support request ID.", 400)
+    payload = request_json(
+        user,
+        f"/api/requests/{request_id}",
+        method="PATCH",
+        payload={**values, "expected_request_updated_at": expected_version},
+        expected_status=200,
+    )
+    record = _validated_request(payload)
+    if record["id"] != request_id:
+        raise _invalid_api_response()
+    return record
+
+
+def delete_request(user, request_id, expected_version):
+    """Soft-delete one request; the body is omitted as the API requires."""
+    if not is_valid_id(request_id):
+        raise APIError("invalid_request", "Invalid support request ID.", 400)
+    request_json(
+        user,
+        f"/api/requests/{request_id}",
+        method="DELETE",
+        params={"expected_request_updated_at": expected_version},
+        expected_status=204,
+    )
+
+
 def create_booking(user, request_id, centre_id):
     payload = request_json(
         user,

@@ -7,6 +7,10 @@
 {% block header_title %}{% if record %}Request #{{ record.id }}{% else %}Request details{% endif %}{% endblock %}
 {% block header_description %}Review request information and update its status.{% endblock %}
 {% block header_actions %}
+    {% if record and can_edit %}
+        <a class="btn btn-outline-primary" href="{% url 'request-edit' record.id %}">Edit request</a>
+        <a class="btn btn-outline-danger" href="{% url 'request-delete' record.id %}">Delete request</a>
+    {% endif %}
     <a class="btn btn-outline-secondary" href="{% url 'request-list' %}">Back to all requests</a>
 {% endblock %}
 

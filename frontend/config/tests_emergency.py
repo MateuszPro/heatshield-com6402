@@ -362,9 +362,11 @@ class RequestDetailEmergencyTests(InterfaceTestBase):
         self.assertContains(page, "read-only access")
         self.assertNotContains(page, "Record emergency decision")
 
-    def test_no_django_delete_control_is_exposed(self):
+    def test_delete_control_links_to_a_confirmation_page(self):
         page = self.get_detail(record(emergency=emergency_flag()), [emergency_flag()])
-        self.assertNotContains(page, "Delete request")
+        self.assertContains(page, "Delete request")
+        self.assertContains(page, 'href="/requests/1/delete/"')
+        # The control is navigation only; no destructive form is rendered here.
         self.assertNotContains(page, "delete_request")
 
 
