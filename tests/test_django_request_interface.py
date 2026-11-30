@@ -24,6 +24,7 @@ from django.test import Client, override_settings  # noqa: E402
 
 from config import api  # noqa: E402
 from config.api import APIError, APIUnavailable, RequestNotFound  # noqa: E402
+from config.tests_dashboard import empty_demand  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -40,6 +41,7 @@ def staff_authentication():
         return Mock(exists=Mock(return_value="HeatShield Request Editors" in names))
 
     staff.groups.filter.side_effect = group_filter
+    staff.groups.values_list.return_value = ["HeatShield Request Editors"]
     with (
         override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies"),
         patch("django.contrib.auth.middleware.get_user", return_value=staff),
@@ -70,7 +72,7 @@ def fictional_request():
 
 
 def test_home_displays_staff_dashboard(client):
-    with patch("config.views.fetch_requests", return_value=[]):
+    with patch("config.dashboard_reports.request_json", return_value=empty_demand()):
         response = client.get("/")
 
     assert response.status_code == 200

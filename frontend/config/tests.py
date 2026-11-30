@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from .api import APIError
 from .forms import CloseCentreForm, ReassignmentForm, SupportRequestForm
+from .tests_dashboard import empty_demand
 
 
 class SupportRequestFormTests(SimpleTestCase):
@@ -221,7 +222,7 @@ class StaffLoginTests(TestCase):
     def test_staff_can_log_in(self):
         """Allow an active staff member to log in."""
 
-        with patch("config.views.fetch_requests", return_value=[]):
+        with patch("config.dashboard_reports.request_json", return_value=empty_demand()):
             response = self.client.post(
                 reverse("login"),
                 {
@@ -237,7 +238,7 @@ class StaffLoginTests(TestCase):
 
         self.client.force_login(self.staff)
 
-        with patch("config.views.fetch_requests", return_value=[]):
+        with patch("config.dashboard_reports.request_json", return_value=empty_demand()):
             response = self.client.get(reverse("home"))
 
         self.assertEqual(response.status_code, 200)
@@ -304,7 +305,7 @@ class StaffLoginTests(TestCase):
         self.staff.save(update_fields=["email"])
         csrf_client = Client(enforce_csrf_checks=True)
         csrf_client.force_login(self.staff)
-        with patch("config.views.fetch_requests", return_value=[]):
+        with patch("config.dashboard_reports.request_json", return_value=empty_demand()):
             response = csrf_client.get(reverse("home"))
 
         self.assertContains(response, "staff@example.invalid")
@@ -320,7 +321,7 @@ class StaffLoginTests(TestCase):
 
     def test_staff_menu_explains_missing_email(self):
         self.client.force_login(self.staff)
-        with patch("config.views.fetch_requests", return_value=[]):
+        with patch("config.dashboard_reports.request_json", return_value=empty_demand()):
             response = self.client.get(reverse("home"))
 
         self.assertContains(response, "No email provided")

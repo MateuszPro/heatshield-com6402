@@ -29,7 +29,7 @@ flowchart TD
 
 ## Authentication and data access
 
-Django provisions active staff accounts with explicit request and booking groups. It signs five-minute HS256 JWTs for server-to-server requests; Flask verifies them independently. Request read/write permissions and booking read/write permissions are separate. Aggregate reports require both `requests:read` and `bookings:read`. The normal Django staff interface does not expose the shared signing secret or staff API token to the browser. Explicit local interactive Swagger is a separate developer tool: a developer manually supplies a short-lived staff token, never the signing secret.
+Django provisions active staff accounts with explicit request and booking groups. It signs five-minute HS256 JWTs for server-to-server requests; Flask verifies them independently. Request read/write permissions and booking read/write permissions are separate. The demand report requires `requests:read` and the occupancy report requires `bookings:read`. The combined summary and its CSV export require both. The normal Django staff interface does not expose the shared signing secret or staff API token to the browser. Explicit local interactive Swagger is a separate developer tool: a developer manually supplies a short-lived staff token, never the signing secret.
 
 The Django database stores authentication-related information. The Flask database stores fictional support requests and resources. Audit entries use the verified staff identifier from the JWT; they do not require a foreign key to Django's user table.
 
@@ -131,8 +131,9 @@ rejects invalid stored timestamps. Archived centres are immutable through normal
 management, except idempotent repeated DELETE. Their booking destinations are
 refused with the existing `centre_closed` contract and availability is zero.
 Ordinary lists exclude them; `archived=true` and historical detail reads retain
-authorised access. Reports count booking rows independently of centre visibility,
-and seeding neither restores nor duplicates an archived seed record.
+authorised access. The historical summary counts bookings independently of centre
+visibility. The occupancy report includes only current centres, open or closed.
+Seeding neither restores nor duplicates an archived seed record.
 
 The four centre audit actions share their business transaction. Approved capacity,
 opening-hours, operational-state and deletion values may be stored. Edits to
@@ -208,18 +209,12 @@ were unchanged.
 | Bookings | 2,310 / 394,441 / 23.310 | 11,495 / 1,978,931 / 121.870 |
 | AI suggestions | 448 / 216,613 / 22.454 | 2,249 / 1,090,829 / 145.277 |
 
-These measurements demonstrate growing materialisation costs and payloads, not
-a production timeout or exhaustion defect. Request-filtered booking/AI reads
-remain small; reports return fixed aggregates and there is no public audit
-collection. Duplicate matching compares eligible rows in Python, so slicing its
-response alone would not bound the work.
-
-Django currently paginates request rows after retrieving the complete set.
-Dashboard counts, location choices, booking checks and pending-AI selection
-also assume complete inputs; its clients require `count == len(results)`.
-Reports require both read permissions and cannot simply replace a request-only
-dashboard. Using the existing request-detail endpoint instead of a collection
-scan is a possible first optimisation.
+These measurements concern collection reads. Request-filtered booking and AI
+reads remain small. The summary export has fixed buckets. Django still fetches
+the complete filtered request list before paginating it. Location choices,
+booking checks and pending-AI selection also use complete inputs. Duplicate
+matching compares eligible rows in Python, so limiting its response alone
+would leave the same comparison work.
 
 Pagination remains deferred pending an agreed workload and frontend contract.
 A future opt-in `limit` of 1–100 with an opaque cursor and `Link` continuation
@@ -228,6 +223,42 @@ ordering. Fetching at most `limit + 1` would bound each response; pages would no
 form one transactional snapshot. Verification must cover legacy responses,
 page bounds, filters, empty/final pages, duplicate parameters, soft deletion and
 concurrent changes. These are design options, not implemented API features.
+
+### Staff dashboard reports
+
+On a staff home-page request with request-read access, Django reads demand
+through its authenticated Flask client. It fetches occupancy only when the
+staff member also has booking-read access.
+Each call uses a token narrowed to its one read grant. Django validates the
+response fields, numeric types, reconciled counts and nullable values before
+rendering the panel. Only the aggregate figures and display labels cross this boundary.
+
+Each `ReportService` method owns a SQLite read transaction. The first SELECT
+establishes its snapshot. Demand uses that same snapshot for all three SELECTs
+and one UTC reference time for all request ages. The separate occupancy GET
+has its own snapshot and timestamp. A booking or request change can commit
+between the two GETs.
+
+Demand groups visible requests by status and category, groups by town/city and
+area, and streams only the outstanding creation timestamps in batches of 512.
+The number of queries is fixed. Age processing takes time proportional to the
+outstanding population. Locality aggregation and the response grow with the
+number of distinct localities. Occupancy uses one grouped outer join over
+current centres and their active bookings, including centres with zero bookings.
+The centre service supplies that query and availability calculation using the
+caller's session. The report selects only the centre fields needed for occupancy.
+
+`backend/report_metrics.py` contains framework-independent place normalisation,
+availability and percentage helpers. Flask uses these rules in reports and
+centre reads. Django reuses them to validate responses and display occupancy
+on centre cards. The management screen keeps its existing centre and booking
+reads. For editors who can choose a request, its booking form also reads the
+active booking request IDs for eligibility. The dashboard client uses the
+standard HTTP timeout and validates the
+full JSON response in memory. The transport supports an optional byte limit
+for callers such as the simulator. Dashboard reports have no fixed byte cap
+and include every locality and current centre. Production-scale latency and
+memory use remain unmeasured.
 
 ## Booking consistency
 
@@ -280,7 +311,7 @@ benefits, storage/write costs and planner limitations.
 
 Flask startup creates the schema from SQLAlchemy metadata for a database with no schema objects. For an existing business database it validates tables, indexes, constraints and immutable-history triggers against the declared model. An incompatible database fails startup without automatic repair or modification. Schema evolution therefore requires an explicit data-preservation plan.
 
-Request records have an internal `deleted_at` marker; soft-deleted requests are excluded from ordinary request results and cannot be booked. Audit and duplicate-review records remain immutable. Report counts contain no resident names, telephone numbers, descriptions or identifying locations.
+Request records have an internal `deleted_at` marker; soft-deleted requests are excluded from ordinary request results and cannot be booked. Audit and duplicate-review records remain immutable. The demand report exposes town/city and area group labels. Occupancy identifies each current centre. Neither report includes resident identities, contact details, descriptions or coordinates.
 
 History protection depends on supported writer connection configuration. Flask,
 Alembic and legacy-maintenance connections set `recursive_triggers=ON` and verify

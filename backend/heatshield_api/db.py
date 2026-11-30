@@ -13,7 +13,6 @@
 
 
 import re
-import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -24,17 +23,13 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateIndex, CreateTable
 
+from backend.report_metrics import unicode_casefold
 from backend.sqlite_connections import configure_sqlite_writer
 
 from .models import Base
 from .sqlite_integrity import (
     AUDIT_HISTORY_TRIGGERS, DUPLICATE_REVIEW_HISTORY_TRIGGERS, EMERGENCY_FLAG_TRIGGERS,
 )
-
-
-def unicode_casefold(value):
-    """Normalize Unicode text for case-insensitive SQLite comparisons."""
-    return unicodedata.normalize("NFC", value).casefold()
 
 
 def get_engine():

@@ -6,11 +6,11 @@ HeatShield is a Python-based coordination prototype for the University of Greate
 
 | Component | Responsibility |
 | --- | --- |
-| Django (`frontend/`) | Staff login, support-request dashboard, request creation, list and search, request details and status updates, centre lifecycle management, availability and booking form |
+| Django (`frontend/`) | Staff login, dashboard showing demand by area and category, outstanding-request age and cooling-centre occupancy, request creation, list and search, request details and status updates, centre lifecycle management, availability and booking form |
 | Flask (`backend/heatshield_api/`) | REST API, request and booking validation, access control, centre lifecycle and booking reassignment, emergency flags and staff decisions, audit records, duplicate reviews and reporting |
 | SQLAlchemy + SQLite | Business records and transactional integrity in the Flask database |
 | Django ORM + SQLite | Staff identities, groups, sessions and permissions in a separate database |
-| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 31 implemented API operations |
+| OpenAPI (`docs/openapi.json`) | Machine-readable contract for 36 implemented API operations |
 | GitHub Actions | Python 3.12 linting, security, dependency, backend/Django and coverage checks |
 
 Django supports request management, booking creation, centre creation/editing,
@@ -196,7 +196,7 @@ python frontend/manage.py runserver 127.0.0.1:8000 --noreload
 | `http://127.0.0.1:5000/api/health` | Flask health check |
 | `http://127.0.0.1:8000/login/` | Staff login |
 | `http://127.0.0.1:8000/admin/` | Staff administration |
-| `http://127.0.0.1:8000/` | Support-request dashboard with outstanding and completed totals |
+| `http://127.0.0.1:8000/` | Staff dashboard with request KPIs, demand by area and category, outstanding-request age and occupancy for staff with booking access |
 | `http://127.0.0.1:8000/requests/` | Request list, search and filters |
 | `http://127.0.0.1:8000/requests/new/` | Create a request (request editors only) |
 | `http://127.0.0.1:8000/requests/<id>/` | Request detail and permitted status update |

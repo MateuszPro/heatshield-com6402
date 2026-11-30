@@ -2851,6 +2851,257 @@
         ]
       }
     },
+    "/api/reports/demand": {
+      "get": {
+        "operationId": "getDemandReport",
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Read support demand and outstanding request age",
+        "description": "Counts all visible requests, with open and in_progress contributing to outstanding demand. Counts reconcile by category and by normalised town/city and area. An unexpected category joins the fixed unknown bucket. Age measures generated_at minus created_at across outstanding requests. Missing, malformed, date-only and future timestamps are excluded from the age sample and retained in counts. No individual records are returned. No query parameters. Each GET returns a fresh snapshot. Responses carry Cache-Control: no-store and X-Content-Type-Options: nosniff.",
+        "x-required-permissions": [
+          "requests:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Read support demand and outstanding request age.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemandReport"
+                },
+                "example": {
+                  "generated_at": "2026-11-29T12:00:00.000Z",
+                  "kpis": {
+                    "total": 5,
+                    "open": 2,
+                    "in_progress": 1,
+                    "outstanding": 3,
+                    "completed": 1,
+                    "cancelled": 1,
+                    "non_cancelled": 4,
+                    "open_percent": 67,
+                    "resolution_percent": 25
+                  },
+                  "categories": {
+                    "cooling_space": {
+                      "total": 2,
+                      "outstanding": 2
+                    },
+                    "welfare_visit": {
+                      "total": 2,
+                      "outstanding": 0
+                    },
+                    "practical_assistance": {
+                      "total": 1,
+                      "outstanding": 1
+                    },
+                    "unknown": {
+                      "total": 0,
+                      "outstanding": 0
+                    }
+                  },
+                  "areas": [
+                    {
+                      "town_city": "Fictional Mere",
+                      "area": "North",
+                      "total": 2,
+                      "outstanding": 2
+                    },
+                    {
+                      "town_city": "Fictional Mere",
+                      "area": "South",
+                      "total": 3,
+                      "outstanding": 1
+                    }
+                  ],
+                  "age": {
+                    "sample_count": 3,
+                    "excluded_count": 0,
+                    "mean_seconds": 4200,
+                    "oldest_seconds": 7200
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "required": true
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                },
+                "required": true
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Unsupported or repeated query parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid_request",
+                    "message": "This report accepts no query parameters."
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
+      }
+    },
+    "/api/reports/occupancy": {
+      "get": {
+        "operationId": "getOccupancyReport",
+        "tags": [
+          "Reports"
+        ],
+        "summary": "Read current cooling-centre occupancy",
+        "description": "Lists open and closed unarchived centres in ID order. Active bookings, including those flagged for reassignment, each occupy one place. Open centres have max(0, capacity minus active bookings) available. Closed centres have zero. Cancelled bookings are excluded. The request dashboard and occupancy report have independent snapshot times. No query parameters. Each GET returns a fresh snapshot. Responses carry Cache-Control: no-store and X-Content-Type-Options: nosniff.",
+        "x-required-permissions": [
+          "bookings:read"
+        ],
+        "responses": {
+          "200": {
+            "description": "Read current cooling-centre occupancy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OccupancyReport"
+                },
+                "example": {
+                  "generated_at": "2026-11-29T12:00:00.000Z",
+                  "centres": [
+                    {
+                      "id": 1,
+                      "name": "Fictional Mere Hall",
+                      "is_open": true,
+                      "capacity": 4,
+                      "active_bookings": 1,
+                      "available_places": 3,
+                      "occupancy_percent": 25.0,
+                      "over_capacity": false
+                    },
+                    {
+                      "id": 2,
+                      "name": "Fictional Reed Rooms",
+                      "is_open": false,
+                      "capacity": 5,
+                      "active_bookings": 1,
+                      "available_places": 0,
+                      "occupancy_percent": 20.0,
+                      "over_capacity": false
+                    },
+                    {
+                      "id": 3,
+                      "name": "Fictional West Hall",
+                      "is_open": true,
+                      "capacity": 0,
+                      "active_bookings": 0,
+                      "available_places": 0,
+                      "occupancy_percent": null,
+                      "over_capacity": false
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Private response is not cached.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                },
+                "required": true
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "nosniff"
+                  ]
+                },
+                "required": true
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "Unsupported or repeated query parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "invalid_request",
+                    "message": "This report accepts no query parameters."
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthenticationUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/UnexpectedFailure"
+          }
+        }
+      }
+    },
     "/api/centres/{centre_id}": {
       "get": {
         "operationId": "getCentre",
@@ -7800,6 +8051,257 @@
           }
         ],
         "description": "Only open and in-progress requests are editable. Set submits the reviewed town/city and area together with an optional postcode. Provider administrative names never replace staff-entered locality. Changing the postcode invalidates both old coordinates unless lookup supplies a new pair. An existing valid pair skips lookup. Retry looks up an unresolved saved postcode and is a no-op if the pair is already available. Remove clears the postcode and both coordinates while retaining the town/city and area."
+      },
+      "DemandGroup": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "total",
+          "outstanding"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outstanding": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DemandReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generated_at",
+          "kpis",
+          "categories",
+          "areas",
+          "age"
+        ],
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "description": "UTC instant for this report's own snapshot, at millisecond precision."
+          },
+          "kpis": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "total",
+              "open",
+              "in_progress",
+              "outstanding",
+              "completed",
+              "cancelled",
+              "non_cancelled",
+              "open_percent",
+              "resolution_percent"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "open": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "in_progress": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "outstanding": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "cancelled": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "non_cancelled": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "open_percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Open / outstanding, rounded to a whole percent, ties to even. Zero with no outstanding requests."
+              },
+              "resolution_percent": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "nullable": true,
+                "description": "Resolved / non-cancelled, rounded to a whole percent, ties to even. Null without a denominator."
+              }
+            }
+          },
+          "categories": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "cooling_space",
+              "welfare_visit",
+              "practical_assistance",
+              "unknown"
+            ],
+            "properties": {
+              "cooling_space": {
+                "$ref": "#/components/schemas/DemandGroup"
+              },
+              "welfare_visit": {
+                "$ref": "#/components/schemas/DemandGroup"
+              },
+              "practical_assistance": {
+                "$ref": "#/components/schemas/DemandGroup"
+              },
+              "unknown": {
+                "$ref": "#/components/schemas/DemandGroup"
+              }
+            }
+          },
+          "areas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "town_city",
+                "area",
+                "total",
+                "outstanding"
+              ],
+              "properties": {
+                "town_city": {
+                  "type": "string",
+                  "minLength": 1,
+                  "nullable": true
+                },
+                "area": {
+                  "type": "string",
+                  "minLength": 1,
+                  "nullable": true
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "outstanding": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "age": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sample_count",
+              "excluded_count",
+              "mean_seconds",
+              "oldest_seconds"
+            ],
+            "properties": {
+              "sample_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "excluded_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "mean_seconds": {
+                "type": "integer",
+                "minimum": 0,
+                "nullable": true,
+                "description": "Mean elapsed time since creation across valid outstanding requests, rounded down to whole seconds. Null for an empty sample."
+              },
+              "oldest_seconds": {
+                "type": "integer",
+                "minimum": 0,
+                "nullable": true,
+                "description": "Greatest valid elapsed time since creation, rounded down to whole seconds. Null for an empty sample."
+              }
+            }
+          }
+        }
+      },
+      "OccupancyReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generated_at",
+          "centres"
+        ],
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+            "description": "UTC instant for this report's own snapshot, at millisecond precision."
+          },
+          "centres": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "is_open",
+                "capacity",
+                "active_bookings",
+                "available_places",
+                "occupancy_percent",
+                "over_capacity"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/RecordId"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "is_open": {
+                  "type": "boolean"
+                },
+                "capacity": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "active_bookings": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "available_places": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "occupancy_percent": {
+                  "type": "number",
+                  "minimum": 0,
+                  "nullable": true,
+                  "description": "100 times active bookings divided by capacity, rounded to one decimal place. May exceed 100. Null if capacity is zero."
+                },
+                "over_capacity": {
+                  "type": "boolean",
+                  "description": "True whenever active bookings exceed capacity, including at a zero-capacity centre."
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {

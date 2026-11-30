@@ -152,7 +152,7 @@ this unsupported boundary rather than claiming protection for arbitrary writers.
 
 ## Access and privacy boundaries
 
-The API verifies short-lived staff JWTs and checks the required permission before returning protected business information. Request details are returned only to permitted callers. Audit values do not contain resident names, telephone numbers, addresses or descriptions; request edits log approved non-sensitive before/after fields and the names of private fields that changed. Duplicate decisions record IDs and versions, not resident identity data. Reports return aggregate counts only.
+The API verifies short-lived staff JWTs and checks the required permission before returning protected business information. Request details are returned only to permitted callers. Audit values do not contain resident names, telephone numbers, addresses or descriptions; request edits log approved non-sensitive before/after fields and the names of private fields that changed. Duplicate decisions record IDs and versions, not resident identity data. The summary export returns aggregate counts. Dashboard reports add locality and category groups, age statistics and per-centre occupancy. Each report omits individual resident and booking records.
 
 ## Verification
 

@@ -62,13 +62,16 @@
                                         <p>Available places: <strong>{{ centre.available_places }}</strong></p>
                                         {% if not occupancy_error %}
                                             <p>Active bookings: <strong>{{ centre.active_count }}</strong></p>
+                                            {% if centre.over_capacity %}<p><strong>Over capacity</strong></p>{% endif %}
                                         {% endif %}
                                     </div>
                                     {% if not occupancy_error %}
                                         {% if centre.capacity %}
-                                            <div class="centre-occupancy" role="progressbar" aria-label="Occupancy at {{ centre.name }}" aria-valuenow="{{ centre.occupancy_percent }}" aria-valuemin="0" aria-valuemax="100" aria-valuetext="{{ centre.occupancy_percent }}% occupied" style="--occupancy: {{ centre.occupancy_percent }}%">
-                                                <span aria-hidden="true"><strong>{{ centre.occupancy_percent }}%</strong><small>occupied</small></span>
+                                            {% with actual=centre.occupancy_percent|floatformat:"-1" gauge=centre.occupancy_gauge|floatformat:"-1u" %}
+                                            <div class="centre-occupancy" role="progressbar" aria-label="Occupancy at {{ centre.name }}" aria-valuenow="{{ gauge }}" aria-valuemin="0" aria-valuemax="100" aria-valuetext="{{ actual }}% occupied" style="--occupancy: {{ gauge }}%">
+                                                <span aria-hidden="true"><strong>{{ actual }}%</strong><small>occupied</small></span>
                                             </div>
+                                            {% endwith %}
                                         {% else %}
                                             <div class="centre-occupancy centre-occupancy-empty" role="img" aria-label="Occupancy unavailable at {{ centre.name }}: capacity is zero">
                                                 <span aria-hidden="true"><strong>N/A</strong><small>occupancy</small></span>

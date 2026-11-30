@@ -1,7 +1,9 @@
 """Centre lifecycle and derived availability under the shared SQLite write lock."""
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import load_only
 
+from backend.report_metrics import available_places
 from backend.timestamps import next_version, utc_now
 
 from ..centre_validation import clean_centre_values
@@ -13,8 +15,8 @@ from .audit_service import PRIVATE_CENTRE_FIELDS, record_audit_event
 from .centre_location import location_changes
 
 
-def _read_centres(session, centre_id=None, *, archived=False):
-    """Keep historical detail reads while filtering operational lists explicitly."""
+def centre_usage(session, centre_id=None, *, archived=False, occupancy_only=False):
+    """Yield centre, active bookings and available places in the caller's transaction."""
     statement = (
         select(CoolingCentre, func.count(Booking.id))
         .outerjoin(
@@ -32,16 +34,30 @@ def _read_centres(session, centre_id=None, *, archived=False):
             if archived
             else CoolingCentre.deleted_at.is_(None)
         )
-    return [
-        centre_response(
-            centre,
-            available_places=(
-                max(0, centre.capacity - active_count)
-                if centre.is_open and centre.deleted_at is None
-                else 0
-            ),
+    if occupancy_only:
+        statement = statement.options(
+            load_only(
+                CoolingCentre.name,
+                CoolingCentre.capacity,
+                CoolingCentre.is_open,
+                CoolingCentre.deleted_at,
+                raiseload=True,
+            )
         )
-        for centre, active_count in session.execute(statement)
+    for centre, active in session.execute(statement):
+        available = available_places(
+            centre.capacity,
+            active,
+            bookable=centre.is_open and centre.deleted_at is None,
+        )
+        yield centre, active, available
+
+
+def _read_centres(session, centre_id=None, *, archived=False):
+    """Keep historical detail reads while filtering operational lists explicitly."""
+    return [
+        centre_response(centre, available_places=available)
+        for centre, _, available in centre_usage(session, centre_id, archived=archived)
     ]
 
 

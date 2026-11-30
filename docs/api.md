@@ -19,6 +19,7 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | POST | `/api/requests/{id}/duplicate-reviews` | Record a staff duplicate decision | `requests:write` |
 | GET | `/api/centres` | List current centres, or archived history with `archived=true` | `bookings:read` |
 | POST | `/api/centres` | Create an open centre | `centres:write` |
+| POST | `/api/centres/location/lookup` | Preview a postcode location for a centre | `centres:write` |
 | GET | `/api/centres/{id}` | Read current or archived centre details | `bookings:read` |
 | GET | `/api/centres/{id}/closure-impact` | Simulate closure and compare two advisory plans | Both `bookings:read` and `requests:read` |
 | PATCH | `/api/centres/{id}` | Partially update centre metadata and capacity | `centres:write` |
@@ -31,6 +32,8 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | PATCH | `/api/bookings/{id}` | Cancel a booking | `bookings:write` |
 | POST | `/api/bookings/{id}/reassign` | Move a flagged booking | `bookings:write` |
 | GET | `/api/reports/summary` | JSON or CSV operational counts | Both `requests:read` and `bookings:read` |
+| GET | `/api/reports/demand` | Count support demand and measure outstanding request age | `requests:read` |
+| GET | `/api/reports/occupancy` | Show usage and available places at current cooling centres | `bookings:read` |
 | POST | `/api/ai/suggestions` | Create and save a pending AI suggestion for one request | `requests:write` |
 | GET | `/api/ai/suggestions` | List saved AI suggestions (filters: `request_id`, `status`) | `requests:read` |
 | GET | `/api/ai/suggestions/{id}` | Read one saved AI suggestion | `requests:read` |
@@ -357,11 +360,79 @@ A staff decision is submitted as:
 
 The two `expected_*` values must be copied exactly from the current request records. Before saving, the service rechecks both requests, their versions and any review for the same canonical pair/version combination. Decisions are immutable; replay of the same decision returns the recorded result, a conflicting decision returns 409, and outdated versions return 409 `stale_review`. Updates can produce a new candidate only when the requests still match. Audit and review history contain no resident-identifying fields.
 
-## Operational reporting — US15
+## Operational reporting
+
+### Summary and CSV export (US15)
 
 `GET /api/reports/summary` defaults to JSON. `?format=csv` returns a downloadable `heatshield-summary.csv` with the fixed columns `metric,category,count`. Both representations contain request totals and counts by request status/category, booking totals and active reassignment counts.
 
-Reports require **both** read permissions. Request totals exclude soft-deleted requests, while booking totals retain historical records. The calculation uses a consistent SQLite read snapshot. Report outputs exclude names, phones, locations, descriptions and individual request or booking IDs. Unsupported filters return HTTP 400.
+The summary requires **both** `requests:read` and `bookings:read`. Request totals exclude soft-deleted requests, while booking totals retain historical records. Each export reads one SQLite snapshot. It contains only the generation timestamp and aggregate counts in JSON, or the fixed count rows in CSV. Flask accepts a single `format=json` or `format=csv` option. An unsupported value, another parameter or a repeated parameter returns HTTP 400.
+
+### Dashboard reports (US12)
+
+Django calls each report with a short-lived staff Bearer token scoped to that report's read permission. Each GET returns JSON from a fresh SQLite read transaction. `generated_at` is the report's own UTC date-time string with milliseconds and a trailing `Z`. A dashboard refresh reads each authorised report again. Writes between the two reads can give the demand and occupancy panels different snapshots.
+
+Both reports accept **no query parameters**, including `format`. After authentication and authorisation, any query parameter returns `400 invalid_request`. Success returns 200, missing or invalid authentication returns `401 unauthenticated`, and a valid token missing the required grant returns `403 forbidden`. Unavailable signing configuration returns `503 auth_unavailable`, recognised SQLite busy contention returns `503 database_unavailable`, and unexpected failures return a generic `500 internal_error`. A write method on either URL returns 405. Successes and errors carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and the server's `X-Request-ID`.
+
+#### GET /api/reports/demand
+
+Requires `requests:read`. The response contains `generated_at`, three objects (`kpis`, `categories`, `age`) and an `areas` array. Counts are non-negative integers. Each visible request contributes once, regardless of booking history. The only request location values returned are the grouped town/city and area labels.
+
+| Field | Definition |
+| --- | --- |
+| `kpis.total`, `open`, `in_progress`, `completed`, `cancelled` | Total counts all requests without a soft-deletion marker. The four status counts use the stored statuses `open`, `in_progress`, `resolved` and `cancelled`, respectively. An unknown legacy status still contributes to the total. |
+| `kpis.outstanding`, `non_cancelled` | Outstanding is open plus in-progress. Non-cancelled is total minus cancelled. |
+| `kpis.open_percent`, `resolution_percent` | Whole percentages rounded to the nearest integer, with exact ties rounded to even. The first divides open by outstanding and gives 0 for an empty denominator. The second divides completed by non-cancelled and gives `null` for an empty denominator. |
+| `categories` | Fixed keys `cooling_space`, `welfare_visit`, `practical_assistance` and `unknown`, each with `total` and `outstanding`. Missing or unrecognised categories join `unknown`. Empty buckets contain zero counts. |
+| `areas[]` | Each row has `town_city` and `area` (each a string or `null`), plus `total` and `outstanding`. Grouping uses the pair of labels after trimming, Unicode NFC normalisation and case folding. Blank components are returned as `null`. Equal area names in different towns remain distinct. Rows sort by descending outstanding count, then by the normalised town and area. No visible requests gives `[]`. |
+| `age.sample_count`, `excluded_count` | For each outstanding request, subtract its creation date-time from `generated_at`. Offset-aware date-times are compared in UTC and historical date-times without an offset are treated as UTC. Missing, malformed, date-only and future values contribute to `excluded_count` and retain their demand counts. A valid age of zero contributes to `sample_count`. The two counts sum to outstanding. |
+| `age.mean_seconds`, `oldest_seconds` | Mean and greatest elapsed age among valid samples, each rounded down to whole seconds after calculation. Both are `null` with no valid samples. |
+
+The proposed waiting-time measure is the **age of outstanding requests**. The API measures elapsed time since creation. Team agreement on this interpretation is pending.
+
+This fictional response includes five visible requests and three valid outstanding ages.
+
+```json
+{
+  "generated_at": "2026-11-29T12:00:00.000Z",
+  "kpis": {"total": 5, "open": 2, "in_progress": 1, "outstanding": 3, "completed": 1, "cancelled": 1, "non_cancelled": 4, "open_percent": 67, "resolution_percent": 25},
+  "categories": {
+    "cooling_space": {"total": 2, "outstanding": 2},
+    "welfare_visit": {"total": 2, "outstanding": 0},
+    "practical_assistance": {"total": 1, "outstanding": 1},
+    "unknown": {"total": 0, "outstanding": 0}
+  },
+  "areas": [
+    {"town_city": "Fictional Mere", "area": "North", "total": 2, "outstanding": 2},
+    {"town_city": "Fictional Mere", "area": "South", "total": 3, "outstanding": 1}
+  ],
+  "age": {"sample_count": 3, "excluded_count": 0, "mean_seconds": 4200, "oldest_seconds": 7200}
+}
+```
+
+#### GET /api/reports/occupancy
+
+Requires `bookings:read`. The response contains `generated_at` and a `centres` array in ascending centre ID order. It includes open and closed centres, excludes archived centres and returns `[]` when there are no current centres. The report contains centre identity and usage counts. Both dashboard reports omit individual request and booking records, contact details, postcodes, coordinates and staff identifiers.
+
+| Centre field | Type and definition |
+| --- | --- |
+| `id`, `name`, `is_open` | Positive integer centre ID, centre name string and boolean open status. |
+| `capacity`, `active_bookings`, `available_places` | Non-negative integer places. Every active booking occupies one place, including bookings flagged for reassignment. Cancelled bookings contribute zero. Open centres have `max(0, capacity - active_bookings)` available places. Closed centres have zero available places and retain their active count. |
+| `occupancy_percent` | Number equal to `100 × active_bookings / capacity`, rounded to one decimal place. Zero capacity gives `null`. Historical excess usage can produce a percentage above 100. |
+| `over_capacity` | Boolean, true whenever active bookings exceed capacity, including positive usage at zero capacity. |
+
+This fictional response includes an open centre, a closed centre and a zero-capacity centre.
+
+```json
+{
+  "generated_at": "2026-11-29T12:00:00.000Z",
+  "centres": [
+    {"id": 1, "name": "Fictional Mere Hall", "is_open": true, "capacity": 4, "active_bookings": 1, "available_places": 3, "occupancy_percent": 25.0, "over_capacity": false},
+    {"id": 2, "name": "Fictional Reed Rooms", "is_open": false, "capacity": 5, "active_bookings": 1, "available_places": 0, "occupancy_percent": 20.0, "over_capacity": false},
+    {"id": 3, "name": "Fictional West Hall", "is_open": true, "capacity": 0, "active_bookings": 0, "available_places": 0, "occupancy_percent": null, "over_capacity": false}
+  ]
+}
+```
 
 ## AI suggestions — US08a, US08b and US10b
 
@@ -474,7 +545,7 @@ These operational diagnostics are separate from the immutable business audit tra
 
 ## API documentation and validation
 
-`docs/openapi.json` describes the 31 implemented business/health operations,
+`docs/openapi.json` describes the 36 implemented business/health operations,
 including methods, parameters, public schemas, permission requirements and error
 responses. Its server URL is relative to the current origin. The documentation
 routes themselves are not business operations.
@@ -584,7 +655,8 @@ than accepting an arbitrary subject or permission list. A superuser receives no
 implicit API claims. HS256, the `heatshield-django` issuer, `heatshield-flask`
 audience and five-minute lifetime are unchanged. Request viewers may read;
 request editors may create/update/delete. Booking operations need their separate
-booking claims, and reports require both read claims. Missing, invalid or expired
+booking claims. The summary requires both read claims, demand requires
+`requests:read` and occupancy requires `bookings:read`. Missing, invalid or expired
 tokens return 401; a valid token without an operation's required permission
 returns 403. An expired token must be replaced through the same private procedure.
 

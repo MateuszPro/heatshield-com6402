@@ -593,36 +593,62 @@ Integrity attributes. Internet access is needed for those assets; the custom
 stylesheet now supplies the HeatShield design tokens, compact components,
 responsive layouts and login split-screen, alongside smaller branding details.
 
-## Support-request dashboard (US07d)
+## Staff dashboard (US07d and US12)
 
-The staff dashboard at `/` uses the existing `GET /api/requests` endpoint with
-a request-scoped `requests:read` token. It displays the current number of
-outstanding requests (`open` and `in_progress`) and completed requests
-(`resolved`); `cancelled` requests are excluded from both totals. The dashboard
-shows the open/in-progress breakdown and a resolution rate: resolved divided by
-all non-cancelled requests, rounded to the nearest whole percent with Python's
-`round()` (exact halves round to even). The rate is
-unavailable when there are no non-cancelled requests. The API
-excludes soft-deleted requests. Counts are fetched again on each dashboard
-request, so status changes appear on the next page load.
+At `/`, Django reads `GET /api/reports/demand` server-side for active staff with
+a request-viewer or request-editor grant. A booking-viewer or booking-editor
+grant in addition enables a separate `GET /api/reports/occupancy` call. Each
+token contains only the read grant for its report. Booking-only staff see the
+existing 403 page with a link to Cooling centres. Staff without either grant
+see the request-access message. Anonymous visitors are directed to sign in.
 
-The dashboard links to the request list filtered by `open`, `in_progress` or
-`resolved` status. Those safe, enumerated status filters are accepted in the
-list URL and applied to the fetched request list in Django; search text and
-location filters remain POST-only. Only staff with
-request-viewer or request-editor access can view dashboard totals. Empty data
-shows zero counts, while permission and API errors are reported without
-displaying partial totals. Historical trends are not available.
+The outstanding card counts open and in-progress requests. The completed card
+counts resolved requests. Each retains its filtered request-list links. Open
+share is the open percentage of outstanding requests. Resolution rate is
+resolved divided by all non-cancelled requests, rounded to the nearest whole
+percent with ties to even. An empty denominator gives a zero open share or an
+unavailable resolution rate. Soft-deleted requests are excluded throughout.
+
+* **Demand by area and category.** Each row distinguishes the outstanding count
+  from the total across all statuses. Areas are grouped within their town or city
+  and ordered by outstanding demand. Missing place names are labelled explicitly.
+  All known categories and the unknown category remain visible even at zero.
+* **Age of outstanding requests.** Staff see the average and oldest elapsed time
+  since creation among open and in-progress requests, with the valid sample and
+  exclusion counts. Missing, invalid, date-only and future creation times still
+  contribute to request counts. No valid sample displays **Not available**.
+  A genuine zero displays **0 s**. This is the proposed interpretation of waiting
+  time for US12. Team agreement is pending.
+* **Cooling-centre occupancy.** Each current centre shows its open/closed status,
+  capacity, active bookings, available places and occupied percentage. A flagged
+  active booking still occupies one place. Closed centres have zero bookable
+  places. Zero capacity gives an unavailable percentage. An excess keeps its
+  actual percentage and an **Over capacity** label. The panel links to the
+  existing centre management and booking page.
+
+Each panel displays its own UTC snapshot time. **Refresh dashboard** fetches
+fresh figures. Empty request and centre lists have explicit messages.
+A failed occupancy read leaves available demand figures visible with a warning.
+If demand fails, the page returns its mapped error status and can still display
+a separately authorised occupancy result. Malformed data produces a verification
+message. The dashboard and error responses use `Cache-Control: no-store`.
+
+Tables have row and column headings, text counts and focusable, scrollable
+regions for narrow screens and long lists. All entries remain accessible
+without JavaScript.
 
 ## Cooling-space bookings
 
 The `/centres/` page displays current Flask centre capacity and availability.
 Area and opening hours show "Not provided" when the API returns no value.
-Active booking counts and occupancy are calculated from the bookings API, not
-from available places (which is always zero for closed centres). Centre and
-booking data are separate API reads and may briefly differ if bookings change
-between them; a failed booking read displays an unavailable message. Occupancy
-is shown as unavailable when a centre's capacity is zero.
+The page counts active bookings from its existing bookings read. Centre cards
+and the dashboard use the same occupied percentage, rounded to one decimal
+place. The visual gauge stops at 100% and its accessible value text gives the
+actual occupancy, including any excess. Labels follow the active locale. CSS and
+numeric ARIA attributes use a decimal point. Zero capacity displays an unavailable
+percentage. Centre and booking data are separate reads and may briefly differ
+if bookings change between them. A failed booking read displays an unavailable
+message.
 Booking editors can submit a request and an open centre with available places.
 With request-viewer or request-editor access, staff can select from cooling-space
 requests that are open or in progress and do not already have an active booking.
