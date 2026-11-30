@@ -30,9 +30,11 @@ class FlaskAPIError(Exception):
 class _NoRedirects(HTTPRedirectHandler):
     """Keep authenticated requests at their original destination."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        """Reject every redirect, including redirects on the same server."""
+    def http_error_302(self, req, fp, code, msg, headers):
+        """Leave the original stream to urllib's HTTPError handler, without parsing Location."""
         return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _api_endpoint(base_url, path):

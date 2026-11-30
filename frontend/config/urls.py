@@ -13,6 +13,7 @@ from .ai_review import suggestion_action
 from .audit import audit_detail, audit_list
 from .centre_maps import allocation_basemap
 from .closure_impact import closure_impact
+from .report_export import export_report
 from .views import centre_map, cooling_centres, home, request_create, request_detail, request_list, centre_form, centre_action
 
 
@@ -36,6 +37,7 @@ urlpatterns = [
     ),
 
     path("", home, name="home"),
+    path("reports/export/", export_report, name="report-export"),
     path("audit/", audit_list, name="audit-list"),
     path("audit/<str:event_id>/", audit_detail, name="audit-detail"),
     path("requests/", request_list, name="request-list"),
