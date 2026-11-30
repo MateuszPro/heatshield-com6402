@@ -661,8 +661,8 @@ the existing adapter interface in a local harness.
 **Owner:** Andre
 
 **Status:** Passed (automated) against the US10c contract agreed on 27
-November. The tutor's escalation protocol and the indicator wording are still
-to be confirmed by the Product Owner (questions sent on 27 November).
+November. The Product Owner confirmed the indicator groups and the escalation
+step on 30 November.
 
 ### Scenario
 A fictional request contains emergency wording, such as "collapsed" and "not
@@ -763,7 +763,7 @@ PR #41.
 
 ### Limitations
 - The word patterns, the escalation step and the dismiss permission follow the
-team's US10c contract; the Product Owner's answers may change them.
+team's US10c contract, confirmed by the Product Owner on 30 November.
 - One recorded output from one tool, run once; another run gave
 `welfare_visit` (see the pilot run in `docs/ai-recorded-outputs.md`).
 - The recorded output was not produced through the application; it is replayed
