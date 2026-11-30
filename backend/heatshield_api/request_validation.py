@@ -20,6 +20,8 @@ FILTER_CHOICES = {"category": CATEGORIES, "status": STATUSES, "priority": PRIORI
 LIST_PARAMETERS = ("q", "area", "emergency") + tuple(FILTER_CHOICES)
 MAX_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 2000
+REQUEST_VERSION_FIELD = "expected_request_updated_at"
+MAX_REQUEST_VERSION_LENGTH = 128
 PHONE_FORMAT = re.compile(r"^\+?[0-9 ()-]+$")
 MIN_PHONE_DIGITS = 7
 MAX_PHONE_DIGITS = 15
@@ -102,6 +104,32 @@ def clean_request_values(data, *, creating=False):
         message = "Some fields are missing or invalid." if creating else "Some fields are invalid."
         raise ApplicationError("invalid_request", message, 400, fields=problems)
     return clean
+
+
+def clean_request_version(value: object) -> str:
+    """Accept the reviewed version verbatim for a conditional PATCH or DELETE."""
+    if (
+        not isinstance(value, str)
+        or len(value) > MAX_REQUEST_VERSION_LENGTH
+        or not value.strip()
+        or unicode_text_problem(value)
+    ):
+        raise ApplicationError(
+            "invalid_request", "Invalid request version.", 400,
+            fields={
+                REQUEST_VERSION_FIELD: "Send the updated_at of the request as last reviewed."
+            },
+        )
+    return value
+
+
+def require_current_version(
+    current: str, expected: str | None,
+    message: str = "The support request changed. Reload the current request.",
+) -> None:
+    """Compare the stored version exactly within the caller's current transaction."""
+    if expected is not None and expected != current:
+        raise ApplicationError("request_changed", message, 409)
 
 
 def clean_location_edit(data):

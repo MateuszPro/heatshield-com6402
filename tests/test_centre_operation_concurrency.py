@@ -114,7 +114,7 @@ def move_operation(booking_id, centre_id):
     return "POST", f"/api/bookings/{booking_id}/reassign", {"new_centre_id": centre_id}
 
 
-def ordered_requests(app, auth_headers, first, second):
+def ordered_requests(app, auth_headers, first, second, *, second_headers=None):
     """Run real requests while holding the first write lock until its rival arrives."""
     first_ready = Event()
     second_ready = Event()
@@ -147,7 +147,8 @@ def ordered_requests(app, auth_headers, first, second):
         try:
             method, url, body = operation
             with app.test_client() as worker:
-                response = worker.open(url, method=method, json=body, headers=auth_headers)
+                headers = second_headers if position == 1 and second_headers is not None else auth_headers
+                response = worker.open(url, method=method, json=body, headers=headers)
             return response.status_code, response.get_json()
         finally:
             # Missing pre-implementation endpoints must fail promptly, not hang.

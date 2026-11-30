@@ -138,7 +138,7 @@ class BookingService:
             return result
 
     def list_bookings(
-        self, request_id=None, centre_id=None, needs_reassignment=None,
+        self, request_id=None, centre_id=None, needs_reassignment=None, status=None,
     ):
         """Return bookings using the selected filters."""
         # Build the query using fixed column names.
@@ -149,6 +149,8 @@ class BookingService:
             statement = statement.where(Booking.centre_id == centre_id)
         if needs_reassignment is not None:
             statement = statement.where(Booking.needs_reassignment == needs_reassignment)
+        if status is not None:
+            statement = statement.where(Booking.status == status)
         # Use parameters for all supplied filter values.
         session = get_session()
         with transaction(session, write=False):

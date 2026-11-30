@@ -151,8 +151,9 @@ def test_deleted_request_cannot_be_updated_or_booked(
 
 
 @pytest.mark.parametrize('delete_source', [False, True])
+@pytest.mark.parametrize('versioned', [False, True])
 def test_deleted_duplicate_pair_is_hidden_but_history_remains(
-    authorised_client, request_record, valid_payload, db_path, delete_source,
+    authorised_client, request_record, valid_payload, db_path, delete_source, versioned,
 ):
     other = authorised_client.post('/api/requests', json=valid_payload).get_json()
     third = authorised_client.post('/api/requests', json=valid_payload).get_json()
@@ -165,7 +166,8 @@ def test_deleted_duplicate_pair_is_hidden_but_history_remains(
     review = authorised_client.post(route, json=review_body)
     assert review.status_code == 201
     deleted, survivor = (request_record, other) if delete_source else (other, request_record)
-    assert delete(authorised_client, deleted).status_code == 204
+    query = {'expected_request_updated_at': deleted['updated_at']} if versioned else {}
+    assert delete(authorised_client, deleted, query_string=query).status_code == 204
     assert authorised_client.get(f"/api/requests/{survivor['id']}/duplicate-reviews").get_json()['reviews'] == []
     assert authorised_client.get(f"/api/requests/{deleted['id']}/duplicate-reviews").status_code == 404
     assert authorised_client.post(route, json=review_body).status_code == 404
@@ -223,14 +225,16 @@ def test_deletion_preserves_status_and_cannot_be_set_through_edit(
     assert database_state(db_path)['support_requests'][0]['status'] == status
 
 
-def test_sqlite_audit_failure_rolls_back_deletion(authorised_client, request_record, db_path):
+@pytest.mark.parametrize('versioned', [False, True])
+def test_sqlite_audit_failure_rolls_back_deletion(authorised_client, request_record, db_path, versioned):
     with closing(sqlite3.connect(db_path)) as db:
         db.executescript("CREATE TRIGGER fail_delete_audit BEFORE INSERT ON audit_logs "
                          "WHEN NEW.action = 'request.deleted' BEGIN "
                          "SELECT RAISE(ABORT, 'simulated deletion audit failure'); END;")
     before = database_state(db_path)
     with pytest.raises(IntegrityError, match='simulated deletion audit failure'):
-        delete(authorised_client, request_record)
+        query = {'expected_request_updated_at': request_record['updated_at']} if versioned else {}
+        delete(authorised_client, request_record, query_string=query)
     assert database_state(db_path) == before
     assert authorised_client.get(f"/api/requests/{request_record['id']}").status_code == 200
 

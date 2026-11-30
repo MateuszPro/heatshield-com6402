@@ -262,17 +262,20 @@ def test_openapi_documents_the_size_error_for_every_protected_write(
     path = Path(__file__).resolve().parents[1] / 'docs' / 'openapi.json'
     specification = json.loads(path.read_text(encoding='utf-8'))
     writes = [
-        operation
-        for item in specification['paths'].values()
+        (route, method, operation)
+        for route, item in specification['paths'].items()
         for method, operation in item.items()
         if method in {'post', 'put', 'patch', 'delete'}
         and operation.get('x-required-permissions')
     ]
     assert writes
-    assert all(operation['responses']['413'] == {
-        '$ref': '#/components/responses/RequestTooLarge',
-    } for operation in writes)
+    for route, method, operation in writes:
+        private = route == '/api/requests/{request_id}' and method in {'patch', 'delete'}
+        error = 'PrivateRequestTooLarge' if private else 'RequestTooLarge'
+        assert operation['responses']['413'] == {'$ref': f'#/components/responses/{error}'}
     documented = specification['components']['responses']['RequestTooLarge']
+    private_error = specification['components']['responses']['PrivateRequestTooLarge']
+    assert private_error['content'] == documented['content']
     response = authorised_client.post('/api/requests', content_type='application/json',
                                       data=encoded_body(valid_payload, 32769))
     assert response.status_code == 413

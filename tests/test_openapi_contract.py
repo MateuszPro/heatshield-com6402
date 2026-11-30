@@ -190,6 +190,64 @@ def test_request_location_actions_require_a_version_and_exclude_untrusted_fields
                 assert not validator.is_valid({**valid, **extra})
 
 
+def test_reviewed_request_versions_match_contract(specification, authorised_client, valid_payload):
+    path = "/api/requests/{request_id}"
+    operations = specification["paths"][path]
+    field = "expected_request_updated_at"
+    update = operations["patch"]["requestBody"]["content"]["application/json"]["schema"]
+    validator = OAS30Validator(expanded_schema(specification, update))
+    assert validator.is_valid({"priority": "high"})
+    assert not validator.is_valid({field: "reviewed"})
+    for invalid in (None, 42, "", "  ", "x" * 129, "a\x00b", "\ud800", "\udfff"):
+        assert not validator.is_valid({"priority": "high", field: invalid})
+    assert validator.is_valid({"priority": "high", field: "\U0001f321"})
+    version_query = next(p for p in operations["delete"]["parameters"] if p["name"] == field)
+    assert version_query["in"] == "query" and not version_query["required"]
+    validate_value(specification, version_query["schema"], "2026-11-30T13:00:00+01:00")
+
+    record = authorised_client.post("/api/requests", json=valid_payload).get_json()
+    url = path.format(request_id=record["id"])
+    original = {field: record["updated_at"]}
+    edit = {"priority": "high", **original}
+    assert validator.is_valid(edit)
+    updated = assert_response(specification, path, "patch", authorised_client.patch(url, json=edit), 200)
+    assert updated["updated_at"] != record["updated_at"]
+    for method, response in (
+        ("patch", authorised_client.patch(url, json=edit)),
+        ("delete", authorised_client.delete(url, query_string=original)),
+    ):
+        body = assert_response(specification, path, method, response, 409)
+        examples = operations[method]["responses"]["409"]["content"]["application/json"]["examples"]
+        assert body == examples["request_changed"]["value"]
+    deleted = authorised_client.delete(url, query_string={field: updated["updated_at"]})
+    assert_response(specification, path, "delete", deleted, 204)
+    assert deleted.headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("method", ["patch", "delete"])
+def test_request_write_query_and_cache_contract(method, specification, authorised_client, valid_payload):
+    path = "/api/requests/{request_id}"
+    operation = specification["paths"][path][method]
+    query = [p["name"] for p in operation["parameters"] if p["in"] == "query"]
+    assert query == (["expected_request_updated_at"] if method == "delete" else [])
+    for response in operation["responses"].values():
+        headers = resolve(specification, response)["headers"]
+        assert resolve(specification, headers["Cache-Control"]) == {
+            "required": True, "schema": {"type": "string", "enum": ["no-store"]},
+        }
+
+    record = authorised_client.post("/api/requests", json=valid_payload).get_json()
+    url = path.format(request_id=record["id"])
+    if method == "patch":
+        rejected = authorised_client.patch(url, query_string={"expected_request_updated_at": record["updated_at"]},
+                                           json={"priority": "high"})
+    else:
+        rejected = authorised_client.delete(url, query_string={"expected_request_update_at": record["updated_at"]})
+    error = assert_response(specification, path, method, rejected, 400)
+    examples = operation["responses"]["400"]["content"]["application/json"]["examples"]
+    assert error == examples["unexpected_query"]["value"]
+
+
 def test_real_success_responses_match_every_documented_operation(
     app, authorised_client, valid_payload, specification, monkeypatch
 ):
@@ -292,6 +350,11 @@ def test_real_success_responses_match_every_documented_operation(
         json={"request_id": source["id"], "centre_id": first["id"]},
     )
     call("/api/bookings")
+    booking_filters = specification["paths"]["/api/bookings"]["get"]["parameters"]
+    status_filter = next(p for p in booking_filters if p["name"] == "status")
+    assert set(status_filter["schema"]["enum"]) == {"active", "cancelled"}
+    assert call("/api/bookings", query_string={"status": "active", "centre_id": first["id"]}) == [booking]
+    assert call("/api/bookings", query_string={"status": "cancelled"}) == []
     call("/api/bookings/{booking_id}", identifiers={"booking_id": booking["id"]})
     call("/api/centres/{centre_id}/close", "post", identifiers={"centre_id": first["id"]})
     call("/api/centres/{centre_id}/closure-impact", identifiers={"centre_id": first["id"]})
@@ -303,10 +366,11 @@ def test_real_success_responses_match_every_documented_operation(
         "/api/bookings/{booking_id}/reassign", "post",
         identifiers={"booking_id": booking["id"]}, json={"new_centre_id": second["id"]},
     )
-    call(
+    cancelled = call(
         "/api/bookings/{booking_id}", "patch",
         identifiers={"booking_id": booking["id"]}, json={"status": "cancelled"},
     )
+    assert call("/api/bookings", query_string={"status": "cancelled", "request_id": source["id"]}) == [cancelled]
     call("/api/requests/{request_id}", "delete", identifiers=identifiers, status=204)
     # Exercise the new centre operations with their independently granted permission.
     centre_manager = staff_headers(app, "fictional-contract-manager", ["centres:write"])

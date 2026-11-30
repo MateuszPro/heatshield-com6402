@@ -72,6 +72,7 @@ def list_bookings():
         "request_id",
         "centre_id",
         "needs_reassignment",
+        "status",
     }
 
     if any(key not in allowed_filters for key in request.args):
@@ -97,6 +98,12 @@ def list_bookings():
             return invalid_management_request()
 
         filters["needs_reassignment"] = value == "true"
+
+    if "status" in request.args:
+        status = request.args["status"]
+        if status not in ("active", "cancelled"):
+            return invalid_management_request()
+        filters["status"] = status
 
     bookings = BookingService().list_bookings(**filters)
 
