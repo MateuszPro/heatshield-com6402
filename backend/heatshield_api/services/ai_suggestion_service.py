@@ -19,7 +19,7 @@ from ..request_values import CATEGORIES, PRIORITIES
 from ..validation import unicode_text_problem
 
 # Where an output came from, so staff and testers are never misled.
-SOURCE_RECORDED_AI = "recorded_ai_output"  # saved output of a real AI model
+SOURCE_RECORDED_AI = "recorded_ai_output"  # output of a real AI model (saved or live)
 SOURCE_FIXTURE = "test_fixture"  # text written by the team for testing
 SOURCES = (SOURCE_RECORDED_AI, SOURCE_FIXTURE)
 
@@ -205,8 +205,8 @@ def redact_personal_data(text):
 
     This is only a first safeguard. Names and street addresses typed into the
     description cannot be found reliably, and the area and town fields are sent
-    as stored, without this check. No live AI service may be connected until a
-    stronger safeguard has been agreed (US13).
+    as stored, without this check, so the optional live mode (US13) is for
+    fictional data only.
     Descriptions are at most 2000 characters (request_validation.py), which keeps
     this check fast; review it again if that limit is ever raised.
     """
@@ -316,6 +316,8 @@ def generate_suggestion(adapter, ai_input):
     """Ask the adapter for a suggestion and return it only if it is valid."""
     try:
         raw = adapter.suggest(ai_input)
+    except InvalidAiResponseError:
+        raise  # the adapter got a reply it could not read (US13): 502, not 503
     except Exception as error:  # timeout, crash, bad adapter: all mean "unavailable"
         raise AiUnavailableError("The AI service is unavailable.") from error
     return validate_output(raw)

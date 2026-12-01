@@ -37,6 +37,8 @@ from .routes.ai_suggestions import ai_suggestions_bp
 from .routes.emergency_flags import emergency_flags_bp
 
 from .seed import seed_centres_command
+from .services.ai_suggestion_service import RecordedOutputAdapter
+from .services.gemini_adapter import DEFAULT_MODEL, GeminiAdapter
 
 # Load local development settings from the project root.
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -60,8 +62,13 @@ def create_app(test_config=None):
     app.config["MAX_CONTENT_LENGTH"] = os.getenv(
         "HEATSHIELD_MAX_CONTENT_LENGTH", DEFAULT_MAX_CONTENT_LENGTH,
     )
+    # Recorded outputs are the default; "gemini" calls a live AI (US13).
+    app.config["AI_MODE"] = os.getenv("HEATSHIELD_AI_MODE", "recorded")
     if test_config:
+        # A test app never takes the AI mode from a developer's .env.
+        app.config["AI_MODE"] = test_config.get("AI_MODE", "recorded")
         app.config.update(test_config)
+    configure_ai_adapter(app)
 
     # Refuse insecure deployment configuration before creating business storage.
     # Explicit test applications may exercise missing or fictional short keys.
@@ -92,3 +99,23 @@ def create_app(test_config=None):
     app.register_blueprint(emergency_flags_bp)
 
     return app
+
+
+def configure_ai_adapter(app):
+    """Choose the AI adapter once at start-up; refuse unclear settings."""
+    if app.config.get("AI_ADAPTER") is not None:
+        return  # an adapter given directly (tests) is kept
+    mode = app.config["AI_MODE"]
+    if mode == "recorded":
+        app.config["AI_ADAPTER"] = RecordedOutputAdapter()
+    elif mode == "gemini":
+        key = os.getenv("HEATSHIELD_GEMINI_API_KEY", "")
+        if not key.strip():
+            raise RuntimeError("HEATSHIELD_AI_MODE=gemini needs HEATSHIELD_GEMINI_API_KEY.")
+        model = os.getenv("HEATSHIELD_GEMINI_MODEL") or DEFAULT_MODEL
+        try:
+            app.config["AI_ADAPTER"] = GeminiAdapter(api_key=key, model=model)
+        except ValueError as error:
+            raise RuntimeError(f"HEATSHIELD_GEMINI_MODEL: {error}") from error
+    else:
+        raise RuntimeError("HEATSHIELD_AI_MODE must be recorded or gemini.")
