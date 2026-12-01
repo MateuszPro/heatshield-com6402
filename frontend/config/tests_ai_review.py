@@ -85,7 +85,7 @@ class AIReviewTests(TestCase):
 
     def test_suggestion_fields_sources_and_nullable_values(self):
         for source, label in (("test_fixture", "Team-written test fixture"),
-                              ("recorded_ai_output", "Recorded AI output")):
+                              ("recorded_ai_output", "AI model output")):
             item = suggestion(category=None, priority=None, source=source)
             with self.subTest(source=source), patch(
                 "config.ai_review.fetch_suggestions", return_value=[item]
@@ -1008,7 +1008,9 @@ class E05UnassessedPriorityTests(TestCase):
 
         self.assertContains(page, "Practical assistance")
         self.assertContains(page, "Not assessed")
-        self.assertContains(page, "Recorded AI output")
+        self.assertContains(page, "AI model output")
+        # Live replies share this label, so it must not claim they were recorded.
+        self.assertNotContains(page, "Recorded AI output")
         self.assertContains(page, "specific difficulties or needs at home")
         # The approval summary names the unassessed priority rather than implying one.
         self.assertContains(

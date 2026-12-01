@@ -24,7 +24,8 @@ operational summary from **Export Reports** on the Django dashboard. For a local
 check, sign in with both read grants, download both formats and compare the counts
 using the same fictional data. [Frontend guide](docs/frontend.md#django-report-export-integration)
 and [verification steps](docs/report-export-verification.md).
-The default AI adapter uses saved test fixtures, with no live AI service. Staff can read,
+The default AI adapter uses saved test fixtures, with no live AI service; an optional
+Gemini mode for fictional data is described in [docs/api.md](docs/api.md). Staff can read,
 edit, approve or reject saved suggestions; approval updates request category and
 priority but never creates a booking. Django AI review screens are implemented
 behind `HEATSHIELD_AI_REVIEW_ENABLED`, disabled by default pending team contract

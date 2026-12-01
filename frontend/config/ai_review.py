@@ -72,7 +72,8 @@ def _present_suggestion(suggestion):
         "staff_priority": dict(PRIORITIES).get((staff or {}).get("priority"), "Not amended"),
         "effective_category": dict(CATEGORIES).get(category, "Not assessed"),
         "effective_priority": dict(PRIORITIES).get(priority, "Not assessed"),
-        "source": {"recorded_ai_output": "Recorded AI output",
+        # recorded_ai_output covers saved and live replies of a real model (US13).
+        "source": {"recorded_ai_output": "AI model output",
                    "test_fixture": "Team-written test fixture"}[suggestion["source"]],
         "created": parse_datetime(suggestion["created_at"]),
         "reviewed": parse_datetime(suggestion["reviewed_at"]) if suggestion["reviewed_at"] else None,

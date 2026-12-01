@@ -3619,7 +3619,7 @@
           "AI suggestions"
         ],
         "summary": "Create and save an AI suggestion for staff review",
-        "description": "Requires `requests:write`. Reads the stored description, category and staff-entered area and town/city of one support request, asks the AI adapter for a suggestion and saves it as `pending` for staff review (US08b). The adapter input excludes the structured postcode and coordinates. The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. Saving a suggestion never changes the request, its bookings or the audit history. Only one suggestion per request can be pending; staff review it before asking for another. Every suggestion is labelled `recorded_ai_output` (a saved output of a real AI model) or `test_fixture` (text written by the team for testing). This version uses saved outputs and does not call a live AI service. Priority is for organising support, not a medical assessment. Only `open` or `in_progress` requests are sent to the AI. A deleted request is treated as missing. The request is checked again under the write lock before saving: if it was deleted, returns 404; if it changed in any way while the AI was working (including its status), nothing is saved and 409 `request_changed` is returned, so staff ask again on the current version. The assessed version is saved as `request_updated_at`. If the AI fails or returns an invalid response, nothing is saved and staff continue manually. Output that contains contact details (an email address or a phone-number-like run of digits) is discarded with 502, so it is never saved or shown. Medical or treatment advice, claims of approval or booking, and instructions to contact emergency services are flagged in `safety_flags` for staff review (US10b).",
+        "description": "Requires `requests:write`. Reads the stored description, category and staff-entered area and town/city of one support request, asks the AI adapter for a suggestion and saves it as `pending` for staff review (US08b). The adapter input excludes the structured postcode and coordinates. The resident's name and phone number are never sent to the AI, and a client cannot supply its own text for the AI. Saving a suggestion never changes the request, its bookings or the audit history. Only one suggestion per request can be pending; staff review it before asking for another. Every suggestion is labelled `recorded_ai_output` (output of a real AI model) or `test_fixture` (text written by the team for testing). By default it uses saved outputs; an optional Gemini mode (US13), off by default and for fictional data only, calls a live model. Priority is for organising support, not a medical assessment. Only `open` or `in_progress` requests are sent to the AI. A deleted request is treated as missing. The request is checked again under the write lock before saving: if it was deleted, returns 404; if it changed in any way while the AI was working (including its status), nothing is saved and 409 `request_changed` is returned, so staff ask again on the current version. The assessed version is saved as `request_updated_at`. If the AI fails or returns an invalid response, nothing is saved and staff continue manually. Output that contains contact details (an email address or a phone-number-like run of digits) is discarded with 502, so it is never saved or shown. Medical or treatment advice, claims of approval or booking, and instructions to contact emergency services are flagged in `safety_flags` for staff review (US10b).",
         "x-required-permissions": [
           "requests:write"
         ],
@@ -7302,7 +7302,7 @@
               "recorded_ai_output",
               "test_fixture"
             ],
-            "description": "recorded_ai_output is a saved output of a real AI model; test_fixture is text written by the team for testing and is not AI output."
+            "description": "recorded_ai_output is output of a real AI model (saved earlier, or generated in the optional live mode); test_fixture is text written by the team for testing and is not AI output."
           }
         },
         "example": {
@@ -7405,7 +7405,7 @@
               "recorded_ai_output",
               "test_fixture"
             ],
-            "description": "recorded_ai_output is a saved output of a real AI model; test_fixture is text written by the team for testing and is not AI output."
+            "description": "recorded_ai_output is output of a real AI model (saved earlier, or generated in the optional live mode); test_fixture is text written by the team for testing and is not AI output."
           },
           "summary": {
             "type": "string",
