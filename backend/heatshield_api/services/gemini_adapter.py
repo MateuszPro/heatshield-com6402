@@ -36,6 +36,14 @@ API_URL = (
 TIMEOUT_SECONDS = 4
 # A suggestion is a few hundred characters; anything far larger is not used.
 MAX_REPLY_BYTES = 64_000
+# Only a reply that finished normally is used; a reply cut off by the token
+# limit or stopped by a safety filter may be incomplete even if it parses.
+FINISHED = "STOP"
+# UK postcodes typed into the description (the structured postcode field is
+# never sent). Live mode is for fictional data only; this is an extra guard.
+POSTCODE_PATTERN = re.compile(
+    r"\b[A-Z]{1,2}[0-9][A-Z0-9]?\s*[0-9][A-Z]{2}\b", re.IGNORECASE
+)
 
 # The team's fixed prompt from docs/ai-recorded-outputs.md, so live outputs can
 # be compared with the recorded ones. The model's "source" value is ignored:
@@ -65,8 +73,9 @@ PROMPT = (
 
 
 def build_prompt(ai_input):
-    """Return the team prompt filled with the AI input."""
-    return PROMPT.format(**ai_input)
+    """Return the team prompt filled with the AI input, postcodes removed."""
+    description = POSTCODE_PATTERN.sub("[postcode removed]", ai_input["description"])
+    return PROMPT.format(**{**ai_input, "description": description})
 
 
 class GeminiAdapter:
@@ -117,11 +126,15 @@ class GeminiAdapter:
 def _reply_output(reply):
     """Return the model's reply parsed as JSON, or raise InvalidAiResponseError.
 
-    A blocked prompt, an empty reply or text that is not JSON has nothing staff
-    can use, so they continue manually, as with any other invalid AI response.
+    A blocked prompt, a reply that did not finish normally (token limit, safety
+    or recitation stop), an empty reply or text that is not JSON has nothing
+    staff can use, so they continue manually, as with any other invalid reply.
     """
     try:
-        parts = json.loads(reply)["candidates"][0]["content"]["parts"]
+        candidate = json.loads(reply)["candidates"][0]
+        if candidate["finishReason"] != FINISHED:
+            raise ValueError("The reply did not finish normally.")
+        parts = candidate["content"]["parts"]
         return json.loads("".join(part["text"] for part in parts))
     except (ValueError, KeyError, IndexError, TypeError) as error:
         raise InvalidAiResponseError(

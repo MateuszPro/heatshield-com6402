@@ -40,6 +40,10 @@ from .seed import seed_centres_command
 from .services.ai_suggestion_service import RecordedOutputAdapter
 from .services.gemini_adapter import DEFAULT_MODEL, GeminiAdapter
 
+# Typed by the person who turns live mode on (US13 review): a written
+# statement that only fictional data will be used.
+LIVE_ACKNOWLEDGEMENT = "fictional-data-only"
+
 # Load local development settings from the project root.
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -112,10 +116,20 @@ def configure_ai_adapter(app):
         key = os.getenv("HEATSHIELD_GEMINI_API_KEY", "")
         if not key.strip():
             raise RuntimeError("HEATSHIELD_AI_MODE=gemini needs HEATSHIELD_GEMINI_API_KEY.")
+        if os.getenv("HEATSHIELD_AI_LIVE_ACKNOWLEDGED") != LIVE_ACKNOWLEDGEMENT:
+            raise RuntimeError(
+                "Live AI mode is for fictional data only: set "
+                f"HEATSHIELD_AI_LIVE_ACKNOWLEDGED={LIVE_ACKNOWLEDGEMENT} to confirm."
+            )
         model = os.getenv("HEATSHIELD_GEMINI_MODEL") or DEFAULT_MODEL
         try:
             app.config["AI_ADAPTER"] = GeminiAdapter(api_key=key, model=model)
         except ValueError as error:
             raise RuntimeError(f"HEATSHIELD_GEMINI_MODEL: {error}") from error
+        app.logger.warning(
+            "Live AI mode (Gemini %s): fictional data only. Request descriptions "
+            "are sent to Google; names typed into them are not removed.",
+            model,
+        )
     else:
         raise RuntimeError("HEATSHIELD_AI_MODE must be recorded or gemini.")
