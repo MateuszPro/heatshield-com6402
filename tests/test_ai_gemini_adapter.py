@@ -207,6 +207,7 @@ def test_test_apps_ignore_a_gemini_mode_set_in_the_environment(monkeypatch, db_p
 
 def test_gemini_mode_builds_the_gemini_adapter(monkeypatch, db_path):
     monkeypatch.setenv("HEATSHIELD_GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("HEATSHIELD_AI_LIVE_ACKNOWLEDGED", "fictional-data-only")
     monkeypatch.setenv("HEATSHIELD_GEMINI_MODEL", "gemini-test-model")
     app = make_app(db_path, AI_MODE="gemini")
     adapter = app.config["AI_ADAPTER"]
@@ -228,6 +229,7 @@ def test_bad_ai_settings_stop_the_app_from_starting(
     monkeypatch, db_path, mode, key, model
 ):
     monkeypatch.setenv("HEATSHIELD_GEMINI_MODEL", model)
+    monkeypatch.setenv("HEATSHIELD_AI_LIVE_ACKNOWLEDGED", "fictional-data-only")
     if key is None:
         monkeypatch.delenv("HEATSHIELD_GEMINI_API_KEY", raising=False)
     else:
@@ -307,3 +309,80 @@ def test_live_failures_save_nothing_and_leave_staff_to_continue(
     assert response.status_code == status
     assert response.get_json()["error"]["code"] == code
     assert database_state(db_path) == before
+
+
+# --- Review of #66 (Jude): fictional data only, finish reason --------------
+
+
+@pytest.mark.parametrize(
+    "acknowledgement",
+    [None, "", "yes", "fictional data only"],
+    ids=["missing", "blank", "yes", "spaces"],
+)
+def test_live_mode_needs_the_fictional_data_acknowledgement(
+    monkeypatch, db_path, acknowledgement
+):
+    # Live mode only starts when the person running it has written down that
+    # the data is fictional; anything else stops the app before it serves.
+    monkeypatch.setenv("HEATSHIELD_GEMINI_API_KEY", "test-key-not-real")
+    if acknowledgement is None:
+        monkeypatch.delenv("HEATSHIELD_AI_LIVE_ACKNOWLEDGED", raising=False)
+    else:
+        monkeypatch.setenv("HEATSHIELD_AI_LIVE_ACKNOWLEDGED", acknowledgement)
+    with pytest.raises(RuntimeError, match="fictional data only"):
+        make_app(db_path, AI_MODE="gemini")
+
+
+def test_live_mode_warns_at_start_up(monkeypatch, db_path, caplog):
+    monkeypatch.setenv("HEATSHIELD_GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("HEATSHIELD_AI_LIVE_ACKNOWLEDGED", "fictional-data-only")
+    with caplog.at_level("WARNING"):
+        make_app(db_path, AI_MODE="gemini")
+    assert "Live AI mode" in caplog.text
+    assert "test-key-not-real" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "postcode", ["BL1 1AA", "bl1 1aa", "M1 2AB", "SW1A 1AA", "BL11AA"]
+)
+def test_postcodes_typed_in_the_description_are_not_sent(postcode):
+    opener = FakeOpener(gemini_body(json.dumps(VALID_OUTPUT)))
+    ai_input = dict(AI_INPUT, description=f"Hot flat at {postcode}, please help.")
+
+    adapter_with(opener).suggest(ai_input)
+
+    prompt = json.loads(opener.requests[0].data)["contents"][0]["parts"][0]["text"]
+    assert postcode not in prompt
+    assert "Hot flat at [postcode removed], please help." in prompt
+
+
+def test_text_that_is_not_a_postcode_is_kept():
+    opener = FakeOpener(gemini_body(json.dumps(VALID_OUTPUT)))
+    text = "Flat 12B on the 3rd floor, 2 people, since 10:30."
+    adapter_with(opener).suggest(dict(AI_INPUT, description=text))
+    prompt = json.loads(opener.requests[0].data)["contents"][0]["parts"][0]["text"]
+    assert text in prompt
+
+
+def reply_with_finish(reason, text):
+    candidate = {"content": {"parts": [{"text": text}]}}
+    if reason is not None:
+        candidate["finishReason"] = reason
+    return json.dumps({"candidates": [candidate]}).encode()
+
+
+@pytest.mark.parametrize(
+    ("reason", "text"),
+    [
+        ("MAX_TOKENS", json.dumps(VALID_OUTPUT)[:60]),  # cut off mid-way
+        ("MAX_TOKENS", json.dumps(VALID_OUTPUT)),  # complete, but still cut off
+        ("SAFETY", json.dumps(VALID_OUTPUT)),
+        ("RECITATION", json.dumps(VALID_OUTPUT)),
+        ("OTHER", json.dumps(VALID_OUTPUT)),
+        (None, json.dumps(VALID_OUTPUT)),
+    ],
+    ids=["truncated", "max-tokens", "safety", "recitation", "other", "missing"],
+)
+def test_only_a_normally_finished_reply_is_used(reason, text):
+    with pytest.raises(InvalidAiResponseError):
+        adapter_with(FakeOpener(reply_with_finish(reason, text))).suggest(AI_INPUT)
