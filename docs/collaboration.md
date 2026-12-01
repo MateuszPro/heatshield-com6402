@@ -28,7 +28,7 @@ Keep Pull Requests small: one user story, or one part of it, per Pull Request. S
 
 ### Pull Request size (agreed on 28 November 2026, Sprint 2 improvement action 3)
 
-- **Guideline, not a limit:** about 400 lines of code and tests changed (additions plus deletions). Documentation and data files (`docs/`, `.md`, `.json`, `.txt`, `.csv`) are not counted. This is the measure used in the PR size tracker for the retrospective.
+- **Guideline, not a limit:** about 400 lines of code and tests changed (additions plus deletions). Documentation and data files (`docs/`, `.md`, `.json`, `.txt`, `.csv`) are not counted. This is the measure used in the [pull request size tracker](pr-size-tracker.md) for the retrospective.
 - **Coherence first.** A Pull Request is one coherent, tested change. Do not split work only to meet the number.
 - **Above about 400 lines,** split out only parts that are independently testable and safe to merge on their own, without creating dependencies between branches (for example a migration with its own tests). Split vertically, not by layer.
 - **If it cannot be split,** say why in the description and add a suggested review order and a short summary of the design, so the reviewer can work through it.
