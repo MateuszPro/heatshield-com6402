@@ -59,6 +59,13 @@ REASSIGNMENT_REQUIRED = {
     "after": {"centre_id": 2, "needs_reassignment": True},
 }
 
+REASSIGNMENT_CLEARED = {
+    **REASSIGNMENT_REQUIRED,
+    "action": "booking.reassignment_cleared",
+    "before": {"centre_id": 2, "needs_reassignment": True},
+    "after": {"centre_id": 2, "needs_reassignment": False},
+}
+
 
 DUPLICATE_REVIEWED = {
     "action": "duplicate.reviewed",
@@ -150,6 +157,7 @@ def viewer_headers(app):
         pytest.param(CREATED, id="booking-created"),
         pytest.param(CANCELLED, id="booking-cancelled"),
         pytest.param(REASSIGNMENT_REQUIRED, id="booking-reassignment-required"),
+        pytest.param(REASSIGNMENT_CLEARED, id="booking-reassignment-cleared"),
         pytest.param(DUPLICATE_REVIEWED, id="duplicate-reviewed"),
         pytest.param(REQUEST_DELETED, id="request-deleted"),
         pytest.param(
@@ -361,6 +369,24 @@ def test_reassignment_required_event_needs_a_real_flag_change(
     """Only audit a false-to-true flag change at the same centre."""
     with pytest.raises(ValueError):
         save_event(as_staff, **{**REASSIGNMENT_REQUIRED, "before": before, "after": after})
+    assert audit_rows(db_path) == []
+
+
+@pytest.mark.parametrize("side,state", [
+    ("before", None),
+    ("before", {"centre_id": 2}),
+    ("after", {"needs_reassignment": False}),
+    ("after", {"centre_id": 3, "needs_reassignment": False}),
+    ("before", {"centre_id": 2, "needs_reassignment": False}),
+    ("after", {"centre_id": 2, "needs_reassignment": True}),
+    ("after", {"centre_id": 2, "needs_reassignment": 0}),
+    ("after", {"centre_id": 2, "needs_reassignment": False, "resident_name": "Private"}),
+])
+def test_clearing_reassignment_requires_a_true_to_false_transition_at_the_same_centre(
+    as_staff, db_path, side, state
+):
+    with pytest.raises(ValueError):
+        save_event(as_staff, **{**REASSIGNMENT_CLEARED, side: state})
     assert audit_rows(db_path) == []
 
 

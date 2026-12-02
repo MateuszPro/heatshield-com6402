@@ -289,6 +289,40 @@ class CentreWorkspaceTests(TestCase):
         self.assertNotContains(response, "Confirm booking")
         self.assertNotContains(response, "Close centre")
 
+    def test_reassignment_table_handles_a_missing_centre_and_an_open_full_centre(self):
+        self.client.force_login(self.viewer)
+        self.listing.return_value = [centre(is_open=True, available_places=0)]
+        flagged = [
+            {"id": 23, "request_id": 40, "centre_id": 7, "needs_reassignment": True},
+            {"id": 24, "request_id": 41, "centre_id": 9, "needs_reassignment": True},
+        ]
+        with patch("config.views.fetch_reassignment_bookings", return_value=flagged):
+            page = self.client.get("/centres/")
+        self.assertContains(page, '<th scope="col">Current centre</th>', html=True)
+        self.assertContains(page, '<th scope="col">Centre status</th>', html=True)
+        self.assertNotContains(page, '<th scope="col">Closed centre</th>', html=True)
+        self.assertContains(
+            page,
+            "Closing a centre flags its active bookings. Reopening clears the flags "
+            "on active bookings still assigned to that centre.",
+        )
+        self.assertContains(
+            page,
+            '<tr><td data-label="Booking"><strong>Booking #23</strong></td>'
+            '<td data-label="Support request">Request #40</td>'
+            '<td data-label="Current centre">Fictional Centre</td>'
+            '<td data-label="Centre status"><span class="request-badge centre-status-open">Open</span></td></tr>',
+            html=True,
+        )
+        self.assertContains(
+            page,
+            '<tr><td data-label="Booking"><strong>Booking #24</strong></td>'
+            '<td data-label="Support request">Request #41</td>'
+            '<td data-label="Current centre">Centre #9</td>'
+            '<td data-label="Centre status"><span class="text-secondary">Unavailable</span></td></tr>',
+            html=True,
+        )
+
     def test_viewer_and_booking_editor_do_not_receive_centre_management_controls(self):
         for user in (self.viewer, self.editor):
             self.client.force_login(user)
@@ -489,6 +523,181 @@ class CentreWorkspaceTests(TestCase):
             response = self.client.get("/centres/7/edit/")
             self.assertEqual(response.status_code, error.status)
             self.assertNotContains(response, "Save centre", status_code=error.status)
+
+
+class ReassignmentDestinationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.editor = get_user_model().objects.create_user(
+            username="reassignment_editor", is_staff=True
+        )
+        cls.editor.groups.add(Group.objects.create(name=EDITORS))
+
+    def setUp(self):
+        self.client.force_login(self.editor)
+        self.listing = self.enterContext(
+            patch(
+                "config.views.get_cooling_centres",
+                return_value=[
+                    centre(
+                        id=1, name="Reopened centre", is_open=True, available_places=1
+                    ),
+                    centre(
+                        id=2, name="Other open centre", is_open=True, available_places=2
+                    ),
+                    centre(id=3, name="Closed centre"),
+                    centre(id=4, name="Full centre", is_open=True),
+                ],
+            )
+        )
+        self.enterContext(
+            patch(
+                "config.views.fetch_reassignment_bookings",
+                return_value=[
+                    {"id": 11, "request_id": 31, "centre_id": 1},
+                    {"id": 12, "request_id": 32, "centre_id": 2},
+                    {"id": 13, "request_id": 33, "centre_id": 3},
+                    {"id": 14, "request_id": 34, "centre_id": 4},
+                ],
+            )
+        )
+        self.enterContext(patch("config.views.fetch_active_bookings", return_value=[]))
+        self.move = self.enterContext(
+            patch("config.views.reassign_booking", return_value={"id": 11})
+        )
+
+    def refresh(self, booking_id, **extra):
+        return self.client.post(
+            "/centres/",
+            {
+                "action": "show_destinations",
+                "booking_id": booking_id,
+                **extra,
+            },
+        )
+
+    def test_server_renders_booking_specific_destinations_without_javascript(self):
+        page = self.client.get("/centres/")
+        form = page.context["reassignment_form"]
+        self.assertEqual(
+            list(form.fields["new_centre_id"].choices),
+            [("", "Select a destination centre")],
+        )
+        self.assertContains(page, 'value="show_destinations"')
+        self.assertContains(page, 'name="booking_id"')
+        self.assertContains(page, 'name="new_centre_id"')
+        for booking_id, centre_id in ((11, 1), (12, 2), (13, 3)):
+            self.assertContains(
+                page, f'<option value="{booking_id}" data-current-centre="{centre_id}">'
+            )
+        self.assertContains(page, "<template data-reassignment-destinations>")
+        self.assertContains(page, "config/reassignment.js")
+        for booking_id, expected in (("11", ["2"]), ("12", ["1"]), ("13", ["1", "2"])):
+            with self.subTest(booking=booking_id):
+                page = self.refresh(booking_id, new_centre_id="2")
+                self.assertEqual(page.status_code, 200)
+                form = page.context["reassignment_form"]
+                self.assertFalse(form.errors)
+                self.assertEqual(form["booking_id"].value(), booking_id)
+                self.assertFalse(form["new_centre_id"].value())
+                self.assertEqual(
+                    [
+                        value
+                        for value, _ in form.fields["new_centre_id"].choices
+                        if value
+                    ],
+                    expected,
+                )
+        self.move.assert_not_called()
+
+    def test_current_centre_is_rejected_with_precise_message_even_if_closed_or_full(
+        self,
+    ):
+        for booking_id, current_id in (("11", "1"), ("13", "3"), ("14", "4")):
+            with self.subTest(booking=booking_id):
+                page = self.client.post(
+                    "/centres/",
+                    {
+                        "action": "reassign_booking",
+                        "booking_id": booking_id,
+                        "new_centre_id": current_id,
+                    },
+                )
+                self.assertContains(
+                    page,
+                    "Choose a different destination. This booking is already at that centre.",
+                    status_code=400,
+                )
+                self.assertNotContains(
+                    page, "This booking is no longer eligible", status_code=400
+                )
+        self.move.assert_not_called()
+
+    def test_only_current_centre_has_space(self):
+        self.listing.return_value = self.listing.return_value[:1]
+        page = self.refresh("11")
+        self.assertContains(
+            page, "No alternative destination has places available for this booking."
+        )
+        form = page.context["reassignment_form"]
+        self.assertEqual(len(form.fields["new_centre_id"].choices), 1)
+        self.assertIn("disabled", form.fields["new_centre_id"].widget.attrs)
+        self.assertContains(page, "data-reassign-submit disabled")
+        self.move.assert_not_called()
+
+    def test_valid_direct_post_rechecks_the_pair_and_moves_once(self):
+        page = self.client.post(
+            "/centres/",
+            {
+                "action": "reassign_booking",
+                "booking_id": "11",
+                "new_centre_id": "2",
+            },
+        )
+        self.assertRedirects(page, "/centres/", fetch_redirect_response=False)
+        self.move.assert_called_once_with(self.editor, 11, 2)
+
+    def test_ambiguous_submissions_and_unknown_refresh_do_not_move(self):
+        payload = {
+            "action": "reassign_booking",
+            "booking_id": "11",
+            "new_centre_id": "2",
+        }
+        for changes in (
+            {"action": ["show_destinations", "reassign_booking"]},
+            {"booking_id": ["12", "11"]},
+            {"new_centre_id": ["1", "2"]},
+            {"action": "show_destinations", "booking_id": "99"},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(
+                    self.client.post("/centres/", {**payload, **changes}).status_code,
+                    400,
+                )
+        self.move.assert_not_called()
+
+    def test_flask_conflict_after_selection_preserves_reason(self):
+        for message, expected in (
+            (
+                "Choose a different cooling centre.",
+                forms.ReassignmentForm.same_centre_error,
+            ),
+            (
+                "Only an active booking flagged for reassignment can be moved.",
+                "This booking is no longer eligible",
+            ),
+        ):
+            with self.subTest(message=message):
+                self.move.side_effect = APIError("invalid_reassignment", message, 409)
+                response = self.client.post(
+                    "/centres/",
+                    {
+                        "action": "reassign_booking",
+                        "booking_id": "11",
+                        "new_centre_id": "2",
+                    },
+                )
+                self.assertContains(response, expected, status_code=409)
 
 
 @override_settings(HEATSHIELD_FLASK_API_URL="http://127.0.0.1:5000")
@@ -1123,9 +1332,7 @@ class CentreLifecycleIntegrationTests(TestCase):
             (self.records("cooling_centres"), self.records("audit_logs")), before
         )
 
-    def test_reopening_preserves_flagged_booking_and_archival_preserves_cancelled_history(
-        self,
-    ):
+    def book_and_close_centre(self):
         centre_id = self.create()
         client = self.flask.test_client()
         with client.post(
@@ -1149,15 +1356,44 @@ class CentreLifecycleIntegrationTests(TestCase):
             self.assertEqual(response.status_code, 201)
             booking_id = response.get_json()["id"]
         self.close(centre_id)
+        return centre_id, request_id, booking_id
+
+    def test_reopening_resolves_table_row_and_archival_preserves_cancelled_history(
+        self,
+    ):
+        centre_id, request_id, booking_id = self.book_and_close_centre()
         flagged = self.records("bookings")
         self.assertEqual(flagged[0]["needs_reassignment"], 1)
-        self.assertEqual(
-            self.client.post(
-                f"/centres/{centre_id}/reopen/", {"confirm": "on"}
-            ).status_code,
-            302,
+        self.assertContains(
+            self.client.get("/centres/"),
+            f'<tr><td data-label="Booking"><strong>Booking #{booking_id}</strong></td>'
+            f'<td data-label="Support request">Request #{request_id}</td>'
+            '<td data-label="Current centre">Fictional Lifecycle Centre</td>'
+            '<td data-label="Centre status"><span class="request-badge centre-status-closed">Closed</span></td></tr>',
+            html=True,
         )
-        self.assertEqual(self.records("bookings"), flagged)
+        refreshed = self.client.post(
+            f"/centres/{centre_id}/reopen/", {"confirm": "on"}, follow=True
+        )
+        self.assertRedirects(refreshed, "/centres/")
+        self.assertContains(
+            refreshed,
+            "The centre is open. Its active bookings have no outstanding reassignment flags.",
+        )
+        self.assertContains(
+            refreshed, "No active bookings currently need reassignment."
+        )
+        self.assertNotContains(refreshed, f"Booking #{booking_id}")
+        (cleared,) = self.records("bookings")
+        self.assertGreater(cleared["updated_at"], flagged[0]["updated_at"])
+        self.assertEqual(
+            cleared,
+            {
+                **flagged[0],
+                "needs_reassignment": 0,
+                "updated_at": cleared["updated_at"],
+            },
+        )
         self.close(centre_id)
         before = (
             self.records("cooling_centres"),
@@ -1178,7 +1414,7 @@ class CentreLifecycleIntegrationTests(TestCase):
             ),
             before,
         )
-        with client.patch(
+        with self.flask.test_client().patch(
             f"/api/bookings/{booking_id}",
             headers=self.headers(self.operator),
             json={"status": "cancelled"},
@@ -1193,6 +1429,62 @@ class CentreLifecycleIntegrationTests(TestCase):
         )
         self.assertEqual(self.records("bookings"), cancelled)
         self.assertEqual(cancelled[0]["centre_id"], centre_id)
+
+    def test_legacy_flag_stays_visible_until_confirmed_reopen_of_already_open_centre(
+        self,
+    ):
+        centre_id, _, booking_id = self.book_and_close_centre()
+        # Reproduce the former reopening rule only in this test's temporary Flask database.
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(
+                "UPDATE cooling_centres SET is_open = 1 WHERE id = ?", (centre_id,)
+            )
+        flagged = self.records("bookings")
+        events = self.records("audit_logs")
+        path = f"/centres/{centre_id}/reopen/"
+
+        page = self.client.get("/centres/")
+        self.assertContains(page, f"Booking #{booking_id}")
+        self.assertContains(
+            page,
+            '<td data-label="Centre status"><span class="request-badge centre-status-open">Open</span></td>',
+            html=True,
+        )
+        self.assertContains(self.client.get(path), "This centre is already open.")
+        self.assertEqual(self.client.post(path, {}).status_code, 400)
+
+        editor = Client()
+        editor.force_login(self.operator)
+        self.assertEqual(editor.post(path, {"confirm": "on"}).status_code, 403)
+        rejected = editor.post(
+            "/centres/",
+            {
+                "action": "reassign_booking",
+                "booking_id": booking_id,
+                "new_centre_id": centre_id,
+            },
+        )
+        self.assertContains(
+            rejected,
+            "Choose a different destination. This booking is already at that centre.",
+            status_code=400,
+        )
+        self.assertEqual(self.records("bookings"), flagged)
+        self.assertEqual(self.records("audit_logs"), events)
+
+        page = self.client.post(path, {"confirm": "on"}, follow=True)
+        self.assertContains(page, "No active bookings currently need reassignment.")
+        self.assertNotContains(page, f"Booking #{booking_id}")
+        cleared = self.records("bookings")
+        self.assertEqual(cleared[0]["needs_reassignment"], 0)
+        after = self.records("audit_logs")
+        self.assertEqual(
+            [event["action"] for event in after[len(events) :]],
+            ["booking.reassignment_cleared"],
+        )
+        self.assertEqual(self.client.post(path, {"confirm": "on"}).status_code, 302)
+        self.assertEqual(self.records("bookings"), cleared)
+        self.assertEqual(self.records("audit_logs"), after)
 
     def test_lost_create_response_does_not_automatically_duplicate_the_write(self):
         original = self.transport

@@ -40,6 +40,92 @@ def new_events(before, after):
     return [row["action"] for row in rows]
 
 
+@pytest.mark.parametrize("first", ["reopen", "reassign"])
+def test_reopen_and_reassignment_resolve_each_booking_only_once(
+    app, authorised_client, valid_payload, centre, race_headers, db_path, first
+):
+    source, destination = centre(capacity=1), centre(capacity=1)
+    booking = book(authorised_client, valid_payload, source)
+    assert authorised_client.post(f"/api/centres/{source}/close").status_code == 200
+    before = database_state(db_path)
+    results = race(
+        app,
+        race_headers,
+        {
+            "reopen": ("POST", f"/api/centres/{source}/reopen", {}),
+            "reassign": (
+                "POST",
+                f"/api/bookings/{booking['id']}/reassign",
+                {"new_centre_id": destination},
+            ),
+        },
+        first,
+    )
+    assert results["reopen"][0] == 200
+    after = database_state(db_path)
+    if first == "reopen":
+        assert results["reassign"][0] == 409
+        assert results["reassign"][1]["error"]["code"] == "invalid_reassignment"
+        assigned = source
+        assert new_events(before, after) == [
+            "centre.reopened",
+            "booking.reassignment_cleared",
+        ]
+    else:
+        assert results["reassign"][0] == 200
+        assigned = destination
+        assert new_events(before, after) == ["booking.reassigned", "centre.reopened"]
+    assert after["support_requests"] == before["support_requests"]
+    (saved,) = after["bookings"]
+    assert saved == {
+        **before["bookings"][0],
+        "centre_id": assigned,
+        "needs_reassignment": 0,
+        "updated_at": saved["updated_at"],
+    }
+    assert saved["updated_at"] > before["bookings"][0]["updated_at"]
+    for site in (source, destination):
+        detail = authorised_client.get(f"/api/centres/{site}").get_json()
+        assert detail["is_open"] and detail["available_places"] == (
+            0 if site == assigned else 1
+        )
+
+
+@pytest.mark.parametrize("first", ["close", "reopen"])
+def test_competing_close_and_reopen_leave_flags_consistent_with_last_operation(
+    app, authorised_client, valid_payload, centre, race_headers, db_path, first
+):
+    source = centre(capacity=1)
+    book(authorised_client, valid_payload, source)
+    path = f"/api/centres/{source}"
+    assert authorised_client.post(path + "/close").status_code == 200
+    before = database_state(db_path)
+    results = race(
+        app,
+        race_headers,
+        {
+            "close": ("POST", path + "/close", {}),
+            "reopen": ("POST", path + "/reopen", {}),
+        },
+        first,
+    )
+    assert results["close"][0] == results["reopen"][0] == 200
+    after = database_state(db_path)
+    opened_last = first == "close"
+    assert bool(after["cooling_centres"][0]["is_open"]) == opened_last
+    (saved,) = after["bookings"]
+    assert saved == {
+        **before["bookings"][0],
+        "needs_reassignment": not opened_last,
+        "updated_at": saved["updated_at"],
+    }
+    assert saved["updated_at"] > before["bookings"][0]["updated_at"]
+    actions = ["centre.reopened", "booking.reassignment_cleared"]
+    if not opened_last:
+        actions += ["centre.closed", "booking.reassignment_required"]
+    assert new_events(before, after) == actions
+
+
 @pytest.mark.parametrize("first", ["capacity", "booking"])
 def test_capacity_reduction_and_booking_creation_serialise(
     app, authorised_client, valid_payload, centre, race_headers, db_path, first

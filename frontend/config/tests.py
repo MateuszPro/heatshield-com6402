@@ -83,6 +83,7 @@ class ReassignmentFormTests(SimpleTestCase):
         self.bookings = [{
             "id": 8,
             "request_id": 12,
+            "centre_id": 3,
             "centre_name": "Fictional Closed Centre",
         }]
         self.centres = [{

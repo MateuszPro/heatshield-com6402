@@ -227,7 +227,10 @@ The REST API is protected by JWT permissions; opening a protected endpoint direc
 Centre Managers can add and edit centres, reopen temporarily closed centres and
 archive eligible closed centres. Opening hours use native time inputs and remain
 informational. Capacity cannot fall below active occupancy, including bookings
-flagged for reassignment. Reopening preserves those flags and all booking history.
+flagged for reassignment. Reopening clears the flags on active bookings still
+assigned to that centre. They keep their places. Each clearance appears in the
+audit trail. A Centre Manager can use the same reopen confirmation to reconcile
+legacy flags at an already-open centre. [Cooling centres and bookings API](docs/api.md#cooling-centres-and-bookings)
 Archive only after closing and cancelling or reassigning every active booking.
 Archived records remain available in the Archived centres filter and historical
 API reads, with zero availability and no management or booking actions.

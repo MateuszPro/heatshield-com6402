@@ -92,6 +92,41 @@ def _require_sufficient_capacity(session, centre_id, capacity):
         )
 
 
+def _active_bookings_with_flag(session, centre_id, *, flagged):
+    return session.scalars(
+        select(Booking)
+        .where(
+            Booking.centre_id == centre_id,
+            Booking.status == "active",
+            Booking.needs_reassignment.is_(flagged),
+        )
+        .order_by(Booking.id)
+    ).all()
+
+
+def _set_reassignment_flags(session, bookings, *, required):
+    """Version and audit each changed booking under the centre's write lock."""
+    action = (
+        "booking.reassignment_required" if required else "booking.reassignment_cleared"
+    )
+    for booking in bookings:
+        before = {
+            "centre_id": booking.centre_id,
+            "needs_reassignment": booking.needs_reassignment,
+        }
+        booking.needs_reassignment = required
+        booking.updated_at = next_version(booking.updated_at)
+        session.flush()
+        record_audit_event(
+            session,
+            action=action,
+            entity_type="booking",
+            entity_id=booking.id,
+            before=before,
+            after={"centre_id": booking.centre_id, "needs_reassignment": required},
+        )
+
+
 class CentreService:
     """Own each lifecycle transaction, including its business audit events."""
 
@@ -176,19 +211,23 @@ class CentreService:
         session = get_session()
         with transaction(session, write=True):
             centre = _require_centre(session, centre_id, mutable=True)
-            if centre.is_open:
+            flagged = _active_bookings_with_flag(session, centre_id, flagged=True)
+            if centre.is_open and not flagged:
                 return _read_centres(session, centre_id)[0]
             _require_sufficient_capacity(session, centre_id, centre.capacity)
-            centre.is_open = True
-            session.flush()
-            record_audit_event(
-                session,
-                action="centre.reopened",
-                entity_type="cooling_centre",
-                entity_id=centre_id,
-                before={"is_open": False},
-                after={"is_open": True},
-            )
+            if not centre.is_open:
+                centre.is_open = True
+                session.flush()
+                record_audit_event(
+                    session,
+                    action="centre.reopened",
+                    entity_type="cooling_centre",
+                    entity_id=centre_id,
+                    before={"is_open": False},
+                    after={"is_open": True},
+                )
+            # Explicit reopen also reconciles flags left by previous releases.
+            _set_reassignment_flags(session, flagged, required=False)
             return _read_centres(session, centre_id)[0]
 
     def archive_centre(self, centre_id):
@@ -237,25 +276,6 @@ class CentreService:
                 before={"is_open": True},
                 after={"is_open": False},
             )
-            affected = session.scalars(
-                select(Booking)
-                .where(
-                    Booking.centre_id == centre_id,
-                    Booking.status == "active",
-                    Booking.needs_reassignment.is_(False),
-                )
-                .order_by(Booking.id)
-            ).all()
-            for booking in affected:
-                booking.needs_reassignment = True
-                booking.updated_at = next_version(booking.updated_at)
-                session.flush()
-                record_audit_event(
-                    session,
-                    action="booking.reassignment_required",
-                    entity_type="booking",
-                    entity_id=booking.id,
-                    before={"centre_id": centre_id, "needs_reassignment": False},
-                    after={"centre_id": centre_id, "needs_reassignment": True},
-                )
+            affected = _active_bookings_with_flag(session, centre_id, flagged=False)
+            _set_reassignment_flags(session, affected, required=True)
             return _read_centres(session, centre_id)[0]

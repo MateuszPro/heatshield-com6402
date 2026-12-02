@@ -53,6 +53,11 @@ def historical(action, before=None, after=None, **changes):
             {"centre_id": 5, "needs_reassignment": True},
         ),
         (
+            "booking.reassignment_cleared",
+            {"centre_id": 5, "needs_reassignment": True},
+            {"centre_id": 5, "needs_reassignment": False},
+        ),
+        (
             "centre.created",
             None,
             {
@@ -288,6 +293,27 @@ def test_contradictory_relationship_withholds_only_the_affected_fields():
         historical("request.status_changed", {"status": "open"}, {"status": "open"})
     )
     assert same["before"]["status"] == same["after"]["status"] == "redacted"
+
+
+def test_cleared_flag_with_conflicting_centres_withholds_ids_and_private_fields():
+    event = audit_detail(
+        historical(
+            "booking.reassignment_cleared",
+            {"centre_id": 3, "needs_reassignment": True, "name": "sensitive-marker"},
+            {"centre_id": 4, "needs_reassignment": False},
+        )
+    )
+    for side, flag in (("before", True), ("after", False)):
+        assert event[side] == {
+            "status": "partial",
+            "fields": {"needs_reassignment": flag},
+        }
+    assert event["states_complete"] is False
+    assert "sensitive-marker" not in json.dumps(event)
+    assert valid_audit_event(event, detail=True)
+    event["before"]["fields"]["centre_id"] = 3
+    event["after"]["fields"]["centre_id"] = 4
+    assert not valid_audit_event(event, detail=True)
 
 
 @pytest.mark.parametrize(

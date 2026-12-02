@@ -80,7 +80,7 @@ class AuditWorkflowTests(TestCase):
         with closing(sqlite3.connect(self.db)) as connection:
             return tuple(connection.iterdump())
 
-    def create_request(self):
+    def create_request(self, category="welfare_visit"):
         created = self.api.post(
             "/api/requests",
             headers=self.requests,
@@ -89,11 +89,75 @@ class AuditWorkflowTests(TestCase):
                 "phone_number": "07700 900123",
                 "town_city": "Test Town",
                 "area": "Test Ward",
-                "category": "welfare_visit",
+                "category": category,
             },
         )
         self.assertEqual(created.status_code, 201)
         return f"/api/requests/{created.json['id']}"
+
+    def test_reopening_flag_clear_is_filterable_and_attributes_the_staff_member(self):
+        resource = self.create_request("cooling_space")
+        created = self.api.post(
+            "/api/centres",
+            headers=self.centres,
+            json={"name": "Restricted test centre", "capacity": 1},
+        )
+        self.assertEqual(created.status_code, 201)
+        centre_id = created.json["id"]
+        centre_path = f"/api/centres/{centre_id}"
+        bookings = {"Authorization": f"Bearer {issue_booking_token(self.operator)}"}
+        booking = self.api.post(
+            "/api/bookings",
+            headers=bookings,
+            json={
+                "request_id": int(resource.rsplit("/", 1)[1]),
+                "centre_id": centre_id,
+            },
+        )
+        self.assertEqual(booking.status_code, 201)
+        self.assertEqual(
+            self.api.post(centre_path + "/close", headers=bookings).status_code, 200
+        )
+
+        manager = get_user_model().objects.create_user(
+            "reopening-manager", is_staff=True
+        )
+        manager.groups.add(Group.objects.get(name="HeatShield Centre Managers"))
+        reopened = self.api.post(
+            centre_path + "/reopen",
+            headers={"Authorization": f"Bearer {issue_centre_token(manager)}"},
+        )
+        self.assertEqual(reopened.status_code, 200)
+        listing = self.client.get(
+            reverse("audit-list"),
+            {"action": "booking.reassignment_cleared", "entity_id": booking.json["id"]},
+        )
+        self.assertContains(listing, "Booking reassignment cleared")
+        (event,) = listing.context["events"]
+        self.assertEqual(event["record_id"], booking.json["id"])
+        self.assertEqual(event["staff_id"], str(manager.pk))
+        detail = self.client.get(event["url"])
+        self.assertContains(detail, "Booking reassignment cleared")
+        self.assertEqual(
+            detail.context["rows"],
+            [
+                {
+                    "label": "Centre ID",
+                    "before": centre_id,
+                    "after": centre_id,
+                    "comparison": "Unchanged",
+                },
+                {
+                    "label": "Needs reassignment",
+                    "before": "Yes",
+                    "after": "No",
+                    "comparison": "Changed",
+                },
+            ],
+        )
+        self.assertTrue(detail.context["states_complete"])
+        self.assertNotContains(detail, "Synthetic Resident")
+        self.assertNotContains(detail, "Restricted test centre")
 
     @override_settings(DATA_UPLOAD_MAX_NUMBER_FIELDS=4096)
     def test_exact_raw_query_limit_accepts_a_valid_filtered_page_and_detail(self):

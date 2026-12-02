@@ -456,8 +456,13 @@ def test_later_closure_episode_and_changed_location_can_leave_move_valid(
     assert old["destination_id"] == 2
     assert api.post("/api/centres/1/reopen", headers=manager).status_code == 200
     reopened = run_simulation(app)
+    assert reopened["mode"] == "prospective_closure"
+    assert all(not booking["flagged"] for booking in reopened["bookings"])
+    move = f"/api/bookings/{old['booking_id']}/reassign"
+    refused = api.post(move, json={"new_centre_id": old["destination_id"]})
     assert (
-        reopened["mode"] == "prospective_closure" and reopened["bookings"][0]["flagged"]
+        refused.status_code == 409
+        and refused.json["error"]["code"] == "invalid_reassignment"
     )
     with closing(sqlite3.connect(db_path)) as db, db:
         db.execute("UPDATE cooling_centres SET capacity=1 WHERE id=3")
@@ -466,7 +471,7 @@ def test_later_closure_episode_and_changed_location_can_leave_move_valid(
             (scenario[0]["request_id"],),
         )
         db.execute("UPDATE cooling_centres SET longitude=1 WHERE id=2")
-    move = f"/api/bookings/{old['booking_id']}/reassign"
+    assert api.post("/api/centres/1/close").status_code == 200
     assert api.post(move, json={"new_centre_id": 3}).status_code == 200
     assert api.post("/api/centres/3/close").status_code == 200
     # A fresh manual choice may match the old destination in a different closure episode.

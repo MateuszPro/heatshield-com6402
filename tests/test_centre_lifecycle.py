@@ -4,11 +4,12 @@ import json
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from auth_helpers import staff_headers
 from backend.heatshield_api.db import get_session, transaction
 from backend.heatshield_api.models import CoolingCentre
-from db_helpers import database_state
+from db_helpers import database_state, get_db
 
 
 MAX_ID = 9223372036854775807
@@ -300,7 +301,33 @@ def test_capacity_counts_active_flagged_bookings_but_excludes_cancelled_history(
         and reopened.get_json()["available_places"] == 0
     )
     after = database_state(db_path)
-    assert after["bookings"] == before["bookings"]
+    for old, saved in zip(before["bookings"], after["bookings"], strict=True):
+        if old["status"] == "cancelled":
+            assert saved == old
+        else:
+            assert saved == {
+                **old,
+                "needs_reassignment": 0,
+                "updated_at": saved["updated_at"],
+            }
+            assert datetime.fromisoformat(saved["updated_at"]) > datetime.fromisoformat(
+                old["updated_at"]
+            )
+    cleared = events(db_path, "booking.reassignment_cleared")
+    assert [row["entity_id"] for row in cleared] == [first["id"], second["id"]]
+    for row in cleared:
+        assert (row["entity_type"], row["staff_user_id"]) == (
+            "booking",
+            "fictional-centre-manager",
+        )
+        assert json.loads(row["before_json"]) == {
+            "centre_id": identifier,
+            "needs_reassignment": True,
+        }
+        assert json.loads(row["after_json"]) == {
+            "centre_id": identifier,
+            "needs_reassignment": False,
+        }
     event = events(db_path, "centre.reopened")[0]
     assert json.loads(event["before_json"]) == {"is_open": False}
     assert json.loads(event["after_json"]) == {"is_open": True}
@@ -309,6 +336,102 @@ def test_capacity_counts_active_flagged_bookings_but_excludes_cancelled_history(
         == reopened.get_json()
     )
     assert database_state(db_path) == after
+
+
+def test_explicit_reopen_reconciles_only_legacy_flags_at_this_open_centre(
+    app, client, authorised_client, manager_headers, centre, valid_payload, db_path
+):
+    source, other = centre(capacity=4), centre(capacity=1)
+    remaining, moved, cancelled = [
+        book(authorised_client, valid_payload, source) for _ in range(3)
+    ]
+    path = f"/api/centres/{source}"
+    assert authorised_client.post(path + "/close").status_code == 200
+    assert (
+        authorised_client.post(
+            f"/api/bookings/{moved['id']}/reassign", json={"new_centre_id": other}
+        ).status_code
+        == 200
+    )
+    assert authorised_client.post(f"/api/centres/{other}/close").status_code == 200
+    assert (
+        authorised_client.patch(
+            f"/api/bookings/{cancelled['id']}", json={"status": "cancelled"}
+        ).status_code
+        == 200
+    )
+    # A centre reopened by the previous implementation. Include a cancelled
+    # legacy row with a residual flag and a new, unflagged booking at this site.
+    with app.app_context(), get_db() as db:
+        db.execute("UPDATE cooling_centres SET is_open=1 WHERE id=?", (source,))
+        db.execute(
+            "UPDATE bookings SET needs_reassignment=1 WHERE id=?", (cancelled["id"],)
+        )
+        db.execute(
+            "UPDATE bookings SET updated_at='2099-01-01T02:00:00.123456+02:00' WHERE id=?",
+            (remaining["id"],),
+        )
+    book(authorised_client, valid_payload, source)
+    before = database_state(db_path)
+    detail = authorised_client.get(path).get_json()
+    assert detail["is_open"] is True and detail["available_places"] == 2
+    read_only = staff_headers(app, "fictional-viewer", ["bookings:read"])
+    error(client.post(path + "/reopen", headers=read_only), 403, "forbidden")
+    assert database_state(db_path) == before
+    reconciled = client.post(path + "/reopen", headers=manager_headers)
+    assert reconciled.status_code == 200 and reconciled.get_json() == detail
+    after = database_state(db_path)
+    assert after["support_requests"] == before["support_requests"]
+    assert after["cooling_centres"] == before["cooling_centres"]
+    assert after["bookings"] == [
+        {**row, "updated_at": "2099-01-01T00:00:00.124Z", "needs_reassignment": 0}
+        if row["id"] == remaining["id"]
+        else row
+        for row in before["bookings"]
+    ]
+    changes = after["audit_logs"][len(before["audit_logs"]) :]
+    assert [(r["action"], r["entity_id"]) for r in changes] == [
+        ("booking.reassignment_cleared", remaining["id"])
+    ]
+    assert changes[0]["staff_user_id"] == "fictional-centre-manager"
+    queue = authorised_client.get(
+        "/api/bookings?needs_reassignment=true&status=active"
+    ).get_json()
+    assert [row["id"] for row in queue] == [moved["id"]]
+    assert client.post(path + "/reopen", headers=manager_headers).status_code == 200
+    assert database_state(db_path) == after
+
+
+@pytest.mark.parametrize("already_open", [False, True])
+def test_second_booking_audit_failure_rolls_back_reopen_and_every_flag(
+    app,
+    client,
+    authorised_client,
+    manager_headers,
+    centre,
+    valid_payload,
+    db_path,
+    already_open,
+):
+    identifier = centre()
+    for _ in range(2):
+        book(authorised_client, valid_payload, identifier)
+    path = f"/api/centres/{identifier}"
+    assert authorised_client.post(path + "/close").status_code == 200
+    with app.app_context(), get_db() as db:
+        if already_open:
+            db.execute("UPDATE cooling_centres SET is_open=1 WHERE id=?", (identifier,))
+        db.execute("""
+            CREATE TRIGGER fail_second_clear BEFORE INSERT ON audit_logs
+            WHEN NEW.action='booking.reassignment_cleared' AND EXISTS (
+                SELECT 1 FROM audit_logs WHERE action='booking.reassignment_cleared'
+            )
+            BEGIN SELECT RAISE(ABORT, 'failed second clearance audit'); END;
+        """)
+    before = database_state(db_path)
+    with pytest.raises(IntegrityError, match="failed second clearance audit"):
+        client.post(path + "/reopen", headers=manager_headers)
+    assert database_state(db_path) == before
 
 
 def test_archive_preserves_cancelled_history_and_remains_readable_but_immutable(
@@ -570,18 +693,25 @@ def test_management_writes_retain_transport_limits(
     assert database_state(db_path) == before
 
 
+@pytest.mark.parametrize("already_open", [False, True])
 def test_reopen_revalidates_historical_overcapacity_without_changing_bookings(
-    app, client, authorised_client, manager_headers, centre, valid_payload, db_path
+    app,
+    client,
+    authorised_client,
+    manager_headers,
+    centre,
+    valid_payload,
+    db_path,
+    already_open,
 ):
-    from db_helpers import get_db
-
     identifier = centre()
     book(authorised_client, valid_payload, identifier)
     assert authorised_client.post(f"/api/centres/{identifier}/close").status_code == 200
     with app.app_context():
         connection = get_db()
         connection.execute(
-            "UPDATE cooling_centres SET capacity = 0 WHERE id = ?", (identifier,)
+            "UPDATE cooling_centres SET capacity = 0, is_open=? WHERE id = ?",
+            (already_open, identifier),
         )
         connection.commit()
     before = database_state(db_path)

@@ -185,22 +185,34 @@
                         <span class="feature-icon feature-icon-amber" aria-hidden="true"><svg><use href="{% static 'config/icons.svg' %}#user"></use></svg></span>
                         <div>
                             <h2 class="h4" id="reassignment-heading">Bookings needing reassignment</h2>
-                            <p class="text-secondary">Active bookings at closed centres remain unchanged until an authorised staff member moves them.</p>
+                            <p class="text-secondary">Closing a centre flags its active bookings. Reopening clears the flags on active bookings still assigned to that centre.</p>
                         </div>
                     </div>
                     {% if affected_bookings_error %}
                         <div class="alert alert-warning" role="alert">{{ affected_bookings_error }}</div>
                     {% endif %}
+                    {% if selection_error %}
+                        <div class="alert alert-danger" role="alert">{{ selection_error }}</div>
+                    {% endif %}
                     {% if affected_bookings %}
                         <div class="table-responsive centre-reassignment-table">
                             <table class="table align-middle mb-0">
-                                <thead><tr><th scope="col">Booking needing attention</th><th scope="col">Support request</th><th scope="col">Closed centre</th></tr></thead>
+                                <thead><tr><th scope="col">Booking needing attention</th><th scope="col">Support request</th><th scope="col">Current centre</th><th scope="col">Centre status</th></tr></thead>
                                 <tbody>
                                     {% for booking in affected_bookings %}
                                         <tr>
                                             <td data-label="Booking"><strong>Booking #{{ booking.id }}</strong></td>
                                             <td data-label="Support request">Request #{{ booking.request_id }}</td>
-                                            <td data-label="Closed centre">{{ booking.centre_name }}</td>
+                                            <td data-label="Current centre">{{ booking.centre_name }}</td>
+                                            <td data-label="Centre status">
+                                                {% if booking.centre_open is True %}
+                                                    <span class="request-badge centre-status-open">Open</span>
+                                                {% elif booking.centre_open is False %}
+                                                    <span class="request-badge centre-status-closed">Closed</span>
+                                                {% else %}
+                                                    <span class="text-secondary">Unavailable</span>
+                                                {% endif %}
+                                            </td>
                                         </tr>
                                     {% endfor %}
                                 </tbody>
@@ -208,9 +220,8 @@
                         </div>
                         {% if can_manage_bookings %}
                             {% if available_centres or reassignment_form.errors %}
-                                <form method="post" action="{% url 'centres' %}" class="reassignment-form">
+                                <form method="post" action="{% url 'centres' %}" class="reassignment-form" data-reassignment-form>
                                     {% csrf_token %}
-                                    <input type="hidden" name="action" value="reassign_booking">
                                     {% for field in reassignment_form %}
                                         <div>
                                             <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>
@@ -222,8 +233,16 @@
                                             {% endif %}
                                         </div>
                                     {% endfor %}
-                                    <button class="btn btn-primary" type="submit">Reassign booking</button>
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <button class="btn btn-outline-secondary" type="submit" name="action" value="show_destinations" formaction="{% url 'centres' %}#reassignment-heading" data-refresh-destinations formnovalidate>Show destinations</button>
+                                        <button class="btn btn-primary" type="submit" name="action" value="reassign_booking" data-reassign-submit{% if not reassignment_form.has_destinations %} disabled{% endif %}>Reassign booking</button>
+                                    </div>
+                                    <p class="text-secondary mb-0" role="status" data-no-alternative{% if not reassignment_form.has_booking or reassignment_form.has_destinations %} hidden{% endif %}>No alternative destination has places available for this booking.</p>
+                                    <template data-reassignment-destinations>
+                                        {% for value, label in reassignment_form.destination_options %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                                    </template>
                                 </form>
+                                <script src="{% static 'config/reassignment.js' %}" defer></script>
                             {% else %}
                                 <p class="mt-3 mb-0">No open cooling centres currently have places available.</p>
                             {% endif %}

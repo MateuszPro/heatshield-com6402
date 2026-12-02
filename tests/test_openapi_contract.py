@@ -420,6 +420,9 @@ def test_audit_errors_match_private_contract(app, client, specification):
     operational = staff_headers(app, "42", ["requests:read"])
     parameters = {p["name"]: p for p in specification["paths"]["/api/audit"]["get"]["parameters"]}
     assert set(parameters["action"]["schema"]["enum"]) == set(AUDIT_ACTIONS)
+    for schema_name in ("AuditSummary", "AuditDetail"):
+        properties = specification["components"]["schemas"][schema_name]["properties"]
+        assert set(properties["action"]["enum"]) == {*AUDIT_ACTIONS, None}
     assert set(parameters["entity_type"]["schema"]["enum"]) == {entity for entity, _ in AUDIT_ACTIONS.values()}
     for path, actual in [("/api/audit", "/api/audit"), ("/api/audit/{event_id}", "/api/audit/4")]:
         for status, response in [
