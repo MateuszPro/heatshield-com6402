@@ -71,9 +71,9 @@ jobs:
       - name: Lint Python
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python -m ruff check --no-cache .
-      - name: Verify Swagger transport and the isolated centre map
+      - name: Verify Swagger transport and frontend interactions
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        run: node --test tests/swagger_request_policy.test.cjs tests/centre_map.test.cjs tests/closure_impact.test.cjs tests/allocation_basemap.test.cjs tests/allocation_flow_map.test.cjs
+        run: node --test tests/swagger_request_policy.test.cjs tests/centre_map.test.cjs tests/closure_impact.test.cjs tests/allocation_basemap.test.cjs tests/allocation_flow_map.test.cjs tests/reassignment.test.cjs
       - name: Check incremental formatting
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python scripts/check_format.py

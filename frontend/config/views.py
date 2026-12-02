@@ -147,6 +147,9 @@ def cooling_centres(request):
     affected_bookings_error = None
     status = 200
     action = request.POST.get("action", "create_booking") if request.method == "POST" else None
+    actions = request.POST.getlist("action")
+    if len(actions) > 1 and {"show_destinations", "reassign_booking"}.intersection(actions):
+        return render(request, "centres.html", {"error": "Choose one cooling-centre action."}, status=400)
     if request.method == "POST":
         if action == "create_booking":
             submitted = BookingForm(request.POST, centres=[])
@@ -175,7 +178,7 @@ def cooling_centres(request):
                     return redirect("centres")
             else:
                 status = 400
-        elif action not in ("close_centre", "reassign_booking"):
+        elif action not in ("close_centre", "reassign_booking", "show_destinations"):
             management_error = "Choose a valid cooling-centre action."
             status = 400
 
@@ -297,10 +300,13 @@ def cooling_centres(request):
                 return redirect("centres")
         else:
             status = 400
-            management_error = (
-                "The booking or destination may no longer be available. "
-                "Refresh and choose from the current options."
-            )
+            if "booking_id" in submitted.errors:
+                management_error = (
+                    "The booking or destination may no longer be available. "
+                    "Refresh and choose from the current options."
+                )
+            else:
+                management_error = submitted.errors["new_centre_id"][0]
 
     occupancy_error = None
     try:
@@ -331,7 +337,13 @@ def cooling_centres(request):
         request.POST if request.method == "POST" and action == "reassign_booking" else None,
         bookings=affected_bookings or [],
         centres=available,
+        initial={"booking_id": request.POST.get("booking_id")}
+        if action == "show_destinations" and len(request.POST.getlist("booking_id")) == 1 else None,
     ) if can_book else None
+    selection_error = None
+    if action == "show_destinations" and not affected_bookings_error and not reassignment_form.has_booking:
+        selection_error = "Choose a booking from the current reassignment list."
+        status = 400
     cards = [display_location(centre) for centre in centres]
     card_previews_enabled = bool(map_configuration())
     requested_preview = request.GET.getlist("preview")
@@ -354,7 +366,7 @@ def cooling_centres(request):
          "can_manage_centres": can_manage_centres, "archived": archived,
          "available_centres": available, "eligible_requests": requests,
          "affected_bookings": affected_bookings,
-         "reassignment_form": reassignment_form},
+         "reassignment_form": reassignment_form, "selection_error": selection_error},
         status=status,
     )
 
@@ -372,19 +384,22 @@ def _centre_with_occupancy(centre, active):
 
 
 def _annotate_reassignment_bookings(bookings, centres):
-    centre_names = {centre["id"]: centre["name"] for centre in centres}
-    return [
-        {
+    centres_by_id = {centre["id"]: centre for centre in centres}
+    annotated = []
+    for booking in bookings:
+        centre_id = booking["centre_id"]
+        centre = centres_by_id.get(centre_id, {})
+        annotated.append({
             **booking,
-            "centre_name": centre_names.get(
-                booking["centre_id"], f"Centre #{booking['centre_id']}"
-            ),
-        }
-        for booking in bookings
-    ]
+            "centre_name": centre.get("name", f"Centre #{centre_id}"),
+            "centre_open": centre.get("is_open"),
+        })
+    return annotated
 
 
 def _management_error_message(error):
+    if error.code == "invalid_reassignment" and error.message == "Choose a different cooling centre.":
+        return ReassignmentForm.same_centre_error
     return {
         "centre_full": "No places are available at the selected centre.",
         "centre_closed": "The selected centre is closed.",
@@ -1442,7 +1457,10 @@ def centre_action(request, centre_id, operation):
                 form.add_error(None, _centre_error_message(error))
                 status = _status_for_api_error(error)
             else:
-                messages.success(request, "Centre archived. Historical bookings and audit records are preserved." if operation == "archive" else "Centre reopened. Existing reassignment flags are unchanged.")
+                if operation == "archive":
+                    messages.success(request, "Centre archived. Historical bookings and audit records are preserved.")
+                else:
+                    messages.success(request, "The centre is open. Its active bookings have no outstanding reassignment flags.")
                 return redirect("centres")
         else:
             status = 400

@@ -13,7 +13,7 @@
             {% if operation == 'archive' %}
             <div class="alert alert-warning" role="alert">This centre will disappear from operational lists. Historical bookings and audit records will be preserved. Archived centres cannot be reopened or restored through the application.</div>
             {% else %}
-            <div class="alert alert-info">Reopening permits new bookings if capacity is available. Existing reassignment flags remain unchanged; bookings are not moved or created automatically.</div>
+            <div class="alert alert-info">{% if centre.is_open %}This centre is already open. Confirming this request clears any outstanding reassignment flags on active bookings still assigned here.{% else %}Reopening clears reassignment flags on active bookings still assigned here. Those bookings keep their places. Any remaining capacity is available for new bookings.{% endif %}</div>
             {% endif %}
             <form method="post">
                 {% csrf_token %}

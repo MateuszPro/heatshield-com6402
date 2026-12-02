@@ -24,6 +24,10 @@ AUDIT_ACTIONS = {
         "booking",
         {"centre_id", "needs_reassignment"},
     ),
+    "booking.reassignment_cleared": (
+        "booking",
+        {"centre_id", "needs_reassignment"},
+    ),
     "centre.created": (
         "cooling_centre",
         {"capacity", "opening_hours", "is_open", "changed_fields"},
@@ -87,6 +91,10 @@ _STATUS_VALUES = {
 }
 
 CREATION_ACTIONS = {"booking.created", "duplicate.reviewed", "centre.created"}
+_BOOKING_FLAG_ACTIONS = (
+    "booking.reassignment_required",
+    "booking.reassignment_cleared",
+)
 # These actions each permit one boolean field. None leaves that side
 # unconstrained (the boolean type is always checked).
 _BOOLEAN_VALUES = {
@@ -94,6 +102,7 @@ _BOOLEAN_VALUES = {
     "booking.cancelled": (None, False),
     "booking.reassigned": (None, False),
     "booking.reassignment_required": (False, True),
+    "booking.reassignment_cleared": (True, False),
     "centre.created": (None, True),
     "centre.closed": (True, False),
     "centre.reopened": (False, True),
@@ -159,11 +168,12 @@ def inconsistent_fields(action, before, after) -> set[str]:
     ):
         if after["request_id_low"] >= after["request_id_high"]:
             return {"request_id_low", "request_id_high"}
-    if action in {"booking.reassigned", "booking.reassignment_required"}:
-        if "centre_id" in before and "centre_id" in after:
-            same = before["centre_id"] == after["centre_id"]
-            if same != (action == "booking.reassignment_required"):
-                return {"centre_id"}
+    if "centre_id" in before and "centre_id" in after:
+        moved = before["centre_id"] != after["centre_id"]
+        if (action in _BOOKING_FLAG_ACTIONS and moved) or (
+            action == "booking.reassigned" and not moved
+        ):
+            return {"centre_id"}
     if (
         action == "request.status_changed"
         and "status" in before
@@ -328,15 +338,11 @@ def validate_action_result(action: str, before: dict | None, after: dict) -> Non
         ):
             raise ValueError("Invalid booking reassignment audit.")
 
-    # Closure flags a booking without moving it to another centre.
-    elif action == "booking.reassignment_required":
-        if (
-            "centre_id" not in before
-            or "centre_id" not in after
-            or "needs_reassignment" not in before
-            or "needs_reassignment" not in after
-        ):
-            raise ValueError("Invalid booking reassignment-required audit.")
+    # Closing and reopening change a flag at the same centre.
+    elif action in _BOOKING_FLAG_ACTIONS:
+        fields = {"centre_id", "needs_reassignment"}
+        if before.keys() != fields or after.keys() != fields:
+            raise ValueError("Invalid booking reassignment flag audit.")
 
     elif action == "centre.created":
         if (

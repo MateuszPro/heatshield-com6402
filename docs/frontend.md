@@ -341,8 +341,13 @@ while concurrent edits to the same field retain the API's last-write-wins
 behaviour for ordinary metadata. Coordinate replacements additionally check the saved location context. An unchanged form sends no empty PATCH and creates no audit event.
 
 Reopening and archival have explicit CSRF-protected confirmation pages. Reopening
-explains that reassignment flags stay unchanged and no bookings are moved or
-created. Archival explains removal from operational lists, preservation of history
+clears outstanding reassignment flags on active bookings still at the centre.
+Their places and original booking details are preserved. To reconcile legacy
+flags at an already-open centre, a Centre Manager with booking-read access can
+visit `/centres/<id>/reopen/`, check the centre name and confirm. Opening the
+page only reads the record. After submission the refreshed queue excludes the
+resolved bookings. Repeating the operation after clearance creates no audit events.
+Archival explains removal from operational lists, preservation of history
 and the absence of application restoration. The archive action is offered only
 for a closed centre whose active booking count was successfully confirmed as zero.
 If occupancy cannot be loaded, the card hides the action and direct archival URLs
@@ -381,7 +386,7 @@ Select **Optimised** or **Greedy** to inspect each complete plan from the same r
 
 Switching plans updates HeatShield's layer from the two plans in the same snapshot. The basemap opens at a general area obtained from the ordinary centre directory. HeatShield keeps the selected centres, booking counts and distance information on the staff page. Google receives ordinary map service requests for the visible area as staff pan and zoom. The separate centre map and centre-card previews continue to use the configuration described below.
 
-Use the authorised request link to inspect the booking and the existing reassignment section to make a fresh manual decision. Prospective closure alone does not flag a booking. Reopened centres can retain earlier flags. If a centre fills or closes, a booking is moved or cancelled, or a request changes, revisit the live records and recalculate as needed. Read-only staff can inspect the full analysis. Booking editors can submit a move through the existing form.
+Use the authorised request link to inspect the booking and the existing reassignment section to make a fresh manual decision. Prospective closure alone does not flag a booking. Reopening clears the outstanding flags at that centre. If a centre's status or availability changes, a booking is moved or cancelled, or a request changes, revisit the live records and recalculate as needed. Read-only staff can inspect the full analysis. Booking editors can submit a move through the existing form.
 
 ## Centre locations and maps
 
@@ -933,11 +938,19 @@ details, and viewers cannot cancel.
 Booking editors can close an open centre from `/centres/` after explicitly
 confirming that its active bookings will be flagged for reassignment. Django
 uses `POST /api/centres/{id}/close`; Flask closes the centre and marks affected
-active bookings. The page then reloads centre availability and the affected
-booking list. Editors can select an affected booking and an available
-destination; Django submits the selection to
-`POST /api/bookings/{id}/reassign`. Flask remains responsible for validating
-the booking and destination, updating capacity, and recording the change.
+active bookings. **Bookings needing reassignment** lists active bookings with
+an unresolved flag. Each row shows the current centre and its open or closed
+status, or **Unavailable** if the centre details cannot be matched. An open
+centre can appear here if its legacy flags have yet to be reconciled.
+
+Editors select a booking and a different, open centre with space. Changing the
+booking updates the destinations and clears an invalid selection. Without
+JavaScript, **Show destinations** refreshes the choices before submission. The
+form explains when there is no alternative and disables the move. Django
+rechecks the choices on submission and sends valid moves to
+`POST /api/bookings/{id}/reassign`. Flask validates the state again under the
+write lock and records the move. Cancellation, manual reassignment and
+reopening all remove resolved bookings from the refreshed queue.
 
 If a closure or reassignment request times out or returns a server error, the
 page does not report success. It redirects to refresh the current centre and

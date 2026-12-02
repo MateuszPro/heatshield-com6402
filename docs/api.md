@@ -25,7 +25,7 @@ This document describes the **implemented** Flask REST API. [OpenAPI 3.0](openap
 | GET | `/api/centres/{id}` | Read current or archived centre details | `bookings:read` |
 | GET | `/api/centres/{id}/closure-impact` | Simulate closure and compare two advisory plans | Both `bookings:read` and `requests:read` |
 | PATCH | `/api/centres/{id}` | Partially update centre metadata and capacity | `centres:write` |
-| POST | `/api/centres/{id}/reopen` | Reopen a closed, unarchived centre | `centres:write` |
+| POST | `/api/centres/{id}/reopen` | Reopen a centre or clear legacy flags at an already-open centre | `centres:write` |
 | DELETE | `/api/centres/{id}` | Archive an eligible closed centre | `centres:write` |
 | POST | `/api/centres/{id}/close` | Close centre and flag active bookings | `bookings:write` |
 | GET | `/api/bookings` | List bookings | `bookings:read` |
@@ -103,6 +103,13 @@ prevent confirmation. The flag describes the recorded state pair and makes
 no claim about the historical accuracy of the underlying operation.
 Deploy the Flask and Django detail-contract updates together. The Django
 consumer validates the exact set of response fields.
+
+To find bookings whose reassignment flags were cleared on reopening, use
+`GET /api/audit?action=booking.reassignment_cleared`. Each event identifies
+one booking and the staff member who reopened its centre. Its before and
+after states carry the same `centre_id` and show `needs_reassignment` changing
+from `true` to `false`. The Audit Trail Viewer offers the same action filter.
+The separate `booking.reassigned` action records a move to a different centre.
 
 The viewer exposes only the applicable action's approved state fields, their
 validated values and recognised changed-field names. This covers bookings,
@@ -309,10 +316,21 @@ empty centre, is valid. All validation occurs before mutation, and the occupancy
 check shares the write transaction. Genuine no-ops return 200 without an audit.
 Open and closed centres may be edited; archived centres may not.
 
-`POST /api/centres/{id}/reopen` accepts no body or `{}`. It rechecks capacity,
-returns 200 and leaves every booking, timestamp and reassignment flag unchanged.
-An already-open centre is a no-op. Reopening does not automatically resolve the
-reassignment queue or create or move bookings.
+`POST /api/centres/{id}/reopen` accepts no body or `{}` and returns the open
+centre with current availability (200). Under the write lock, reopening checks
+capacity and clears `needs_reassignment` on active bookings still assigned to
+that centre. Full occupancy is valid. Each clearance advances the booking's
+`updated_at` and records `booking.reassignment_cleared` with the same centre ID
+and the flag changing from true to false. The reopening staff member is the
+actor. Booking IDs, request IDs, assignments, statuses, creation times and
+occupancy are preserved. Bookings at other centres and cancelled bookings
+are unaffected. An audit failure rolls back the whole operation.
+
+For legacy flags at an already-open centre, a Centre Manager can explicitly
+submit the same request. It clears qualifying flags without a second
+`centre.reopened` event. A repeat with no qualifying bookings returns 200
+without advancing versions or writing events. Existing flags remain visible
+until an authorised operation resolves them. Startup and reads do not reconcile data.
 
 `DELETE /api/centres/{id}` accepts no body or `{}` and archives only a closed
 centre with no active bookings. It returns an empty 204; repeated deletion of an
@@ -348,7 +366,7 @@ Request `GET /api/centres/{centre_id}/closure-impact` with a staff bearer token 
 
 The response contains the source, observed and generated UTC timestamps, policy version, affected bookings, eligible destinations and two complete plans, `ssap_v1` and `greedy_v1`. Open sources produce `prospective_closure`. Closed sources produce `existing_closure`. All successful plans are advisory. No mutation or follow-up write is implicit. The machine-readable contract contains the complete field definitions and a reconciled fictional example. [OpenAPI contract](openapi.json)
 
-Every active booking still assigned to the source is affected. An eligible booking has an undeleted, bookable cooling-space request. On an existing closure its flag must also be set. An open source can contain a previously flagged booking. Each plan returns one outcome per affected booking and one capacity projection per eligible destination, including destinations with zero incoming bookings. Total unallocated includes ineligible bookings. A missing or deleted request has a null priority. Missing destinations and exhausted places have distinct reasons. Empty results return 200.
+Every active booking still assigned to the source is affected. An eligible booking has an undeleted, bookable cooling-space request. On an existing closure its flag must also be set. An open source can still contain unresolved legacy flags until a manager reconciles them. Each plan returns one outcome per affected booking and one capacity projection per eligible destination, including destinations with zero incoming bookings. Total unallocated includes ineligible bookings. A missing or deleted request has a null priority. Missing destinations and exhausted places have distinct reasons. Empty results return 200.
 
 Only centre objects contain coordinate pairs. Per-recommendation `approx_distance_m` and aggregate `approx_known_total_m` disclose **nearest 100 metres, half up**. A known zero discloses a value below 50 internal metres, including coincident positions. An unknown distance is null and identifies the missing resident position, destination position or both. A zero known count gives an empty sum of zero and no meaningful mean. The aggregate is rounded after summing the private integer distances. For example, two fictional 49 m values disclose 0 and 0 individually, and 100 m together. A disclosed value of 100 m represents integer values from 50 through 149 m. To reconcile a total, intersect its rounding interval with the sum of the individual intervals, clamped at zero and the distance bound. Rounded distances remain sensitive.
 

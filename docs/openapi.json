@@ -4739,8 +4739,8 @@
         "tags": [
           "Centres"
         ],
-        "summary": "Reopen a closed cooling centre",
-        "description": "Requires centres:write. Rechecks current state and occupancy in the write transaction. Reopening changes is_open and records centre.reopened; it never clears reassignment flags, moves bookings or changes booking timestamps. An already-open centre returns its representation without another event. Archived centres cannot be restored.",
+        "summary": "Reopen a cooling centre or resolve its legacy reassignment flags",
+        "description": "Requires centres:write. Reopening checks capacity, sets is_open and clears needs_reassignment on flagged active bookings still assigned here. Only those booking versions advance. Assignments, creation times and occupancy are preserved. The transaction records centre.reopened for a closed-to-open transition and booking.reassignment_cleared for each cleared flag, attributed to the caller. An explicit request for an already-open centre clears qualifying legacy flags without another centre.reopened event. Repeating the request with no flags changes no records or versions. Audit failure rolls back all changes. Archived centres cannot be restored.",
         "x-required-permissions": [
           "centres:write"
         ],
@@ -5668,6 +5668,7 @@
                 "booking.cancelled",
                 "booking.created",
                 "booking.reassigned",
+                "booking.reassignment_cleared",
                 "booking.reassignment_required",
                 "centre.archived",
                 "centre.closed",
@@ -8716,6 +8717,7 @@
               "booking.cancelled",
               "booking.created",
               "booking.reassigned",
+              "booking.reassignment_cleared",
               "booking.reassignment_required",
               "centre.archived",
               "centre.closed",
@@ -8961,6 +8963,7 @@
               "booking.cancelled",
               "booking.created",
               "booking.reassigned",
+              "booking.reassignment_cleared",
               "booking.reassignment_required",
               "centre.archived",
               "centre.closed",

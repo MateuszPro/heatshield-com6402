@@ -389,9 +389,19 @@ class CloseCentreForm(forms.Form):
     )
 
 
+class _AffectedBookingSelect(forms.Select):
+    def create_option(self, name, value, *args, **kwargs):
+        option = super().create_option(name, value, *args, **kwargs)
+        if value:
+            option["attrs"]["data-current-centre"] = self.current_centres[value]
+        return option
+
+
 class ReassignmentForm(forms.Form):
+    same_centre_error = "Choose a different destination. This booking is already at that centre."
     booking_id = forms.ChoiceField(
         label="Affected booking",
+        widget=_AffectedBookingSelect,
         error_messages={"invalid_choice": "Choose an affected booking."},
     )
     new_centre_id = forms.ChoiceField(
@@ -406,6 +416,8 @@ class ReassignmentForm(forms.Form):
 
     def __init__(self, *args, bookings, centres, **kwargs):
         super().__init__(*args, **kwargs)
+        current_centres = {str(booking["id"]): str(booking["centre_id"]) for booking in bookings}
+        self.fields["booking_id"].widget.current_centres = current_centres
         self.fields["booking_id"].choices = [
             ("", "Select an affected booking"),
             *((str(booking["id"]),
@@ -413,12 +425,26 @@ class ReassignmentForm(forms.Form):
                f"at {booking['centre_name']}")
               for booking in bookings),
         ]
-        self.fields["new_centre_id"].choices = [
-            ("", "Select a destination centre"),
-            *((str(centre["id"]),
-               f"{centre['name']} - {centre['available_places']} places available")
-              for centre in centres),
+        self.destination_options = [
+            (str(centre["id"]), f"{centre['name']} - {centre['available_places']} places available")
+            for centre in centres
         ]
+        current_centre = current_centres.get(str(self["booking_id"].value()))
+        self.has_booking = current_centre is not None
+        alternatives = [
+            (value, label) for value, label in self.destination_options
+            if self.has_booking and value != current_centre
+        ]
+        self.has_destinations = bool(alternatives)
+        destination = self.fields["new_centre_id"]
+        destination.choices = [
+            ("", "Select a destination centre"),
+            *alternatives,
+        ]
+        if not self.has_destinations:
+            destination.widget.attrs["disabled"] = True
+        if self.is_bound and self.has_booking and self["new_centre_id"].value() == current_centre:
+            destination.error_messages["invalid_choice"] = self.same_centre_error
         for field in self.fields.values():
             field.widget.attrs["class"] = "form-select"
         if self.is_bound:
@@ -427,6 +453,14 @@ class ReassignmentForm(forms.Form):
                     "aria-invalid": "true",
                     "aria-describedby": f"id_{name}_error",
                 })
+
+    def clean(self):
+        values = super().clean()
+        if hasattr(self.data, "getlist"):
+            for name in self.fields:
+                if len(self.data.getlist(name)) > 1:
+                    self.add_error(name, "Submit one selection for this field.")
+        return values
 
 
 class CentreForm(forms.Form):

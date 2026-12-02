@@ -153,8 +153,14 @@ it never accesses Flask's database directly.
 Centre mutations acquire the same `BEGIN IMMEDIATE` write transaction as booking
 creation, cancellation and reassignment. Capacity updates count all active
 bookings, including reassignment flags, and exclude cancellations. Reopening
-validates capacity and changes only operational state; it does not clear flags,
-move bookings or update their timestamps. PATCH preserves omitted values and
+checks capacity and clears `needs_reassignment` on each flagged active booking
+still assigned to the centre. Each affected booking gets a new `updated_at`.
+The centre state, booking updates and staff-attributed audit events commit
+together. The same explicit operation on an already-open centre can clear
+legacy flags. Only a closed-to-open transition emits `centre.reopened`, and
+only a cleared flag emits `booking.reassignment_cleared`. Retrying after
+all flags have cleared preserves booking versions and audit history.
+PATCH preserves omitted values and
 uses last-write-wins for the same supplied metadata field. No optimistic version
 system or automatic retry of uncertain writes is introduced.
 
@@ -546,7 +552,7 @@ reliably remove location information typed into prose.
 
 ## Closure impact and resource allocation
 
-The Django centre workspace sends one scoped read to Flask. `ClosureImpactService` owns one explicit SQLite read transaction, projecting scalar booking, request and centre facts through the existing ORM. The request eligibility classifier is also used by the live booking service. Active seats include every flagged booking until its move or cancellation. A bounded left join preserves affected rows whose requests are unavailable. A grouped active-booking join derives alternative capacity. The service copies immutable inputs and releases the transaction before calculating resident-to-destination distances or running either algorithm.
+The Django centre workspace sends one scoped read to Flask. `ClosureImpactService` owns one explicit SQLite read transaction, projecting scalar booking, request and centre facts through the existing ORM. The request eligibility classifier is also used by the live booking service. Each active booking occupies one seat at its assigned centre, including after its flag is cleared. A bounded left join preserves affected rows whose requests are unavailable. A grouped active-booking join derives alternative capacity. The service copies immutable inputs and releases the transaction before calculating resident-to-destination distances or running either algorithm.
 
 `backend/allocation.py` depends only on the standard library and shared coordinate validation. It has no app initialisation side effects. A validated problem contains stable IDs, operational priorities, available places and feasible pairs. Both solvers consume that identical input. The service checks assignments, priority counts, capacity and cardinality independently before converting them to allowlisted public results. Only the chosen outcomes survive publication. A single row can have different recommended destinations across the two plans.
 
@@ -574,7 +580,7 @@ The geographical allocation layer is first-party SVG. Its optional Google basema
 
 The basemap reports its viewport to the staff page through a one-way message. Google's documented inverse projection supplies two samples at fixed screen pixels on a north-up, untilted map. Their longitude difference gives the displayed world width in CSS pixels, including at intermediate zoom levels. The parent validates the sending window, opaque origin and numeric measurement before projecting its own points and flows. User pan and zoom expose the requested basemap area to Google. Booking identifiers, resident positions and distances, selected centre lists and volume labels stay outside the provider frame. A failed provider load leaves the server-rendered schematic and centre key available. [Google Maps coordinate system](https://developers.google.com/maps/documentation/javascript/coordinates) · [MapCanvasProjection](https://developers.google.com/maps/documentation/javascript/reference/overlay-view#MapCanvasProjection)
 
-Manual moves retain the existing write transaction. Bookings must still be active and flagged, requests eligible, and destinations different, open, unarchived and available. Reopening preserves flags. A booking moved and flagged again can belong to a later closure episode. The current write contract checks operational validity at submission and does not compare an expected booking version, source episode, priority or geographic snapshot. A previously optimal suggestion may therefore be outdated even when a newly chosen manual move is valid.
+Manual moves retain the existing write transaction. Bookings must still be active and flagged, requests eligible, and destinations different, open, unarchived and available. If reopening commits first, it clears the source booking's flag and a pending move is refused. If a move commits first, reopening the old centre leaves the moved booking alone. A later closure can flag the booking again. The current write contract checks operational validity at submission and does not compare an expected booking version, source episode, priority or geographic snapshot. A previously optimal suggestion may therefore be outdated even when a newly chosen manual move is valid.
 
 ## Integrity verification
 
