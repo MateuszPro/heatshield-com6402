@@ -1130,10 +1130,15 @@ detected (E09).
 residents' records are not sent to the AI (E09). Free-text redaction is weaker:
 it removes email addresses and phone numbers from the description, but it
 cannot reliably find names or street addresses written there, and the area and
-town are sent without this check. This must be addressed before a live AI
-service is connected (US13).
-- **No live AI service** or real network failure was evaluated; failures are
-simulated (E10). A live adapter is the stretch goal US13.
+town are sent without this check. US13 (PR #66) connected a live service with
+mitigations rather than a full fix: live mode starts only with a fictional-data
+acknowledgement, warns at start-up that names typed into the description are
+sent, and removes UK postcodes from the description before the prompt.
+- **Live AI service.** One live run through the application (Gemini, US13) on
+1 December covered four cases once each (`docs/ai-recorded-outputs.md`, PR #67).
+One run per case cannot show how much answers vary between runs. The only real
+failure tested was a deliberately wrong key (503, nothing saved); timeouts and
+invalid replies are still simulated (E10).
 - Some cases were evaluated through the API only, without a browser run (for
 example E08 and E09).
 
